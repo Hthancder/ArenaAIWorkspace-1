@@ -197,6 +197,7 @@ function switchTab(tabName) {
     loadPersonalizeForm();
   } else if (tabName === "dashboard") {
     uxLoad(true);
+    wolLoad();
   }
   if (tabName === "console" && $("#console-in")) {
     $("#console-in").focus();
@@ -3102,6 +3103,41 @@ async function uxPost(action, value) {
   if (!response.ok) throw new Error(data.msg || `Request failed (${response.status})`);
   return data;
 }
+// Wake on LAN. The board sends the packet; the browser only asks. The bot token
+// is write-only: GET returns tokenLen, never the token itself.
+async function wolLoad() {
+  const status = $("#wol-status");
+  if (!status) return;
+  try {
+    const data = JSON.parse(await requestGet("/wol/config"));
+    const tokenField = $("#wol-token");
+    if (tokenField) {
+      tokenField.placeholder = data.tokenLen
+        ? `stored (${data.tokenLen} chars) - leave blank to keep`
+        : "not set - paste the BotFather token";
+    }
+    const chat = $("#wol-chat");
+    if (chat && document.activeElement !== chat) chat.value = data.chatId || "";
+    status.textContent = data.running
+      ? `Bot running. Board on ${data.ip || "no network"}.`
+      : `Bot stopped. Board ${data.onWifi ? "on " + data.ip : "not on Wi-Fi"}.`;
+  } catch (error) {
+    status.textContent = `Cannot read WoL settings: ${error.message}`;
+  }
+}
+
+async function wolPost(path, fields) {
+  const body = new FormData();
+  Object.entries(fields).forEach(([k, v]) => body.append(k, v));
+  const response = await fetch((IS_DEV ? "/bruce" : "") + path, {
+    method: "POST", headers: {"X-Bruce-UI": "1"}, body, credentials: "same-origin"
+  });
+  let data = {};
+  try { data = await response.json(); } catch (_) {}
+  if (!response.ok) throw new Error(data.msg || `Request failed (${response.status})`);
+  return data;
+}
+
 let uxGeneration = 0;
 let uxFindStartRequest = null;
 async function uxLoad(showSettings = false, generation = uxGeneration) {
@@ -3146,6 +3182,38 @@ $("#ux-save")?.addEventListener("click", async () => {
   } catch (err) { status.textContent = `Could not save all settings: ${err.message}. Reload to check current values.`; }
   finally { button.disabled = false; }
 });
+// Wake on LAN controls. Both actions are explicit button presses; nothing is
+// sent on page load, so opening the dashboard cannot wake a machine.
+$("#wol-send")?.addEventListener("click", async () => {
+  const status = $("#wol-status"), button = $("#wol-send"), mac = $("#wol-mac");
+  const value = (mac?.value || "").trim();
+  if (!value) { status.textContent = "Enter a MAC address first."; return; }
+  button.disabled = true;
+  status.textContent = "Sending...";
+  try {
+    const data = await wolPost("/wol/send", {mac: value});
+    status.textContent = `${data.msg} (broadcast ${data.broadcast})`;
+  } catch (err) { status.textContent = `Not sent: ${err.message}`; }
+  finally { button.disabled = false; }
+});
+$("#wol-save")?.addEventListener("click", async () => {
+  const status = $("#wol-status"), button = $("#wol-save");
+  const token = ($("#wol-token")?.value || "").trim();
+  const chat = ($("#wol-chat")?.value || "").trim();
+  if (!token && !chat) { status.textContent = "Nothing to save."; return; }
+  button.disabled = true;
+  status.textContent = "Saving...";
+  try {
+    // Only send the token when one was typed: a blank field means "keep the
+    // stored one", because the browser is never given the stored token back.
+    if (token) await wolPost("/wol/config", {token});
+    if (chat) await wolPost("/wol/config", {chatId: chat});
+    if ($("#wol-token")) $("#wol-token").value = "";
+    status.textContent = "Saved. Start the bot from WiFi -> LAN & HTTP -> Telegram WoL.";
+    await wolLoad();
+  } catch (err) { status.textContent = `Not saved: ${err.message}`; }
+  finally { button.disabled = false; }
+});
 $("#ux-find")?.addEventListener("click", async () => {
   const status = $("#ux-status"), button = $("#ux-find");
   const generation = ++uxGeneration;
@@ -3180,6 +3248,7 @@ $("#ux-stop")?.addEventListener("click", async () => {
   finally { stopButton.disabled = false; if (generation === uxGeneration) findButton.disabled = false; }
 });
 if ($("#ux-status")) uxLoad(true);
+if ($("#wol-status")) wolLoad();
 
  // ==== SecLab compact subtabs + overview mirror (2026-11) ====
  function switchSlab(name){

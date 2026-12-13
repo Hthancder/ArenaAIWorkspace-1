@@ -2758,10 +2758,10 @@ index bda7b42..0bbd995 100644
 +.monitor-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
 +#mon-last { font-size:11px; }
 diff --git a/embedded_resources/web_interface/index.html b/embedded_resources/web_interface/index.html
-index 5290300..b27bf10 100644
+index 5290300..0c26997 100644
 --- a/embedded_resources/web_interface/index.html
 +++ b/embedded_resources/web_interface/index.html
-@@ -1,700 +1,1261 @@
+@@ -1,700 +1,1284 @@
  <!doctype html>
  <html lang="en">
 -  <head>
@@ -2890,6 +2890,29 @@ index 5290300..b27bf10 100644
 +              <div id="ux-wav-status" role="status" aria-live="polite"></div>
 +            </details>
 +            <div id="ux-status" role="status" aria-live="polite">Loading controls...</div>
++          </div>
++          <div class="ux-settings" aria-label="Wake on LAN">
++            <h4>Wake on LAN</h4>
++            <label for="wol-mac">Target MAC</label>
++            <input id="wol-mac" type="text" inputmode="text" autocomplete="off"
++                   placeholder="AA:BB:CC:DD:EE:FF" maxlength="17" />
++            <div class="sl-row">
++              <button type="button" class="btn-action" id="wol-send">Send magic packet</button>
++            </div>
++            <small>Use the MAC of the <b>wired</b> adapter (ipconfig /all). A magic packet cannot cross a router, so this only reaches devices on the board's own network.</small>
++
++            <h4>Telegram bot</h4>
++            <label for="wol-token">Bot token</label>
++            <input id="wol-token" type="password" autocomplete="off" spellcheck="false"
++                   placeholder="not set - paste the BotFather token" />
++            <label for="wol-chat">Your chat id</label>
++            <input id="wol-chat" type="text" inputmode="numeric" autocomplete="off"
++                   placeholder="e.g. 987654321" maxlength="20" />
++            <div class="sl-row">
++              <button type="button" class="btn-action" id="wol-save">Save bot settings</button>
++            </div>
++            <small>Send <code>/id</code> to the bot from your phone to learn your chat id; it answers every stranger with their own id and refuses to act for them. The token is stored on the board and never sent back to the browser. Start the bot from the device menu: WiFi -&gt; LAN &amp; HTTP -&gt; Telegram WoL.</small>
++            <div id="wol-status" role="status" aria-live="polite">Loading...</div>
 +          </div>
 +          <div id="dash-action-status" class="ota-status hidden"></div>
 +        </div>
@@ -3139,8 +3162,8 @@ index 5290300..b27bf10 100644
 +            <div id="st-ov-sonar-events" class="sl-scroll" style="max-height:132px"></div>
 +            <div class="sl-row sl-mt"><button type="button" class="btn-action" data-stslab-jump="mic">Chi tiết →</button></div>
 +          </div>
-+        </div>
-+      </div>
+         </div>
+       </div>
 +
 +      <!-- Mic & Sonar -->
 +      <div id="stslab-mic" class="slab-view hidden">
@@ -3249,12 +3272,12 @@ index 5290300..b27bf10 100644
 +          <small>Chỉ lưu các mục đã thay đổi; mỗi mục được lưu riêng.</small></details>
 +          <div class="sl-row sl-mt"><button type="button" class="btn-action" onclick="startPayloadPicker()">Chọn payload từ Files</button><button type="button" class="btn-action" onclick="switchTab('screen')">Open BadUSB on device</button></div>
 +          <div id="st-badusb-msg" class="ota-status hidden" style="margin-top:8px"></div>
-         </div>
++        </div>
 +        <details class="sl-group" open>
 +          <summary><span>How it works</span><span class="sl-badge">Có thể huỷ</span></summary>
 +          <p class="muted-sm sl-mt">1. Chọn payload DuckyScript trong <b>LittleFS</b> hoặc <b>SD</b> (ví dụ <code>/payload.txt</code>). 2. Bật <b>Enable</b>. 3. Cắm USB vào host — firmware đợi <b>delayMs</b> sau khi <code>tud_mounted()</code>, nếu bật xác nhận thì hiện countdown <b>confirmMs</b> (mặc định 3000ms), bấm nút để hủy, không thì chạy <code>key_input()</code>. Lưu persistent trong <code>bruce.conf → badUsbAutoRun</code>. Trigger: Enumeration (mặc định) hoặc Delayed thêm 2s. VBUS chưa hỗ trợ. Chạy lặp chỉ khi tắt Run once; mỗi lần đều kiểm tra kết nối và cửa sổ xác nhận.</p>
 +        </details>
-       </div>
++      </div>
 +
 +    </section>
 +
@@ -3747,11 +3770,7 @@ index 5290300..b27bf10 100644
 -                    stroke-linecap="round"
 -                    stroke-linejoin="round"
 -                  />
-+              <button type="button" class="nav nav-page-up" data-direction="NextPage" title="Next Page" aria-label="Next Page">
-+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-+                  <path d="M15.5 12L5.72 19.11V4.89L15.5 12Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-+                  <line x1="18.2" y1="4.9" x2="18.2" y2="19.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                 </svg>
+-                </svg>
 -              </div>
 -              <div class="nav nav-up" data-direction="Up" title="Up">
 -                <svg
@@ -3764,7 +3783,11 @@ index 5290300..b27bf10 100644
 -                    fill="currentColor"
 -                    d="M43.7,38H8.3c-1,0-1.7-1.3-0.9-2.2l17.3-21.2c0.6-0.8,1.9-0.8,2.5,0l17.5,21.2C45.4,36.7,44.8,38,43.7,38z"
 -                  />
--                </svg>
++              <button type="button" class="nav nav-page-up" data-direction="NextPage" title="Next Page" aria-label="Next Page">
++                <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
++                  <path d="M15.5 12L5.72 19.11V4.89L15.5 12Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
++                  <line x1="18.2" y1="4.9" x2="18.2" y2="19.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                 </svg>
 -              </div>
 -              <div
 -                class="nav nav-menu"
@@ -3986,7 +4009,7 @@ index 5290300..b27bf10 100644
 +              <div class="field">
 +                <label for="pers-mdns">mDNS Hostname (.local)</label>
 +                <input type="text" id="pers-mdns" maxlength="24" placeholder="bruce" />
-+              </div>
+               </div>
 +              <div class="field">
 +                <span>LCD brightness is managed in Dashboard → Quick Controls.</span>
 +                <button type="button" class="btn-action" onclick="switchTab('dashboard')">Open display controls</button>
@@ -3994,7 +4017,7 @@ index 5290300..b27bf10 100644
 +              <div class="field">
 +                <label for="pers-apssid">AP Hotspot SSID</label>
 +                <input type="text" id="pers-apssid" maxlength="32" placeholder="BruceNet" />
-               </div>
++              </div>
 +              <div class="field">
 +                <label for="pers-appwd">AP Password (8+ chars or blank)</label>
 +                <input type="text" id="pers-appwd" maxlength="63" placeholder="brucenet" />
@@ -4018,11 +4041,11 @@ index 5290300..b27bf10 100644
 +                <span>Background</span>
 +                <input type="color" id="pers-bg" value="#070d12" />
 +              </label>
-+            </div>
+             </div>
 +            <div class="pers-actions">
 +              <button type="button" class="btn-action btn-default" id="btn-save-pers">Apply &amp; Save to Flash</button>
 +              <button type="button" class="btn-action" id="btn-reload-pers">Reset Form</button>
-             </div>
++            </div>
 +            <div id="pers-status" class="ota-status hidden"></div>
            </div>
          </div>
@@ -4127,8 +4150,11 @@ index 5290300..b27bf10 100644
 +          <input type="text" id="console-in" placeholder="Enter Bruce CLI command (Arrow Up/Down for history)..." autocomplete="off" />
 +          <button type="button" class="btn-action btn-default" id="console-run">Run</button>
 +          <button type="button" class="btn-action" id="console-clear">Clear</button>
-+        </div>
-+      </div>
+         </div>
+       </div>
+-      <div class="dialog editor hidden">
+-        <div class="dialog-head">
+-          Edit: <span class="editor-file-name"></span>
 +    </section>
 +
 +    <!-- TAB 6: SECLAB -->
@@ -4138,15 +4164,16 @@ index 5290300..b27bf10 100644
 +        <div>
 +          <strong>DSolution 1.83″ SecLab Center</strong>
 +          <small class="muted-sm">NAPT, PMKID/CSA, Portal-NAPT, LAN Audit, Responder+, HTTP Inspector, HID LED Link, BLE Audit &amp; USB Vault — mở nhóm khi cần</small>
-+        </div>
+         </div>
+-        <div class="dialog-body">
+-          <div class="editor-container">
+-            <div class="line-numbers"></div>
+-            <textarea class="file-content" style="resize: none"></textarea>
 +        <div class="seclab-bar-actions">
 +          <button type="button" class="btn-action" id="sl-refresh">Refresh Now</button>
 +          <button type="button" class="btn-action btn-danger" data-sl-action="stop_all" data-sl-confirm="Stop all stoppable SecLab+ tools? An in-progress pairing audit will finish on its own.">Stop All</button>
-         </div>
-       </div>
--      <div class="dialog editor hidden">
--        <div class="dialog-head">
--          Edit: <span class="editor-file-name"></span>
++        </div>
++      </div>
 +
 +      <!-- Sub-tabs inside SecLab -->
 +      <div class="seclab-subtabs" role="tablist" aria-label="SecLab sections">
@@ -4172,11 +4199,7 @@ index 5290300..b27bf10 100644
 +          <div class="ov-tile"><strong>LAN Audit</strong><b id="ov-lan">0 / 0</b><small class="muted-sm">Devices / Findings</small><button type="button" class="btn-action sl-mt" data-slab-jump="lan">Mở LAN & HTTP →</button></div>
 +          <div class="ov-tile"><strong>BLE / HID</strong><b id="ov-ble">IDLE</b><small class="muted-sm"><span id="ov-ble-detail">GATT findings · LED link</span></small><button type="button" class="btn-action sl-mt" data-slab-jump="ble">Mở BLE & HID →</button></div>
 +          <div class="ov-tile"><strong>USB Vault</strong><b id="ov-studio">IDLE · 0 files</b><small class="muted-sm"><span id="ov-studio-detail">/usb_vault · BadUSB payloads</span></small><button type="button" class="btn-action sl-mt" data-slab-jump="studio">Mở USB Vault →</button></div>
-         </div>
--        <div class="dialog-body">
--          <div class="editor-container">
--            <div class="line-numbers"></div>
--            <textarea class="file-content" style="resize: none"></textarea>
++        </div>
 +
 +        <!-- Hidden compact kv summary (IDs kept for JS, visually compact) -->
 +        <div class="ov-kv-compact sl-mt">
@@ -4193,15 +4216,12 @@ index 5290300..b27bf10 100644
 +            <div class="kv-item"><span>Proxy / Redaction</span><b id="sl-plus-network">--</b></div>
 +            <div class="kv-item"><span>Pair Mode / CSA Defaults</span><b id="sl-plus-settings">--</b></div>
 +            <div class="kv-item"><span>Build / OS / LED Timeout</span><b id="sl-plus-active">--</b></div>
-+          </div>
+           </div>
 +          <div class="sl-row sl-mt">
 +            <span id="sl-plus-badge" class="sl-badge">READY</span>
 +            <small class="muted-sm">Dừng nhanh: <em>Stop All</em> không hủy pairing audit đang chạy.</small>
-           </div>
-         </div>
--        <div class="dialog-footer">
--          <button class="btn-action act-save-edit-file" title="CTRL + S">
--            Save
++          </div>
++        </div>
 +
 +        <div class="sl-row sl-mt">
 +          <button type="button" class="btn-action" onclick="openFileInEditor('LittleFS','/pmkid/all.hc22000')">PMKID Hash</button>
@@ -4209,7 +4229,10 @@ index 5290300..b27bf10 100644
 +          <button type="button" class="btn-action" onclick="openFileInEditor('LittleFS','/napt_http_findings.json')">HTTP Findings</button>
 +          <button type="button" class="btn-action" onclick="openFileInEditor('LittleFS','/led_link/exfil.txt')">LED Exfil</button>
 +          <button type="button" class="btn-action" onclick="openFileInEditor('LittleFS','/ble_security_audit.json')">GATT Audit</button>
-+        </div>
+         </div>
+-        <div class="dialog-footer">
+-          <button class="btn-action act-save-edit-file" title="CTRL + S">
+-            Save
 +        <strong class="sl-sub sl-mt">Live SecLab+ Feed</strong>
 +        <div id="sl-plus-feed" class="sl-scroll sl-mt"></div>
 +      </div>
@@ -4538,7 +4561,9 @@ index 5290300..b27bf10 100644
 +        <button id="ota-start-btn" class="btn-action btn-default" disabled>Flash OTA Firmware</button>
 +        <button class="btn-action act-dialog-close act-escape">Close</button>
 +      </div>
-+    </div>
+     </div>
+-    <div class="loading-area hidden">
+-      <div class="text"></div>
 +
 +    <div class="dialog wifi hidden">
 +      <div class="dialog-head">
@@ -4558,7 +4583,10 @@ index 5290300..b27bf10 100644
 +        <button type="button" id="wifi-connect-btn" class="btn-action btn-default">Connect &amp; Switch to LAN</button>
 +        <button class="btn-action act-dialog-close act-escape">Close</button>
 +      </div>
-+    </div>
+     </div>
+-    <div class="upload-area hidden"></div>
+-    <script src="/index.js"></script>
+-  </body>
 +
 +    <div class="dialog settings hidden">
 +      <div class="dialog-head">Device Settings &amp; Power</div>
@@ -4629,9 +4657,7 @@ index 5290300..b27bf10 100644
 +        <button class="btn-action btn-default act-save-credential">Save</button>
 +        <button class="btn-action act-escape" onclick="Dialog.show('settings')">Back</button>
 +      </div>
-     </div>
--    <div class="loading-area hidden">
--      <div class="text"></div>
++    </div>
 +
 +    <div class="dialog editor hidden">
 +      <div class="dialog-head">Edit: <span class="editor-file-name mono"></span></div>
@@ -4646,10 +4672,7 @@ index 5290300..b27bf10 100644
 +        <button class="btn-action btn-default act-run-edit-file" title="ALT + ENTER">Run</button>
 +        <button class="btn-action act-dialog-close act-escape">Close</button>
 +      </div>
-     </div>
--    <div class="upload-area hidden"></div>
--    <script src="/index.js"></script>
--  </body>
++    </div>
 +  </div>
 +
 +  <div class="loading-area hidden"><div class="text"></div></div>
@@ -4659,7 +4682,7 @@ index 5290300..b27bf10 100644
 +</body>
  </html>
 diff --git a/embedded_resources/web_interface/index.js b/embedded_resources/web_interface/index.js
-index fd61602..dd67315 100644
+index fd61602..ffd2681 100644
 --- a/embedded_resources/web_interface/index.js
 +++ b/embedded_resources/web_interface/index.js
 @@ -6,20 +6,17 @@ const T = {
@@ -4778,7 +4801,7 @@ index fd61602..dd67315 100644
      window.location.href = "/";
    } else {
      Dialog.loading.hide();
-@@ -132,151 +93,207 @@ function handleAuthError() {
+@@ -132,151 +93,208 @@ function handleAuthError() {
  async function requestGet(url, data) {
    return new Promise((resolve, reject) => {
      let req = new XMLHttpRequest();
@@ -4923,6 +4946,7 @@ index fd61602..dd67315 100644
 +    loadPersonalizeForm();
 +  } else if (tabName === "dashboard") {
 +    uxLoad(true);
++    wolLoad();
 +  }
 +  if (tabName === "console" && $("#console-in")) {
 +    $("#console-in").focus();
@@ -5094,7 +5118,7 @@ index fd61602..dd67315 100644
  }
  
  async function runCommand(cmd) {
-@@ -290,13 +307,21 @@ async function runCommand(cmd) {
+@@ -290,13 +308,21 @@ async function runCommand(cmd) {
    }
  }
  
@@ -5121,7 +5145,7 @@ index fd61602..dd67315 100644
    return undefined;
  }
  
-@@ -304,39 +329,25 @@ function calcHash(str) {
+@@ -304,39 +330,25 @@ function calcHash(str) {
    let hash = 5381;
    str = str.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
    for (let i = 0; i < str.length; i++) {
@@ -5167,7 +5191,7 @@ index fd61602..dd67315 100644
  }
  
  function renderFileRow(fileList) {
-@@ -346,251 +357,532 @@ function renderFileRow(fileList) {
+@@ -346,251 +358,532 @@ function renderFileRow(fileList) {
      .sort((a, b) => {
        let [aFirst, ...aRest] = a.split(":");
        let [bFirst, ...bRest] = b.split(":");
@@ -5836,7 +5860,7 @@ index fd61602..dd67315 100644
      });
    };
  
-@@ -599,7 +891,6 @@ async function renderTFT(data) {
+@@ -599,7 +892,6 @@ async function renderTFT(data) {
      let img = await loadImage(img_url);
      let drawX = input.x;
      let drawY = input.y;
@@ -5844,7 +5868,7 @@ index fd61602..dd67315 100644
      if (input.center === 1) {
        drawX += (canvas.width - img.width) / 2;
        drawY += (canvas.height - img.height) / 2;
-@@ -607,12 +898,7 @@ async function renderTFT(data) {
+@@ -607,12 +899,7 @@ async function renderTFT(data) {
      ctx.drawImage(img, drawX, drawY);
    };
  
@@ -5858,7 +5882,7 @@ index fd61602..dd67315 100644
  
    const drawRoundRect = (ctx, input, fill) => {
      const { x, y, w, h, r } = input;
-@@ -629,60 +915,45 @@ async function renderTFT(data) {
+@@ -629,60 +916,45 @@ async function renderTFT(data) {
  
    let startData = 0;
    const getByteValue = (dataType) => {
@@ -5942,7 +5966,7 @@ index fd61602..dd67315 100644
        }
      }
      return r;
-@@ -690,279 +961,632 @@ async function renderTFT(data) {
+@@ -690,279 +962,632 @@ async function renderTFT(data) {
  
    let offset = 0;
    ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -6435,8 +6459,7 @@ index fd61602..dd67315 100644
 +  drawCanvasLoading();
 +  await reloadScreen(true);
 +});
- 
--window.ondragenter = () => $(".upload-area").classList.remove("hidden");
++
 +$("#ota-file-input").addEventListener("change", (e) => validateOtaFile(e.target.files[0]));
 +const otaDrop = $("#ota-drop-zone");
 +otaDrop.addEventListener("dragover", (e) => { e.preventDefault(); otaDrop.classList.add("drag"); });
@@ -6566,7 +6589,8 @@ index fd61602..dd67315 100644
 +      $("#ota-prog-pct").textContent = pct + "%";
 +      $("#ota-prog-msg").textContent = `${(offset / 1048576).toFixed(2)}/${(selectedOtaFile.size / 1048576).toFixed(2)} MB • ${kbps} KB/s • ETA ${eta}s${retries ? ` • ${retries} retries` : ""}`;
 +    }
-+
+ 
+-window.ondragenter = () => $(".upload-area").classList.remove("hidden");
 +    if (otaCancelled) throw new Error("OTA cancelled by user.");
 +    otaCommitting = true;
 +    $("#ota-cancel-btn").classList.add("hidden");
@@ -6744,7 +6768,7 @@ index fd61602..dd67315 100644
      fetchFiles(drive, path);
      return;
    }
-@@ -970,37 +1594,8 @@ $(".container").addEventListener("click", async (e) => {
+@@ -970,37 +1595,8 @@ $(".container").addEventListener("click", async (e) => {
    let editFileAction = e.target.closest(".act-edit-file");
    if (editFileAction) {
      e.preventDefault();
@@ -6783,7 +6807,7 @@ index fd61602..dd67315 100644
      return;
    }
  
-@@ -1009,24 +1604,17 @@ $(".container").addEventListener("click", async (e) => {
+@@ -1009,24 +1605,17 @@ $(".container").addEventListener("click", async (e) => {
      e.preventDefault();
      let action = oActionOInput.getAttribute("data-action");
      if (!action) return;
@@ -6813,7 +6837,7 @@ index fd61602..dd67315 100644
      Dialog.showOneInput(action, value, data);
      return;
    }
-@@ -1034,27 +1622,16 @@ $(".container").addEventListener("click", async (e) => {
+@@ -1034,27 +1623,16 @@ $(".container").addEventListener("click", async (e) => {
    let actDeleteFile = e.target.closest(".act-delete");
    if (actDeleteFile) {
      e.preventDefault();
@@ -6850,7 +6874,7 @@ index fd61602..dd67315 100644
      return;
    }
  
-@@ -1062,662 +1639,1683 @@ $(".container").addEventListener("click", async (e) => {
+@@ -1062,662 +1640,1751 @@ $(".container").addEventListener("click", async (e) => {
    if (actPlay) {
      e.preventDefault();
      let cmd = actPlay.getAttribute("data-cmd");
@@ -8232,7 +8256,7 @@ index fd61602..dd67315 100644
 +    slShowMsg($("#sl-plus-msg"), `${label} must be ${min}-${max}`, false, 0);
 +    if (el) el.focus();
 +    return null;
-   }
++  }
 +  return Math.round(n);
 +}
 +function slMacOk(v) {
@@ -8278,7 +8302,7 @@ index fd61602..dd67315 100644
 +    p.addr = addr;
 +    p.type = $("#sl-plus-pair-type")?.value || "0";
 +    p.justworks = ($("#sl-plus-pair-mode")?.value || "justworks") === "justworks" ? "1" : "0";
-+  }
+   }
 +  return p;
 +}
 +
@@ -8484,12 +8508,8 @@ index fd61602..dd67315 100644
 +          : `<small class="muted-sm">${ev.ts || 0}s</small>`;
 +        return `<div class="sl-item"><span>${slEsc(ev.dir)} (${ev.pct ?? ev.score ?? 0}%)</span>${right}</div>`;
 +      }).join("") || `<div class="sl-item muted-sm">Launch Others -> Sonar Guard on device</div>`;
-     }
--  }
--});
- 
--(async function () {
--  await fetchSystemInfo();
++    }
++
 +    // #8 Virtual USB Vault
 +    const u = d.usb || {};
 +    const vaultFiles = u.vaultFiles || [];
@@ -8506,12 +8526,7 @@ index fd61602..dd67315 100644
 +        return `<div class="sl-item"><span>${slEsc(vf.name)} <small class="muted-sm">${vf.size}B</small></span><span><a class="sl-tag" href="${IS_DEV ? "/bruce" : ""}/file?fs=LittleFS&amp;action=download&amp;name=${encodeURIComponent(fp)}">Get</a> <button type="button" class="sl-tag blk" data-sl-delete-vault="${slEsc(fp)}">Del</button></span></div>`;
 +      }).join("") || `<div class="sl-item muted-sm">/usb_vault is empty. Upload files or Ducky .txt!</div>`;
 +    }
- 
--  // Get initial state from URL parameters or use defaults
--  const urlParams = getURLParams();
--  let initialDrive = urlParams.drive;
--  let initialPath = urlParams.path;
--  let editFile = urlParams.editFile;
++
 +    // #4 Air-Time & Hidden SSID
 +    const air = d.airtime || {};
 +    if ($("#sl-air-best")) {
@@ -8527,13 +8542,7 @@ index fd61602..dd67315 100644
 +        `<div class="sl-item"><span>${slEsc(h.decloaked ? h.ssid : "<Hidden>")} <small class="muted-sm">${slEsc(h.bssid)}</small></span><span class="sl-tag ${h.decloaked ? "ok" : ""}">C${h.ch} ${h.rssi}dB</span></div>`
 +      ).join("") || `<div class="sl-item muted-sm">No hidden SSIDs cached</div>`;
 +    }
- 
--  // Validate and fallback to defaults if needed
--  if (!initialDrive) {
--    initialDrive = sdCardAvailable ? "SD" : "LittleFS";
--  }
--  if (!initialPath) {
--    initialPath = "/";
++
 +    // #2 Probe Radar & #12 BLE GATT
 +    const prb = d.probe || {};
 +    if ($("#sl-prb-stat")) $("#sl-prb-stat").textContent = `${(prb.devices || []).length} / ${prb.totalMacs || 0}`;
@@ -8553,7 +8562,7 @@ index fd61602..dd67315 100644
 +      $("#sl-ble-profs").innerHTML = (bg.profiles || []).map((gp) =>
 +        `<div class="sl-item"><span>${slEsc(gp.name)} <small class="muted-sm">${slEsc(gp.addr)}</small></span><button type="button" class="sl-tag" data-sl-open-file="${slEsc(gp.path)}">${gp.services}S/${gp.chars}C</button></div>`
 +      ).join("") || `<div class="sl-item muted-sm">No saved GATT profiles in /ble_gatt</div>`;
-+    }
+     }
 +
 +    // SecLab+ 1A-4B control center
 +    const plus = d.plus || {};
@@ -8629,9 +8638,11 @@ index fd61602..dd67315 100644
 +  } finally {
 +    secLabRefreshBusy = false;
    }
+-});
 +}
  
--  await fetchFiles(initialDrive, initialPath);
+-(async function () {
+-  await fetchSystemInfo();
 +function playSonarWav(path) {
 +  const pl = $("#sl-sonar-player");
 +  if (!pl) return;
@@ -8640,45 +8651,20 @@ index fd61602..dd67315 100644
 +  pl.play().catch(() => {});
 +}
  
--  // If there's an edit file parameter, open the file editor
--  if (editFile) {
--    setTimeout(async () => {
--      try {
--        let editor = $(".dialog.editor .file-content");
--        $(".dialog.editor .editor-file-name").textContent = editFile;
--        editor.value = "";
--
--        // Load file content
--        Dialog.loading.show("Fetching content...");
--        let r = await requestGet(
--          `/file?fs=${currentDrive}&name=${encodeURIComponent(editFile)}&action=edit`,
--        );
--        editor.value = r;
--        editor.setAttribute("data-hash", calcHash(r));
--
--        // Update line numbers
--        updateLineNumbers();
--
--        $(".act-save-edit-file").disabled = true;
--
--        let serial = getSerialCommand(editFile);
--        if (serial === undefined) {
--          $(".act-run-edit-file").classList.add("hidden");
--        } else {
--          $(".act-run-edit-file").classList.remove("hidden");
--        }
+-  // Get initial state from URL parameters or use defaults
+-  const urlParams = getURLParams();
+-  let initialDrive = urlParams.drive;
+-  let initialPath = urlParams.path;
+-  let editFile = urlParams.editFile;
 +async function deleteVaultFile(path) {
 +  if (!confirm("Delete " + path + "?")) return;
 +  await requestGet("/file", { fs: "LittleFS", action: "delete", name: path });
 +  refreshSecLab();
 +}
  
--        Dialog.loading.hide();
--        Dialog.show("editor");
--      } catch (error) {
--        console.error("Failed to open file for editing:", error);
--        // Remove edit parameter from URL if file loading fails
--        updateURL(currentDrive, currentPath, null);
+-  // Validate and fallback to defaults if needed
+-  if (!initialDrive) {
+-    initialDrive = sdCardAvailable ? "SD" : "LittleFS";
 +function slDelegatedAction(containerId, selector, handler) {
 +  const root = $(containerId);
 +  if (!root) return;
@@ -8711,7 +8697,9 @@ index fd61602..dd67315 100644
 +  if (ssid) {
 +    p.ssid = ssid;
 +    p.pwd = pwd;
-+  }
+   }
+-  if (!initialPath) {
+-    initialPath = "/";
 +  naptPost(p);
 +});
 +$("#sl-napt-stop")?.addEventListener("click", () => naptPost({ action: "stop" }));
@@ -8746,8 +8734,7 @@ index fd61602..dd67315 100644
 +      if (msg) {
 +        msg.className = "ota-status ok";
 +        msg.textContent = `Uploading ${i}/${total}: ${file.name}...`;
-       }
--    }, 100); // Small delay to ensure the file list is loaded first
++      }
 +      const fd = new FormData();
 +      fd.append("folder", "/usb_vault");
 +      fd.append("fs", "LittleFS");
@@ -8768,9 +8755,9 @@ index fd61602..dd67315 100644
 +    this.value = "";
 +    refreshSecLab();
    }
--})();
 +});
-+
+ 
+-  await fetchFiles(initialDrive, initialPath);
 +$("#sl-vault-newtxt")?.addEventListener("click", async () => {
 +  let nm = prompt("Payload filename in /usb_vault (e.g. demo.txt):", "payload.txt");
 +  if (!nm) return;
@@ -8781,7 +8768,34 @@ index fd61602..dd67315 100644
 +  await openFileInEditor("LittleFS", full);
 +  refreshSecLab();
 +});
-+
+ 
+-  // If there's an edit file parameter, open the file editor
+-  if (editFile) {
+-    setTimeout(async () => {
+-      try {
+-        let editor = $(".dialog.editor .file-content");
+-        $(".dialog.editor .editor-file-name").textContent = editFile;
+-        editor.value = "";
+-
+-        // Load file content
+-        Dialog.loading.show("Fetching content...");
+-        let r = await requestGet(
+-          `/file?fs=${currentDrive}&name=${encodeURIComponent(editFile)}&action=edit`,
+-        );
+-        editor.value = r;
+-        editor.setAttribute("data-hash", calcHash(r));
+-
+-        // Update line numbers
+-        updateLineNumbers();
+-
+-        $(".act-save-edit-file").disabled = true;
+-
+-        let serial = getSerialCommand(editFile);
+-        if (serial === undefined) {
+-          $(".act-run-edit-file").classList.add("hidden");
+-        } else {
+-          $(".act-run-edit-file").classList.remove("hidden");
+-        }
 +// Canonicalise 16-bit PCM WAV files for the board without decoding or inventing audio.
 +// Metadata chunks are safely skipped; long clips are trimmed only after confirmation.
 +function prepareUiSound(input, event) {
@@ -8819,7 +8833,15 @@ index fd61602..dd67315 100644
 +  result.set(bytes.subarray(data.start,data.start+count),44);
 +  return {bytes:result, trimmed:data.len > count, maxMs:limits[event]};
 +}
-+
+ 
+-        Dialog.loading.hide();
+-        Dialog.show("editor");
+-      } catch (error) {
+-        console.error("Failed to open file for editing:", error);
+-        // Remove edit parameter from URL if file loading fails
+-        updateURL(currentDrive, currentPath, null);
+-      }
+-    }, 100); // Small delay to ensure the file list is loaded first
 +$("#ux-wav-upload")?.addEventListener("click", async () => {
 +  const status = $("#ux-wav-status"), button = $("#ux-wav-upload");
 +  const file = $("#ux-wav-file").files[0], event = $("#ux-wav-event").value;
@@ -8856,6 +8878,42 @@ index fd61602..dd67315 100644
 +  if (!response.ok) throw new Error(data.msg || `Request failed (${response.status})`);
 +  return data;
 +}
++// Wake on LAN. The board sends the packet; the browser only asks. The bot token
++// is write-only: GET returns tokenLen, never the token itself.
++async function wolLoad() {
++  const status = $("#wol-status");
++  if (!status) return;
++  try {
++    const data = JSON.parse(await requestGet("/wol/config"));
++    const tokenField = $("#wol-token");
++    if (tokenField) {
++      tokenField.placeholder = data.tokenLen
++        ? `stored (${data.tokenLen} chars) - leave blank to keep`
++        : "not set - paste the BotFather token";
++    }
++    const chat = $("#wol-chat");
++    if (chat && document.activeElement !== chat) chat.value = data.chatId || "";
++    status.textContent = data.running
++      ? `Bot running. Board on ${data.ip || "no network"}.`
++      : `Bot stopped. Board ${data.onWifi ? "on " + data.ip : "not on Wi-Fi"}.`;
++  } catch (error) {
++    status.textContent = `Cannot read WoL settings: ${error.message}`;
+   }
+-})();
++}
++
++async function wolPost(path, fields) {
++  const body = new FormData();
++  Object.entries(fields).forEach(([k, v]) => body.append(k, v));
++  const response = await fetch((IS_DEV ? "/bruce" : "") + path, {
++    method: "POST", headers: {"X-Bruce-UI": "1"}, body, credentials: "same-origin"
++  });
++  let data = {};
++  try { data = await response.json(); } catch (_) {}
++  if (!response.ok) throw new Error(data.msg || `Request failed (${response.status})`);
++  return data;
++}
++
 +let uxGeneration = 0;
 +let uxFindStartRequest = null;
 +async function uxLoad(showSettings = false, generation = uxGeneration) {
@@ -8900,6 +8958,38 @@ index fd61602..dd67315 100644
 +  } catch (err) { status.textContent = `Could not save all settings: ${err.message}. Reload to check current values.`; }
 +  finally { button.disabled = false; }
 +});
++// Wake on LAN controls. Both actions are explicit button presses; nothing is
++// sent on page load, so opening the dashboard cannot wake a machine.
++$("#wol-send")?.addEventListener("click", async () => {
++  const status = $("#wol-status"), button = $("#wol-send"), mac = $("#wol-mac");
++  const value = (mac?.value || "").trim();
++  if (!value) { status.textContent = "Enter a MAC address first."; return; }
++  button.disabled = true;
++  status.textContent = "Sending...";
++  try {
++    const data = await wolPost("/wol/send", {mac: value});
++    status.textContent = `${data.msg} (broadcast ${data.broadcast})`;
++  } catch (err) { status.textContent = `Not sent: ${err.message}`; }
++  finally { button.disabled = false; }
++});
++$("#wol-save")?.addEventListener("click", async () => {
++  const status = $("#wol-status"), button = $("#wol-save");
++  const token = ($("#wol-token")?.value || "").trim();
++  const chat = ($("#wol-chat")?.value || "").trim();
++  if (!token && !chat) { status.textContent = "Nothing to save."; return; }
++  button.disabled = true;
++  status.textContent = "Saving...";
++  try {
++    // Only send the token when one was typed: a blank field means "keep the
++    // stored one", because the browser is never given the stored token back.
++    if (token) await wolPost("/wol/config", {token});
++    if (chat) await wolPost("/wol/config", {chatId: chat});
++    if ($("#wol-token")) $("#wol-token").value = "";
++    status.textContent = "Saved. Start the bot from WiFi -> LAN & HTTP -> Telegram WoL.";
++    await wolLoad();
++  } catch (err) { status.textContent = `Not saved: ${err.message}`; }
++  finally { button.disabled = false; }
++});
 +$("#ux-find")?.addEventListener("click", async () => {
 +  const status = $("#ux-status"), button = $("#ux-find");
 +  const generation = ++uxGeneration;
@@ -8934,6 +9024,7 @@ index fd61602..dd67315 100644
 +  finally { stopButton.disabled = false; if (generation === uxGeneration) findButton.disabled = false; }
 +});
 +if ($("#ux-status")) uxLoad(true);
++if ($("#wol-status")) wolLoad();
 +
 + // ==== SecLab compact subtabs + overview mirror (2026-11) ====
 + function switchSlab(name){
@@ -19452,10 +19543,10 @@ index 0000000..a28c8b5
 +
 +#endif
 diff --git a/src/core/wifi/webInterface.cpp b/src/core/wifi/webInterface.cpp
-index a8679bd..4d1574f 100644
+index a8679bd..e35cf1f 100644
 --- a/src/core/wifi/webInterface.cpp
 +++ b/src/core/wifi/webInterface.cpp
-@@ -1,19 +1,49 @@
+@@ -1,19 +1,51 @@
  #include "webInterface.h"
 +#include "web_navigation.h"
 +#include "core/dsolution_ux.h"
@@ -19490,6 +19581,8 @@ index a8679bd..4d1574f 100644
 +#include "modules/wifi/pmkid_capture.h"
 +#include "modules/wifi/portal_napt.h"
 +#include "modules/wifi/responder_plus.h"
++#include "modules/wol/telegram_wol.h"
++#include "modules/wol/wol.h"
 +#endif
  #include "webFiles.h"
  #include <MD5Builder.h>
@@ -19505,7 +19598,7 @@ index a8679bd..4d1574f 100644
  #include <globals.h>
  
  File uploadFile;
-@@ -22,12 +52,707 @@ FS _webFS = LittleFS;
+@@ -22,12 +54,707 @@ FS _webFS = LittleFS;
  const int default_webserverporthttp = 80;
  
  // WiFi as an Access Point
@@ -20215,7 +20308,7 @@ index a8679bd..4d1574f 100644
  
  // Generate random token
  String generateToken(int length = 24) {
-@@ -42,36 +767,73 @@ String generateToken(int length = 24) {
+@@ -42,36 +769,73 @@ String generateToken(int length = 24) {
  **  Turn off the WebUI
  **********************************************************************/
  void stopWebUi() {
@@ -20304,7 +20397,7 @@ index a8679bd..4d1574f 100644
  
      // Disconnect WiFi AP mode if it's the WebUI's AP
      // Check if we're in AP or APSTA mode (used by WebUI)
-@@ -82,30 +844,41 @@ void cleanlyStopWebUiForWiFiFeature() {
+@@ -82,30 +846,41 @@ void cleanlyStopWebUiForWiFiFeature() {
          vTaskDelay(pdMS_TO_TICKS(250));
      }
  
@@ -20363,7 +20456,7 @@ index a8679bd..4d1574f 100644
  }
  
  /**********************************************************************
-@@ -127,6 +900,7 @@ String humanReadableSize(uint64_t bytes) {
+@@ -127,6 +902,7 @@ String humanReadableSize(uint64_t bytes) {
  String listFiles(FS &fs, const String &folder) {
      // log_i("Listfiles Start");
      String returnText = "pa:" + folder + ":0\n";
@@ -20371,7 +20464,7 @@ index a8679bd..4d1574f 100644
      // Serial.println("Listing files stored on SD");
  
      _webFS = fs;
-@@ -168,19 +942,26 @@ String listFiles(FS &fs, const String &folder) {
+@@ -168,19 +944,26 @@ String listFiles(FS &fs, const String &folder) {
  ** used by server->on functions to discern whether a user has the correct
  ** httpapitoken OR is authenticated by username and password
  **********************************************************************/
@@ -20410,7 +20503,7 @@ index a8679bd..4d1574f 100644
      if (onFailureReturnLoginPage) {
          serveWebUIFile(request, "login.html", "text/html", true, login_html, login_html_size);
      } else {
-@@ -220,49 +1001,68 @@ void createDirRecursive(const String &path, FS fs) {
+@@ -220,49 +1003,68 @@ void createDirRecursive(const String &path, FS fs) {
  **  Function: handleUpload
  ** handles uploads to the filserver
  **********************************************************************/
@@ -20518,7 +20611,7 @@ index a8679bd..4d1574f 100644
      }
  }
  
-@@ -272,43 +1072,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
+@@ -272,43 +1074,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
  **  Function: drawWebUiScreen
  **  Draw information on screen of WebUI.
  **********************************************************************/
@@ -20741,7 +20834,7 @@ index a8679bd..4d1574f 100644
  
  #if defined(HAS_TOUCH)
      TouchFooter();
-@@ -348,11 +1301,29 @@ void serveWebUIFile(
+@@ -348,11 +1303,29 @@ void serveWebUIFile(
  ) {
      AsyncWebServerResponse *response = nullptr;
      FS *fs = NULL;
@@ -20775,7 +20868,7 @@ index a8679bd..4d1574f 100644
      if (fs) {
          response = request->beginResponse(*fs, "/BruceWebUI/" + filename, contentType);
      } else {
-@@ -361,6 +1332,7 @@ void serveWebUIFile(
+@@ -361,6 +1334,7 @@ void serveWebUIFile(
                           ";--sec-color:" + color565ToWebHex(bruceConfig.secColor) +
                           ";--background:" + color565ToWebHex(bruceConfig.bgColor) + ";}";
              AsyncWebServerResponse *themeResponse = request->beginResponse(200, "text/css", css);
@@ -20783,7 +20876,7 @@ index a8679bd..4d1574f 100644
              request->send(themeResponse);
              return;
          }
-@@ -369,6 +1341,7 @@ void serveWebUIFile(
+@@ -369,6 +1343,7 @@ void serveWebUIFile(
              if (!response->addHeader("Content-Encoding", "gzip")) log_e("Failed to add gzip header");
          }
      }
@@ -20791,7 +20884,7 @@ index a8679bd..4d1574f 100644
      request->send(response);
  }
  
-@@ -379,11 +1352,12 @@ void serveWebUIFile(
+@@ -379,11 +1354,12 @@ void serveWebUIFile(
  static bool startMdnsResponder() {
      RAM_LOG("before MDNS");
  
@@ -20806,7 +20899,7 @@ index a8679bd..4d1574f 100644
  
      RAM_LOG("after MDNS");
      return true;
-@@ -456,154 +1430,1233 @@ void configureWebServer() {
+@@ -456,154 +1432,1343 @@ void configureWebServer() {
      server->on("/index.js", HTTP_GET, [](AsyncWebServerRequest *request) {
          serveWebUIFile(request, "index.js", "text/javascript", true, index_js, index_js_size);
      });
@@ -21932,6 +22025,116 @@ index a8679bd..4d1574f 100644
 +    });
 +#endif
 +
++    // ---------------------------------------------------------------------
++    // Wake on LAN: configure the bot and send a magic packet from the browser.
++    //
++    // Typing a 45-character bot token with three buttons is painful, so the
++    // token and chat id are edited here instead. The token is WRITE-ONLY over
++    // HTTP: GET reports only whether one is stored and how long it is, so a
++    // stolen session cannot read it back out.
++    // ---------------------------------------------------------------------
++    server->on("/wol/config", HTTP_GET, [](AsyncWebServerRequest *request) {
++        if (!checkUserWebAuth(request)) return;
++        String json;
++        json.reserve(256);
++        json += "{\"ok\":true,\"tokenLen\":";
++        json += String(bruceConfig.wolBotToken.length());
++        json += ",\"chatId\":\"";
++        json += jsonEscape(bruceConfig.wolBotChatId);
++        json += "\",\"running\":";
++        json += (wolbot::isRunning() ? "true" : "false");
++        json += ",\"onWifi\":";
++        json += (WiFi.status() == WL_CONNECTED ? "true" : "false");
++        json += ",\"ip\":\"";
++        json += WiFi.localIP().toString();
++        json += "\"}";
++        request->send(200, "application/json", json);
++    });
++
++    server->on("/wol/config", HTTP_POST, [](AsyncWebServerRequest *request) {
++        if (!checkUserWebAuth(request)) return;
++        if (!request->hasHeader("X-Bruce-UI") || request->getHeader("X-Bruce-UI")->value() != "1") {
++            request->send(403, "application/json", "{\"ok\":false,\"msg\":\"Browser security check failed\"}");
++            return;
++        }
++        // Writing config touches flash. Refuse while an OTA is writing, otherwise
++        // the two writers race for the same partition.
++        if (isOtaInProgress()) {
++            request->send(409, "application/json", "{\"ok\":false,\"msg\":\"OTA in progress\"}");
++            return;
++        }
++
++        if (request->hasArg("token")) {
++            String token = request->arg("token");
++            token.trim();
++            // A BotFather token is "<digits>:<35 chars>". Reject anything else
++            // rather than storing a typo that only fails at the first HTTPS call.
++            int colon = token.indexOf(':');
++            bool looksValid = colon > 0 && token.length() > 30 && token.length() < 100 &&
++                              token.substring(0, colon).length() >= 8;
++            if (looksValid) {
++                for (size_t i = 0; i < token.length() && looksValid; i++) {
++                    char c = token[i];
++                    bool okChar = isalnum((unsigned char)c) || c == ':' || c == '-' || c == '_';
++                    if (!okChar) looksValid = false;
++                }
++            }
++            if (!looksValid) {
++                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Token does not look like a BotFather token\"}");
++                return;
++            }
++            bruceConfig.setWolBotToken(token);
++        }
++
++        if (request->hasArg("chatId")) {
++            String chat = request->arg("chatId");
++            chat.trim();
++            bool ok = chat.length() > 0 && chat.length() < 20;
++            size_t start = (ok && chat[0] == '-') ? 1 : 0;
++            for (size_t i = start; i < chat.length() && ok; i++) {
++                if (!isdigit((unsigned char)chat[i])) ok = false;
++            }
++            if (!ok) {
++                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Chat id must be a number\"}");
++                return;
++            }
++            bruceConfig.setWolBotChatId(chat);
++        }
++
++        request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Saved\"}");
++    });
++
++    // Send a magic packet straight from the browser. Useful while testing: the
++    // board stays on the WebUI screen and does not need to be touched.
++    server->on("/wol/send", HTTP_POST, [](AsyncWebServerRequest *request) {
++        if (!checkUserWebAuth(request)) return;
++        if (!request->hasHeader("X-Bruce-UI") || request->getHeader("X-Bruce-UI")->value() != "1") {
++            request->send(403, "application/json", "{\"ok\":false,\"msg\":\"Browser security check failed\"}");
++            return;
++        }
++        if (!request->hasArg("mac")) {
++            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"mac is required\"}");
++            return;
++        }
++        uint8_t mac[6];
++        if (!wol::parseMac(request->arg("mac").c_str(), mac)) {
++            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid MAC address\"}");
++            return;
++        }
++        if (WiFi.status() != WL_CONNECTED) {
++            request->send(409, "application/json", "{\"ok\":false,\"msg\":\"Board is not on Wi-Fi\"}");
++            return;
++        }
++        bool sent = wol::sendMagicPacket(mac);
++        if (!sent) {
++            request->send(502, "application/json", "{\"ok\":false,\"msg\":\"Send failed\"}");
++            return;
++        }
++        String json = String("{\"ok\":true,\"msg\":\"Magic packet sent\",\"broadcast\":\"") +
++                      wol::currentBroadcast().toString() + "\"}";
++        request->send(200, "application/json", json);
++    });
++
 +    // Screen timeouts and power profile (shared with the device settings menu).
 +    server->on("/screen/settings", HTTP_GET, [](AsyncWebServerRequest *request) {
 +        if (!checkUserWebAuth(request)) return;
@@ -22157,7 +22360,7 @@ index a8679bd..4d1574f 100644
                  FS *fs;
                  if (useSD) {
                      fs = &SD;
-@@ -632,6 +2685,11 @@ void configureWebServer() {
+@@ -632,6 +2797,11 @@ void configureWebServer() {
                  } else {
                      if (strcmp(fileAction.c_str(), "download") == 0) {
                          request->send(*fs, fileName, "application/octet-stream", true);
@@ -22169,7 +22372,7 @@ index a8679bd..4d1574f 100644
                      } else if (strcmp(fileAction.c_str(), "image") == 0) {
                          String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
                          // https://www.iana.org/assignments/media-types/media-types.xhtml#image
-@@ -700,7 +2758,7 @@ void configureWebServer() {
+@@ -700,7 +2870,7 @@ void configureWebServer() {
  
                  File editFile = fs->open(fileName, FILE_WRITE);
                  if (editFile) {
@@ -22178,7 +22381,7 @@ index a8679bd..4d1574f 100644
                          request->send(200, "text/plain", "File edited: " + fileName);
                      } else {
                          request->send(500, "text/plain", "Failed to write to file: " + fileName);
-@@ -720,7 +2778,13 @@ void configureWebServer() {
+@@ -720,7 +2890,13 @@ void configureWebServer() {
      server->on(
          "/upload",
          HTTP_POST,
@@ -22193,7 +22396,7 @@ index a8679bd..4d1574f 100644
          handleUpload
      );
  
-@@ -737,6 +2801,427 @@ void configureWebServer() {
+@@ -737,6 +2913,427 @@ void configureWebServer() {
              }
          }
      });
@@ -22621,7 +22824,7 @@ index a8679bd..4d1574f 100644
      server->begin();
      Serial.println("Webserver started");
  }
-@@ -745,25 +3230,78 @@ void configureWebServer() {
+@@ -745,25 +3342,78 @@ void configureWebServer() {
  **  Function: startWebUi
  **  Start the WebUI
  **********************************************************************/
@@ -22672,15 +22875,15 @@ index a8679bd..4d1574f 100644
 +        }
 +        WiFi.softAPdisconnect(true);
 +        vTaskDelay(pdMS_TO_TICKS(80));
-+    }
-+
+     }
+ 
+-    // configure web server
 +    if (!bruceConfig.wifi.empty() && wifiConnecttoKnownNet()) {
 +        wifiIP = WiFi.localIP().toString();
 +        if (server) mdnsRunning = startMdnsResponder();
 +        return true;
-     }
- 
--    // configure web server
++    }
++
 +    return wifiConnectMenu(WIFI_STA);
 +}
 +
@@ -22709,7 +22912,7 @@ index a8679bd..4d1574f 100644
          new (server) AsyncWebServer(default_webserverporthttp);
  
          configureWebServer();
-@@ -771,24 +3309,213 @@ void startWebUi(bool mode_ap) {
+@@ -771,24 +3421,213 @@ void startWebUi(bool mode_ap) {
          isWebUIActive = true;
      }
      tft.setLogging();
@@ -22887,7 +23090,10 @@ index a8679bd..4d1574f 100644
 +        Serial.println("[WebUI] Starting headless background server...");
 +        if (psramFound()) server = (AsyncWebServer *)ps_malloc(sizeof(AsyncWebServer));
 +        else server = (AsyncWebServer *)malloc(sizeof(AsyncWebServer));
-+
+ 
+-    options.clear();
+-    options.emplace_back("Run in background", []() {});
+-    options.emplace_back("Exit", [&closeServer]() { closeServer = true; });
 +        if (server) {
 +            new (server) AsyncWebServer(default_webserverporthttp);
 +            configureWebServer();
@@ -22899,9 +23105,7 @@ index a8679bd..4d1574f 100644
 +        }
 +    }
  
--    options.clear();
--    options.emplace_back("Run in background", []() {});
--    options.emplace_back("Exit", [&closeServer]() { closeServer = true; });
+-    loopOptions(options);
 +    // Cancellation can arrive while configureWebServer is running. Do not leave
 +    // a late-started server behind after the user asked to stop it.
 +    if (s_webUiCancelRequested && isWebUIActive) stopWebUi();
@@ -22909,7 +23113,10 @@ index a8679bd..4d1574f 100644
 +    return isWebUIActive;
 +}
  
--    loopOptions(options);
+-    if (closeServer) {
+-        stopWebUi();
+-        vTaskDelay(pdMS_TO_TICKS(100));
+-        if (!keepWifiConnected) { wifiDisconnect(); }
 +static void webUiAutoStartTask(void *pvParameters) {
 +    (void)pvParameters;
 +    for (int i = 0; i < 9 && !s_webUiCancelRequested; i++) {
@@ -22922,11 +23129,7 @@ index a8679bd..4d1574f 100644
 +    }
 +    vTaskDelete(NULL);
 +}
- 
--    if (closeServer) {
--        stopWebUi();
--        vTaskDelay(pdMS_TO_TICKS(100));
--        if (!keepWifiConnected) { wifiDisconnect(); }
++
 +void startWebUiBackgroundTask() {
 +    if (server || isWebUIActive || s_webUiStarting || s_webUiQueued) return;
 +    s_webUiCancelRequested = false;

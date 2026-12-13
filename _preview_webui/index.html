@@ -99,6 +99,29 @@
             </details>
             <div id="ux-status" role="status" aria-live="polite">Loading controls...</div>
           </div>
+          <div class="ux-settings" aria-label="Wake on LAN">
+            <h4>Wake on LAN</h4>
+            <label for="wol-mac">Target MAC</label>
+            <input id="wol-mac" type="text" inputmode="text" autocomplete="off"
+                   placeholder="AA:BB:CC:DD:EE:FF" maxlength="17" />
+            <div class="sl-row">
+              <button type="button" class="btn-action" id="wol-send">Send magic packet</button>
+            </div>
+            <small>Use the MAC of the <b>wired</b> adapter (ipconfig /all). A magic packet cannot cross a router, so this only reaches devices on the board's own network.</small>
+
+            <h4>Telegram bot</h4>
+            <label for="wol-token">Bot token</label>
+            <input id="wol-token" type="password" autocomplete="off" spellcheck="false"
+                   placeholder="not set - paste the BotFather token" />
+            <label for="wol-chat">Your chat id</label>
+            <input id="wol-chat" type="text" inputmode="numeric" autocomplete="off"
+                   placeholder="e.g. 987654321" maxlength="20" />
+            <div class="sl-row">
+              <button type="button" class="btn-action" id="wol-save">Save bot settings</button>
+            </div>
+            <small>Send <code>/id</code> to the bot from your phone to learn your chat id; it answers every stranger with their own id and refuses to act for them. The token is stored on the board and never sent back to the browser. Start the bot from the device menu: WiFi -&gt; LAN &amp; HTTP -&gt; Telegram WoL.</small>
+            <div id="wol-status" role="status" aria-live="polite">Loading...</div>
+          </div>
           <div id="dash-action-status" class="ota-status hidden"></div>
         </div>
 

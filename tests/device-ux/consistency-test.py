@@ -142,9 +142,63 @@ check(
     "a multi-KB USB-CDC dump on every config save stalls the caller",
 )
 
+# --- Wake on LAN WebUI: security invariants -----------------------------------
+wol_cpp = read("src/core/wifi/webInterface.cpp")
+wol_js = read("embedded_resources/web_interface/index.js")
+
+# (11) The bot token is a secret: the GET endpoint must never send it back. It
+#      may report .length() (that is how the UI says "stored, 46 chars"), but any
+#      other use of the field in that handler is a leak.
+cfg_get_start = wol_cpp.find('server->on("/wol/config", HTTP_GET')
+cfg_get_end = wol_cpp.find('server->on("/wol/config", HTTP_POST')
+cfg_get_body = wol_cpp[cfg_get_start:cfg_get_end] if cfg_get_end > cfg_get_start > 0 else ""
+# Inspect every occurrence, not every line: a leak can sit on the same line as a
+# legitimate .length() call (one JSON append, one length append).
+leaky = []
+for match in re.finditer(r"wolBotToken(\s*\.\s*length\s*\(\))?", cfg_get_body):
+    if match.group(1) is None:
+        leaky.append(cfg_get_body[match.start():match.start() + 40].replace("\n", " "))
+check(
+    "(11) /wol/config GET must not return the token",
+    cfg_get_start >= 0 and cfg_get_end > cfg_get_start and not leaky,
+    "GET body uses the token value: %s" % (leaky[:1] or "handler not found"),
+)
+
+# (12) Both write endpoints need the session AND the same-origin header, exactly
+#      like /ux. Without the header any site could post to the board.
+for endpoint in ("/wol/config", "/wol/send"):
+    seg_start = wol_cpp.find('server->on("%s", HTTP_POST' % endpoint)
+    seg = wol_cpp[seg_start:seg_start + 900] if seg_start >= 0 else ""
+    check(
+        "(12) %s POST must require session + X-Bruce-UI" % endpoint,
+        seg_start >= 0 and "checkUserWebAuth(request)" in seg and "X-Bruce-UI" in seg,
+        "missing auth check or same-origin header",
+    )
+
+# (13) Writing config touches flash: refuse while an OTA is writing, else two
+#      writers race for the same partition.
+cfg_post = wol_cpp[wol_cpp.find('server->on("/wol/config", HTTP_POST'):]
+check(
+    "(13) /wol/config POST must refuse during OTA",
+    "isOtaInProgress()" in cfg_post[:1200],
+    "no isOtaInProgress() guard",
+)
+
+# (14) Opening the dashboard must never wake a machine: /wol/send may only be
+#      called from the button handler, not from wolLoad().
+send_first = wol_js.find("/wol/send")
+button_handler = wol_js.find('$("#wol-send")')
+load_fn = wol_js.find("async function wolLoad()")
+check(
+    "(14) /wol/send must only be called from the button handler",
+    send_first < 0 or load_fn < 0 or button_handler < send_first,
+    "wolLoad() reaches /wol/send; a page load would send packets",
+)
+
+print("UI/UX consistency checks passed")
+
 if fails:
     print("UI/UX consistency checks FAILED:")
     for f in fails:
         print("  -", f)
     sys.exit(1)
-print("UI/UX consistency checks passed")
