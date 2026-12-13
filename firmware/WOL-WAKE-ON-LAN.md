@@ -599,3 +599,127 @@ những máy mạch đã thấy trong mạng.
 Điểm cuối quan trọng: **cắm cáp mạng vào laptop** khi muốn WoL. Máy có cổng
 RJ-45 sẵn, đây là lợi thế lớn so với laptop phải dùng dongle USB-C (dongle
 thường mất điện khi máy tắt → WoL chết).
+
+---
+
+## 10. Bot Telegram — dùng thật (bản đã build)
+
+### Vì sao đây là mảnh ghép đúng cho bạn
+
+Bạn **chỉ dùng Wi-Fi**. Menu `Wake on LAN` trong mạch chỉ hoạt động khi bạn đang
+ở nhà (mạch và laptop cùng mạng). Ra khỏi nhà là hết. Bot Telegram giải quyết
+đúng chỗ đó:
+
+```
+Điện thoại (bất kỳ đâu, 4G)  →  Telegram  →  mạch GỌI RA api.telegram.org  →  magic packet trong LAN
+```
+
+Mạch **gọi ra ngoài**, nên không cần IP công khai, không cần mở cổng, **qua CGNAT
+được**. Nhưng phải nói rõ một giới hạn của Wi-Fi (xem 10.5).
+
+### 10.1 Tạo bot (2 phút)
+
+1. Telegram → tìm **@BotFather** → `/newbot` → đặt tên → nhận **token** dạng
+   `1234567890:AAH...` (giữ bí mật).
+2. Tìm **@userinfobot** → `/start` → nhận **chat id** của bạn (dạng `987654321`).
+
+### 10.2 Cấu hình trên mạch
+
+```
+WiFi → LAN & HTTP → Telegram WoL
+   ├── Bot token: not set     ← dán token
+   ├── Chat id: not set       ← nhập số chat id
+   └── Start bot              ← chạy task nền
+```
+
+- Token **không hiện lại** trên màn hình, chỉ hiện số ký tự — tránh lộ khi bạn
+  chụp màn hình chia sẻ.
+- Bấm `Start bot` sẽ tự vào mạng Wi-Fi nếu chưa vào.
+- Menu hiện `Telegram WoL [ON]` khi bot đang chạy.
+
+### 10.3 Lệnh bot nghe
+
+| Lệnh | Việc |
+|---|---|
+| `/wake AA:BB:CC:DD:EE:FF` | gửi magic packet tới MAC đó |
+| `/status` | IP mạch, RSSI, RAM trống, uptime |
+| `/help` | danh sách lệnh |
+
+Lấy MAC của laptop (card Ethernet):
+
+```powershell
+ipconfig /all    # mục "Ethernet adapter", dòng Physical Address
+```
+
+### 10.4 Ba hàng rào an toàn đã có trong code
+
+| Hàng rào | Chi tiết |
+|---|---|
+| **Chỉ chủ bot** | Mọi chat khác bị từ chối. Người lạ nhắn lần đầu sẽ được trả về **chat id của họ**, nhưng **không** điều khiển được gì |
+| **Bỏ lệnh tồn** | Khởi động xong là vứt các lệnh Telegram đã xếp hàng — mất điện xong không bị tự bật máy lúc nửa đêm |
+| **Không mở cổng** | Mạch chỉ gọi ra; không có server nào chạy trên mạch để người ngoài chọc vào |
+
+Thêm: token và chat id lưu trong `bruce.conf` và **không** bị in ra Serial.
+
+### 10.5 Giới hạn thật của Wi-Fi — đọc kỹ chỗ này
+
+WoL cần card mạng **nghe được magic packet**. Với laptop chỉ nối Wi-Fi:
+
+| Tình huống | Kết quả |
+|---|---|
+| Laptop **Sleep** hoặc **Modern Standby**, Wi-Fi vẫn bật và card hỗ trợ **WoWLAN** | ⚠️ **có thể** đánh thức — tuỳ card và driver |
+| Laptop **tắt hẳn** (S5) | ❌ **không** — card Wi-Fi mất điện hoàn toàn, không ai nghe |
+| Laptop Sleep nhưng Windows ngắt Wi-Fi để tiết kiệm pin | ❌ không |
+| Inspiron 7467 **cắm cáp LAN** | ✅ WoL chắc chắn (mục 9) |
+
+Nói thẳng: **WoWLAN trên laptop là "có thể", không phải "chắc chắn".** Kể cả khi
+mọi thứ đúng, tỉ lệ thành công thấp hơn nhiều so với cắm cáp.
+
+### 10.6 Cách kiểm WoWLAN trên máy bạn trước khi tin bot
+
+```powershell
+# 1. Card Wi-Fi có được phép đánh thức không? (tên card Wi-Fi phải xuất hiện)
+powercfg /devicequery wake_armed
+
+# 2. Card Wi-Fi có hỗ trợ wake-on-WLAN không?
+Get-NetAdapterPowerManagement -Name "Wi-Fi"
+#    WakeOnMagicPacket / WakeOnPattern phải có giá trị, không bị "Unsupported"
+```
+
+Nếu `wake_armed` **không** có card Wi-Fi → WoWLAN không dùng được, bot chỉ hữu
+ích khi laptop nối cáp.
+
+Cách thử thật, 3 bước:
+1. Cho laptop **Sleep** (đừng Shutdown), cắm sạc.
+2. Từ điện thoại (tắt Wi-Fi, dùng 4G) gửi `/wake <MAC>`.
+3. Laptop có lên không? Thử 3 lần rồi tính tỉ lệ.
+
+### 10.7 Nếu WoWLAN thất bại: hai đường thay thế
+
+| Cách | Với trường hợp của bạn |
+|---|---|
+| **Để laptop Sleep thay vì Shutdown** | Tăng mạnh tỉ lệ thành công, và là cách dễ nhất |
+| **Cắm dây LAN** dù chỉ khi đi vắng | Inspiron 7467 có cổng RJ-45 sẵn — đây là cách **chắc nhất**, và dùng được mọi tính năng WoL |
+| **Sạc qua ổ cắm relay** (nếu BIOS có Power-on-AC) | Inspiron 7467 dùng BIOS Dell cổ điển — **cần kiểm tra** xem có mục *AC Behavior* không |
+
+### 10.8 Từng bước trên mạch
+
+```
+1. Nạp firmware, cấu hình Wi-Fi (WiFi → Connect to WiFi)
+2. WiFi → LAN & HTTP → Telegram WoL → Bot token → dán token
+3.                                → Chat id  → nhập số
+4.                                → Start bot
+5. Điện thoại: tắt Wi-Fi, mở Telegram, gửi /wake <MAC>
+6. Mạch trả lời "Magic packet sent to ..." 
+7. Laptop lên trong 5–30 s (nếu WoWLAN hỗ trợ)
+```
+
+Nếu mạch trả lời `Send failed` → mạch chưa vào mạng hoặc không tính được địa chỉ
+broadcast: kiểm `/status`.
+
+### 10.9 Chi phí / vận hành
+
+- Mạch phải **bật thường xuyên** (cắm sạc, không tắt nguồn).
+- RAM dùng cho TLS: task 10 KB stack; code từ chối chạy nếu còn dưới 80 KB RAM
+  trống, để không chết giữa lúc bắt tay TLS.
+- Task chạy ưu tiên 1 (thấp hơn UI) nên màn hình không bị đơ.
