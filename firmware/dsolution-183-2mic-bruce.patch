@@ -11904,10 +11904,18 @@ index d8ec5e0..d1c5953 100644
  	; elecrow-28B
  	; elecrow-35B
 diff --git a/src/core/config.cpp b/src/core/config.cpp
-index e7ceca1..aaa6f6b 100644
+index e7ceca1..8f6e85a 100644
 --- a/src/core/config.cpp
 +++ b/src/core/config.cpp
-@@ -14,6 +14,8 @@ JsonDocument BruceConfig::toJson() const {
+@@ -2,6 +2,7 @@
+ #include "mifare_keys_manager.h"
+ #include "sd_functions.h"
+ #include <algorithm>
++#include <freertos/semphr.h> // saveFile() is reachable from two tasks
+ 
+ JsonDocument BruceConfig::toJson() const {
+     JsonDocument jsonDoc;
+@@ -14,6 +15,8 @@ JsonDocument BruceConfig::toJson() const {
      setting["themeOnSd"] = theme.fs;
  
      setting["dimmerSet"] = dimmerSet;
@@ -11916,7 +11924,7 @@ index e7ceca1..aaa6f6b 100644
      setting["bright"] = bright;
      setting["automaticTimeUpdateViaNTP"] = automaticTimeUpdateViaNTP;
      setting["tmz"] = tmz;
-@@ -22,8 +24,12 @@ JsonDocument BruceConfig::toJson() const {
+@@ -22,8 +25,12 @@ JsonDocument BruceConfig::toJson() const {
      setting["soundEnabled"] = soundEnabled;
      setting["soundVolume"] = soundVolume;
      setting["wifiAtStartup"] = wifiAtStartup;
@@ -11929,7 +11937,29 @@ index e7ceca1..aaa6f6b 100644
  
  #ifdef HAS_RGB_LED
      setting["ledBright"] = ledBright;
-@@ -45,6 +51,10 @@ JsonDocument BruceConfig::toJson() const {
+@@ -38,13 +45,31 @@ JsonDocument BruceConfig::toJson() const {
+     _webUI["user"] = webUI.user;
+     _webUI["pwd"] = webUI.pwd;
+     JsonObject _webUISessions = setting["webUISessions"].to<JsonObject>();
+-    for (size_t i = 0; i < webUISessions.size(); i++) { _webUISessions[String(i + 1)] = webUISessions[i]; }
++    // Snapshot under the session lock: the HTTP task appends on login, and
++    // iterating the live vector here is the data race that truncated saves.
++    {
++        std::vector<String> sessionSnapshot;
++        SemaphoreHandle_t m = configSessionsMutex();
++        if (m != nullptr && xSemaphoreTake(m, pdMS_TO_TICKS(100)) == pdTRUE) {
++            sessionSnapshot = webUISessions;
++            xSemaphoreGive(m);
++        } else {
++            sessionSnapshot = webUISessions;
++        }
++        for (size_t i = 0; i < sessionSnapshot.size(); i++) {
++            _webUISessions[String(i + 1)] = sessionSnapshot[i];
++        }
++    }
+ 
+     JsonObject _wifiAp = setting["wifiAp"].to<JsonObject>();
+     _wifiAp["ssid"] = wifiAp.ssid;
      _wifiAp["pwd"] = wifiAp.pwd;
      setting["wifiMAC"] = wifiMAC; //@IncursioHack
      setting["TerminalLog"] = TerminalLog;
@@ -11940,7 +11970,7 @@ index e7ceca1..aaa6f6b 100644
  
      JsonArray _evilWifiNames = setting["evilWifiNames"].to<JsonArray>();
      for (auto key : evilWifiNames) _evilWifiNames.add(key);
-@@ -74,6 +84,38 @@ JsonDocument BruceConfig::toJson() const {
+@@ -74,6 +99,38 @@ JsonDocument BruceConfig::toJson() const {
      setting["badUSBBLEKeyDelay"] = badUSBBLEKeyDelay;
      setting["badUSBBLEShowOutput"] = badUSBBLEShowOutput;
  
@@ -11979,7 +12009,7 @@ index e7ceca1..aaa6f6b 100644
      JsonArray dm = setting["disabledMenus"].to<JsonArray>();
      for (int i = 0; i < disabledMenus.size(); i++) { dm.add(disabledMenus[i]); }
  
-@@ -160,6 +202,16 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -160,6 +217,16 @@ void BruceConfig::fromFile(bool checkFS) {
          count++;
          log_e("Fail");
      }
@@ -11996,7 +12026,7 @@ index e7ceca1..aaa6f6b 100644
      if (!setting["bright"].isNull()) {
          bright = setting["bright"].as<int>();
      } else {
-@@ -208,6 +260,11 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -208,6 +275,11 @@ void BruceConfig::fromFile(bool checkFS) {
          count++;
          log_e("Fail");
      }
@@ -12008,7 +12038,7 @@ index e7ceca1..aaa6f6b 100644
      if (!setting["instantBoot"].isNull()) {
          instantBoot = setting["instantBoot"].as<int>();
      } else {
-@@ -219,6 +276,21 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -219,6 +291,21 @@ void BruceConfig::fromFile(bool checkFS) {
      } else {
          keyboardLang = "QWERTY";
      }
@@ -12030,7 +12060,7 @@ index e7ceca1..aaa6f6b 100644
  
  #ifdef HAS_RGB_LED
      if (!setting["ledBright"].isNull()) {
-@@ -300,6 +372,12 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -300,6 +387,12 @@ void BruceConfig::fromFile(bool checkFS) {
          count++;
          log_e("TerminalLog not found, using default");
      }
@@ -12043,7 +12073,7 @@ index e7ceca1..aaa6f6b 100644
  
      // Wifi List
      if (!setting["wifi"].isNull()) {
-@@ -415,6 +493,46 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -415,6 +508,46 @@ void BruceConfig::fromFile(bool checkFS) {
          log_e("Fail");
      }
  
@@ -12090,7 +12120,69 @@ index e7ceca1..aaa6f6b 100644
      if (!setting["disabledMenus"].isNull()) {
          disabledMenus.clear();
          JsonArray dm = setting["disabledMenus"].as<JsonArray>();
-@@ -455,8 +573,10 @@ void BruceConfig::saveFile() {
+@@ -443,7 +576,57 @@ void BruceConfig::fromFile(bool checkFS) {
+     log_i("Using config from file");
+ }
+ 
++/**
++ * One writer at a time.
++ *
++ * saveFile() is reached from two tasks: the Arduino loop (menu changes) and the
++ * AsyncTCP task (every WebUI save route). LittleFS is not safe against two
++ * concurrent writers, and toJson() walks the very containers those setters
++ * mutate, so a save that overlapped another save could corrupt or truncate
++ * bruce.conf. That is the "board freezes while saving" symptom.
++ */
++static SemaphoreHandle_t configSaveMutex() {
++    // A function-local static is initialised exactly once even when two tasks
++    // reach this at the same time (GCC -fthreadsafe-statics), which a plain
++    // pointer check is not: two racing callers could each create a mutex, and
++    // each would then "hold the lock" while the other wrote the file.
++    static SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
++    return mutex;
++}
++
++/** Take the lock. False when the wait timed out. */
++static bool lockConfigSave(uint32_t timeoutMs) {
++    SemaphoreHandle_t mutex = configSaveMutex();
++    if (mutex == nullptr) return true; // no heap left: a save is better than none
++    if (xSemaphoreTake(mutex, pdMS_TO_TICKS(timeoutMs)) == pdTRUE) return true;
++    log_e("Config save lock timed out; writing anyway");
++    return false;
++}
++
++static void unlockConfigSave() {
++    SemaphoreHandle_t mutex = configSaveMutex();
++    if (mutex != nullptr) xSemaphoreGive(mutex);
++}
++
++/**
++ * Separate lock for the session list.
++ *
++ * webUISessions is written by the HTTP task (login, logout) and read by toJson()
++ * while a save is in progress. It cannot share the save mutex: the login path
++ * would then hold up a save and vice versa. A copy is taken under this lock so
++ * the JSON walk never iterates a vector that is being modified.
++ */
++static SemaphoreHandle_t configSessionsMutex() {
++    static SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
++    return mutex;
++}
++
+ void BruceConfig::saveFile() {
++    // Wait rather than skip: a skipped save means the user's change is lost and
++    // the next boot reverts it, which is worse than a short delay. The wait is
++    // short because a save is a few KB and the holder finishes in tens of ms.
++    bool locked = lockConfigSave(2000);
++
+     FS *fs = &LittleFS;
+     JsonDocument jsonDoc = toJson();
+ 
+@@ -452,17 +635,22 @@ void BruceConfig::saveFile() {
+     if (!file) {
+         log_e("Failed to open config file");
+         file.close();
++        if (locked) unlockConfigSave();
          return;
      };
  
@@ -12103,7 +12195,15 @@ index e7ceca1..aaa6f6b 100644
      if (serializeJsonPretty(jsonDoc, file) < 5) log_e("Failed to write config file");
      else log_i("config file written successfully");
  
-@@ -474,11 +594,16 @@ void BruceConfig::factoryReset() {
+     file.close();
+ 
+     if (setupSdCard()) copyToFs(LittleFS, SD, filepath, false);
++
++    if (locked) unlockConfigSave();
+ }
+ 
+ void BruceConfig::factoryReset() {
+@@ -474,11 +662,16 @@ void BruceConfig::factoryReset() {
  
  void BruceConfig::validateConfig() {
      validateDimmerValue();
@@ -12120,7 +12220,7 @@ index e7ceca1..aaa6f6b 100644
  #ifdef HAS_RGB_LED
      validateLedBrightValue();
      validateLedColorValue();
-@@ -493,6 +618,7 @@ void BruceConfig::validateConfig() {
+@@ -493,6 +686,7 @@ void BruceConfig::validateConfig() {
      validateMainMenuStyle();
      validateBadUSBBLEKeyboardLayout();
      validateBadUSBBLEKeyDelay();
@@ -12128,7 +12228,7 @@ index e7ceca1..aaa6f6b 100644
      validateEvilEndpointCreds();
      validateEvilEndpointSsid();
      validateEvilPasswordMode();
-@@ -511,8 +637,29 @@ void BruceConfig::setDimmer(int value) {
+@@ -511,8 +705,29 @@ void BruceConfig::setDimmer(int value) {
  }
  
  void BruceConfig::validateDimmerValue() {
@@ -12160,7 +12260,7 @@ index e7ceca1..aaa6f6b 100644
  }
  
  void BruceConfig::setBright(uint8_t value) {
-@@ -580,6 +727,58 @@ void BruceConfig::validateWifiAtStartupValue() {
+@@ -580,6 +795,58 @@ void BruceConfig::validateWifiAtStartupValue() {
      if (wifiAtStartup > 1) wifiAtStartup = 1;
  }
  
@@ -12219,7 +12319,7 @@ index e7ceca1..aaa6f6b 100644
  #ifdef HAS_RGB_LED
  void BruceConfig::setLedBright(int value) {
      ledBright = value;
-@@ -663,6 +862,26 @@ void BruceConfig::setTerminalLog(bool value) {
+@@ -663,6 +930,34 @@ void BruceConfig::setTerminalLog(bool value) {
      saveFile();
  }
  
@@ -12228,25 +12328,33 @@ index e7ceca1..aaa6f6b 100644
 +    saveFile();
 +}
 +
++void BruceConfig::setWolBotTokenInRam(const String &value) { wolBotToken = value; }
++
 +void BruceConfig::setWolBotChatId(const String &value) {
 +    wolBotChatId = value;
 +    saveFile();
 +}
++
++void BruceConfig::setWolBotChatIdInRam(const String &value) { wolBotChatId = value; }
 +
 +void BruceConfig::setWolHosts(const String &value) {
 +    wolHosts = value;
 +    saveFile();
 +}
 +
++void BruceConfig::setWolHostsInRam(const String &value) { wolHosts = value; }
++
 +void BruceConfig::setWolDefaultHost(const String &value) {
 +    wolDefaultHost = value;
 +    saveFile();
 +}
 +
++void BruceConfig::setWolDefaultHostInRam(const String &value) { wolDefaultHost = value; }
++
  void BruceConfig::addWifiCredential(const String &ssid, const String &pwd) {
      wifi[ssid] = pwd;
      saveFile();
-@@ -801,7 +1020,7 @@ void BruceConfig::setMainMenuStyle(int value) {
+@@ -801,7 +1096,7 @@ void BruceConfig::setMainMenuStyle(int value) {
  
  void BruceConfig::validateMainMenuStyle() {
      if (mainMenuStyle < MAIN_MENU_CAROUSEL || mainMenuStyle > MAIN_MENU_GRID)
@@ -12255,7 +12363,7 @@ index e7ceca1..aaa6f6b 100644
  }
  
  void BruceConfig::setBadUSBBLEKeyboardLayout(int value) {
-@@ -829,6 +1048,44 @@ void BruceConfig::setBadUSBBLEShowOutput(bool value) {
+@@ -829,6 +1124,44 @@ void BruceConfig::setBadUSBBLEShowOutput(bool value) {
      badUSBBLEShowOutput = value;
      saveFile();
  }
@@ -12300,29 +12408,80 @@ index e7ceca1..aaa6f6b 100644
  void BruceConfig::ensureMifareKeysLoaded() {
      if (!_mifareKeysLoaded) {
          MifareKeysManager::ensureLoaded(mifareKeys);
-@@ -909,13 +1166,18 @@ bool BruceConfig::isValidWebUISession(const String &token) {
-         return true; // Already most recent, no changes needed
+@@ -881,19 +1214,38 @@ void BruceConfig::removeQrCodeEntry(const String &menuName) {
+ }
+ 
+ void BruceConfig::addWebUISession(const String &token) {
++    addWebUISessionInRam(token);
++    saveFile();
++}
++
++void BruceConfig::addWebUISessionInRam(const String &token) {
++    SemaphoreHandle_t m = configSessionsMutex();
++    bool locked = m != nullptr && xSemaphoreTake(m, pdMS_TO_TICKS(200)) == pdTRUE;
+     webUISessions.push_back(token);
+     // Limit to maximum 5 sessions - remove oldest (first element) if exceeded
+     if (webUISessions.size() > 5) { webUISessions.erase(webUISessions.begin()); }
+-    saveFile();
++    if (locked) xSemaphoreGive(m);
+ }
+ 
+-void BruceConfig::removeWebUISession(const String &token) {
++void BruceConfig::removeWebUISessionInRam(const String &token) {
++    SemaphoreHandle_t m = configSessionsMutex();
++    bool locked = m != nullptr && xSemaphoreTake(m, pdMS_TO_TICKS(200)) == pdTRUE;
+     for (auto it = webUISessions.begin(); it != webUISessions.end(); ++it) {
+         if (*it == token) {
+             webUISessions.erase(it);
+             break;
+         }
+     }
++    if (locked) xSemaphoreGive(m);
++}
++
++
++void BruceConfig::persistConfig() { saveFile(); }
++
++void BruceConfig::removeWebUISession(const String &token) {
++    // Mutate under the session lock, but write the file outside it: saveFile()
++    // needs the save mutex and holding both invites a lock-order stall.
++    removeWebUISessionInRam(token);
+     saveFile();
+ }
+ 
+@@ -904,18 +1256,17 @@ bool BruceConfig::isValidWebUISession(const String &token) {
+         return false; // Token not found
      }
  
+-    // Check if token is already at the end (most recent position)
+-    if (it == webUISessions.end() - 1) {
+-        return true; // Already most recent, no changes needed
+-    }
+-
 -    // Move token to end and save
-+    // Move token to end. Deliberately in RAM only, no saveFile(): this runs on
-+    // the AsyncWebServer task for *every* authenticated request, and saveFile()
-+    // rewrites the whole config to LittleFS, copies it to the SD card and dumps
-+    // it to USB Serial. A request path must not touch flash, let alone an SD
-+    // card, or a single request can hold the HTTP task for seconds -- that is
-+    // how /ota/begin ends up unanswered while the browser waits on it.
-+    // Session order is a convenience, not state worth persisting.
-     webUISessions.erase(it);
-     webUISessions.push_back(token);
- 
-     // Limit to maximum 10 sessions
-     if (webUISessions.size() > 10) { webUISessions.erase(webUISessions.begin()); }
- 
+-    webUISessions.erase(it);
+-    webUISessions.push_back(token);
+-
+-    // Limit to maximum 10 sessions
+-    if (webUISessions.size() > 10) { webUISessions.erase(webUISessions.begin()); }
+-
 -    saveFile();
++    // Deliberately read-only.
++    //
++    // This used to move the token to the back as an LRU hint. That made every
++    // authenticated request mutate webUISessions while another task could be
++    // inside toJson(), which iterates the same vector during saveFile(): the
++    // iterator is invalidated mid-write, and the board hangs or writes a
++    // truncated bruce.conf. A request path must not touch container state that
++    // the saving task walks, so membership is all this answers now.
++    //
++    // The cost of dropping the hint: eviction is oldest-login-first instead of
++    // least-recently-used. With a 10-session cap that is not worth a data race.
++    (void)it;
      return true;
  }
 diff --git a/src/core/config.h b/src/core/config.h
-index 72d69eb..81eaf6d 100644
+index 72d69eb..51c69b4 100644
 --- a/src/core/config.h
 +++ b/src/core/config.h
 @@ -17,12 +17,77 @@
@@ -12496,7 +12655,7 @@ index 72d69eb..81eaf6d 100644
      void addWifiCredential(const String &ssid, const String &pwd);
      void addQrCodeEntry(const String &menuName, const String &content);
      void removeQrCodeEntry(const String &menuName);
-@@ -212,8 +312,18 @@ public:
+@@ -212,10 +312,42 @@ public:
      void setBadUSBBLEKeyDelay(uint16_t value);
      void validateBadUSBBLEKeyDelay();
      void setBadUSBBLEShowOutput(bool value);
@@ -12514,7 +12673,31 @@ index 72d69eb..81eaf6d 100644
 +    bool hasValidBadUsbAutoPayload() const;
  
      void addWebUISession(const String &token);
++    /// Same, but RAM only: the login route must not rewrite flash while the
++    /// browser waits. persistConfig() runs later on the saver task.
++    void addWebUISessionInRam(const String &token);
++    /// Same, RAM only. The logout route answers the browser before persisting.
++    void removeWebUISessionInRam(const String &token);
++
++    /**
++     * RAM-only variants of the setters above.
++     *
++     * A WebUI route must not write flash inside its handler: the browser is
++     * waiting on that handler, and saveFile() rewrites the whole config. The
++     * route calls one of these, then persistConfig() once, which the UI task
++     * runs after the response has already gone out.
++     */
++    void setWolHostsInRam(const String &value);
++    void setWolDefaultHostInRam(const String &value);
++    void setWolBotTokenInRam(const String &value);
++    void setWolBotChatIdInRam(const String &value);
++
++    /// Write the current in-RAM config to LittleFS. Trivial alias, but it names
++    /// the intent at the call site so a raw saveFile() in a route is visible.
++    void persistConfig();
      void removeWebUISession(const String &token);
+     bool isValidWebUISession(const String &token);
+ };
 diff --git a/src/core/display.cpp b/src/core/display.cpp
 index d3fe50a..8263573 100644
 --- a/src/core/display.cpp
@@ -19710,7 +19893,7 @@ index 0000000..a28c8b5
 +
 +#endif
 diff --git a/src/core/wifi/webInterface.cpp b/src/core/wifi/webInterface.cpp
-index a8679bd..efa838b 100644
+index a8679bd..bce9b73 100644
 --- a/src/core/wifi/webInterface.cpp
 +++ b/src/core/wifi/webInterface.cpp
 @@ -1,19 +1,53 @@
@@ -19767,7 +19950,7 @@ index a8679bd..efa838b 100644
  #include <globals.h>
  
  File uploadFile;
-@@ -22,12 +56,707 @@ FS _webFS = LittleFS;
+@@ -22,12 +56,756 @@ FS _webFS = LittleFS;
  const int default_webserverporthttp = 80;
  
  // WiFi as an Access Point
@@ -19915,6 +20098,55 @@ index a8679bd..efa838b 100644
 +static volatile bool s_wifiSwitchBusy = false;
 +static String s_pendingWifiSsid = "";
 +static String s_pendingWifiPwd = "";
++
++/**
++ * Deferred config save, on a task of its own.
++ *
++ * Routes that change a small field used to call saveFile() straight from the
++ * AsyncTCP handler. saveFile() serialises the whole config, rewrites bruce.conf
++ * in LittleFS and mirrors it to SD if a card is mounted -- while the browser
++ * waits for that very handler, and while the UI task may be writing the same
++ * file from a menu. Pressing "save" therefore froze the page and, with two
++ * writers, could truncate the config.
++ *
++ * A dedicated task keeps flash writes off the HTTP task without depending on
++ * the menu loop: the WebUI can run headless (no menu on screen), and a save
++ * must still land. The 150 ms debounce also collapses a burst of clicks into
++ * one write, which is what made repeated saves feel progressively slower.
++ */
++static TaskHandle_t s_configSaveTask = nullptr;
++static volatile bool s_configSavePending = false;
++
++static void configSaveTask(void *pvParameters) {
++    (void)pvParameters;
++    for (;;) {
++        // Sleep until a route asks for a save.
++        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
++        // Let the rest of the burst arrive before touching flash.
++        vTaskDelay(pdMS_TO_TICKS(150));
++        if (!s_configSavePending) continue;
++        s_configSavePending = false;
++        bruceConfig.persistConfig();
++    }
++}
++
++void webUiRequestConfigSave() {
++    s_configSavePending = true;
++    if (s_configSaveTask == nullptr) {
++        // Refuse to start a worker that cannot fit: the fallback write below is
++        // cheaper than a failed task creation plus a fragmented heap.
++        const uint32_t stackBytes = 5120 * sizeof(StackType_t) + sizeof(StaticTask_t);
++        bool fits = ESP.getFreeHeap() > stackBytes + 16384;
++        if (!fits || xTaskCreate(configSaveTask, "cfgSave", 5120, nullptr, 1, &s_configSaveTask) != pdPASS) {
++            // No worker: fall back to writing here. A slow save beats a lost one.
++            s_configSaveTask = nullptr;
++            s_configSavePending = false;
++            bruceConfig.persistConfig();
++            return;
++        }
++    }
++    xTaskNotifyGive(s_configSaveTask);
++}
 +
 +static bool startMdnsResponder();
 +
@@ -20477,7 +20709,7 @@ index a8679bd..efa838b 100644
  
  // Generate random token
  String generateToken(int length = 24) {
-@@ -42,36 +771,73 @@ String generateToken(int length = 24) {
+@@ -42,36 +820,73 @@ String generateToken(int length = 24) {
  **  Turn off the WebUI
  **********************************************************************/
  void stopWebUi() {
@@ -20566,7 +20798,7 @@ index a8679bd..efa838b 100644
  
      // Disconnect WiFi AP mode if it's the WebUI's AP
      // Check if we're in AP or APSTA mode (used by WebUI)
-@@ -82,30 +848,41 @@ void cleanlyStopWebUiForWiFiFeature() {
+@@ -82,30 +897,41 @@ void cleanlyStopWebUiForWiFiFeature() {
          vTaskDelay(pdMS_TO_TICKS(250));
      }
  
@@ -20625,7 +20857,7 @@ index a8679bd..efa838b 100644
  }
  
  /**********************************************************************
-@@ -127,6 +904,7 @@ String humanReadableSize(uint64_t bytes) {
+@@ -127,6 +953,7 @@ String humanReadableSize(uint64_t bytes) {
  String listFiles(FS &fs, const String &folder) {
      // log_i("Listfiles Start");
      String returnText = "pa:" + folder + ":0\n";
@@ -20633,7 +20865,7 @@ index a8679bd..efa838b 100644
      // Serial.println("Listing files stored on SD");
  
      _webFS = fs;
-@@ -168,19 +946,26 @@ String listFiles(FS &fs, const String &folder) {
+@@ -168,19 +995,26 @@ String listFiles(FS &fs, const String &folder) {
  ** used by server->on functions to discern whether a user has the correct
  ** httpapitoken OR is authenticated by username and password
  **********************************************************************/
@@ -20672,7 +20904,7 @@ index a8679bd..efa838b 100644
      if (onFailureReturnLoginPage) {
          serveWebUIFile(request, "login.html", "text/html", true, login_html, login_html_size);
      } else {
-@@ -220,49 +1005,68 @@ void createDirRecursive(const String &path, FS fs) {
+@@ -220,49 +1054,68 @@ void createDirRecursive(const String &path, FS fs) {
  **  Function: handleUpload
  ** handles uploads to the filserver
  **********************************************************************/
@@ -20780,7 +21012,7 @@ index a8679bd..efa838b 100644
      }
  }
  
-@@ -272,43 +1076,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
+@@ -272,43 +1125,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
  **  Function: drawWebUiScreen
  **  Draw information on screen of WebUI.
  **********************************************************************/
@@ -20873,7 +21105,10 @@ index a8679bd..efa838b 100644
 +    tft.setTextColor(bruceConfig.secColor, cardBg);
 +    tft.drawCentreString("Do not power off device", tftWidth / 2, boxY + 84, 1);
 +}
-+
+ 
+-    tft.setCursor(padX, currentY);
+-    tft.print("IP:  " + txt);
+-    currentY += LH * FP + 6;
 +#if defined(DSOLUTION_183_2MIC)
 +bool otaUiConsumeRedraw() {
 +    if (!uxIsMenuTask()) return false;
@@ -20935,21 +21170,21 @@ index a8679bd..efa838b 100644
 +#endif
  
 -    tft.setCursor(padX, currentY);
--    tft.print("IP:  " + txt);
+-    tft.print("Usr: " + String(bruceConfig.webUI.user));
 -    currentY += LH * FP + 6;
 +void drawWebUiScreen(bool mode_ap) {
 +    drawMainBorderWithTitle(mode_ap ? "WebUI (AP)" : "WebUI (LAN)", true);
  
 -    tft.setCursor(padX, currentY);
--    tft.print("Usr: " + String(bruceConfig.webUI.user));
--    currentY += LH * FP + 6;
+-    tft.print("Pwd: " + String(bruceConfig.webUI.pwd));
 +    String ip = activeWifiIpString();
 +    wifiIP = ip;
 +    int padX = 14;
 +    int y = tftHeight <= 240 ? 44 : 52;
  
--    tft.setCursor(padX, currentY);
--    tft.print("Pwd: " + String(bruceConfig.webUI.pwd));
+-    tft.setTextColor(TFT_RED, bruceConfig.bgColor);
+-    tft.setTextSize(FP);
+-    tft.drawCentreString("press Esc to stop", tftWidth / 2, tftHeight - 2 * LH * FP - 5, 1);
 +    if (mode_ap) {
 +        drawWebUiFittedText(
 +            padX, y, "AP: " + bruceConfig.wifiAp.ssid + " / " + bruceConfig.wifiAp.pwd,
@@ -20993,17 +21228,14 @@ index a8679bd..efa838b 100644
 +        padX, y, "Auth: " + String(bruceConfig.webUI.user) + " / " + String(bruceConfig.webUI.pwd),
 +        TFT_LIGHTGREY, 1
 +    );
- 
--    tft.setTextColor(TFT_RED, bruceConfig.bgColor);
--    tft.setTextSize(FP);
--    tft.drawCentreString("press Esc to stop", tftWidth / 2, tftHeight - 2 * LH * FP - 5, 1);
++
 +    tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
 +    tft.setTextSize(1);
 +    tft.drawCentreString("[Esc / Boot Hold] Options & Background", tftWidth / 2, tftHeight - 20, 1);
  
  #if defined(HAS_TOUCH)
      TouchFooter();
-@@ -348,11 +1305,29 @@ void serveWebUIFile(
+@@ -348,11 +1354,29 @@ void serveWebUIFile(
  ) {
      AsyncWebServerResponse *response = nullptr;
      FS *fs = NULL;
@@ -21037,7 +21269,7 @@ index a8679bd..efa838b 100644
      if (fs) {
          response = request->beginResponse(*fs, "/BruceWebUI/" + filename, contentType);
      } else {
-@@ -361,6 +1336,7 @@ void serveWebUIFile(
+@@ -361,6 +1385,7 @@ void serveWebUIFile(
                           ";--sec-color:" + color565ToWebHex(bruceConfig.secColor) +
                           ";--background:" + color565ToWebHex(bruceConfig.bgColor) + ";}";
              AsyncWebServerResponse *themeResponse = request->beginResponse(200, "text/css", css);
@@ -21045,7 +21277,7 @@ index a8679bd..efa838b 100644
              request->send(themeResponse);
              return;
          }
-@@ -369,6 +1345,7 @@ void serveWebUIFile(
+@@ -369,6 +1394,7 @@ void serveWebUIFile(
              if (!response->addHeader("Content-Encoding", "gzip")) log_e("Failed to add gzip header");
          }
      }
@@ -21053,7 +21285,7 @@ index a8679bd..efa838b 100644
      request->send(response);
  }
  
-@@ -379,11 +1356,12 @@ void serveWebUIFile(
+@@ -379,11 +1405,12 @@ void serveWebUIFile(
  static bool startMdnsResponder() {
      RAM_LOG("before MDNS");
  
@@ -21068,7 +21300,33 @@ index a8679bd..efa838b 100644
  
      RAM_LOG("after MDNS");
      return true;
-@@ -456,154 +1434,1528 @@ void configureWebServer() {
+@@ -417,7 +1444,14 @@ void configureWebServer() {
+                 response->addHeader("Location", "/");
+                 response->addHeader("Set-Cookie", "BRUCESESSION=" + token + "; Path=/; HttpOnly");
+                 request->send(response);
+-                bruceConfig.addWebUISession(token);
++                // RAM only, then persist from the UI task. saveFile() rewrites the
++                // whole config to LittleFS and copies it to SD; doing that inside
++                // the HTTP handler is what made the page hang on login. The RAM
++                // list is what every auth check reads, so the session works
++                // immediately. A reboot before the deferred write only means the
++                // browser has to log in again.
++                bruceConfig.addWebUISessionInRam(token);
++                webUiRequestConfigSave();
+                 return;
+             }
+         }
+@@ -437,7 +1471,8 @@ void configureWebServer() {
+                 int end = c.indexOf(';', start);
+                 if (end == -1) end = c.length();
+                 String token = c.substring(start, end);
+-                bruceConfig.removeWebUISession(token);
++                bruceConfig.removeWebUISessionInRam(token);
++                webUiRequestConfigSave();
+             }
+         }
+         AsyncWebServerResponse *response = request->beginResponse(302);
+@@ -456,148 +1491,1585 @@ void configureWebServer() {
      server->on("/index.js", HTTP_GET, [](AsyncWebServerRequest *request) {
          serveWebUIFile(request, "index.js", "text/javascript", true, index_js, index_js_size);
      });
@@ -21229,6 +21487,15 @@ index a8679bd..efa838b 100644
 -                    return;
 -                }
 -                screenBinBufferSize = desiredSize;
+-            }
+-
+-            size_t binSize = 0;
+-            tft.getBinLog(screenBinBuffer, binSize);
+-            if (binSize > screenBinBufferSize) {
+-                request->send(500, "text/plain", "Screen buffer overflow");
+-                return;
+-            }
+-            request->send(200, "application/octet-stream", (const uint8_t *)screenBinBuffer, binSize);
 +    // Studio — QR Codes & Mic/Sonar status (non-pentest group)
 +    server->on("/studio/qrcodes", HTTP_GET, [](AsyncWebServerRequest *request) {
 +        if (!checkUserWebAuth(request)) return;
@@ -21238,123 +21505,11 @@ index a8679bd..efa838b 100644
 +            if (!first) resp += ",";
 +            first=false;
 +            resp += "{\"name\":\"" + jsonEscape(e.menuName) + "\",\"content\":\"" + jsonEscape(e.content) + "\"}";
-+        }
+         }
 +        resp += "]}";
 +        request->send(200, "application/json", resp);
-+    });
-+    server->on("/studio/qrcodes", HTTP_POST, [](AsyncWebServerRequest *request) {
-+        if (!checkUserWebAuth(request)) return;
-+        String act = request->hasArg("action") ? request->arg("action") : "";
-+        act.trim(); act.toLowerCase();
-+        if (act == "add" && request->hasArg("name") && request->hasArg("content")) {
-+            String name = request->arg("name"); name.trim();
-+            String content = request->arg("content"); content.trim();
-+            if (name.isEmpty() || content.isEmpty()) {
-+                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Name and content required\"}");
-+                return;
-+            }
-+            bool updated=false;
-+            for (auto &e : bruceConfig.qrCodes) {
-+                if (e.menuName.equalsIgnoreCase(name)) { e.content = content; updated=true; break; }
-             }
-+            if (!updated) bruceConfig.addQrCodeEntry(name, content);
-+            else bruceConfig.saveFile();
-+            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"QR \'"+jsonEscape(name)+"\' saved\"}");
-+        } else if (act == "delete" && request->hasArg("name")) {
-+            String name = request->arg("name"); name.trim();
-+            if (name.isEmpty()) { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Name required\"}"); return; }
-+            size_t before = bruceConfig.qrCodes.size();
-+            bruceConfig.removeQrCodeEntry(name);
-+            if (bruceConfig.qrCodes.size() < before) request->send(200, "application/json", "{\"ok\":true,\"msg\":\"QR \'"+jsonEscape(name)+"\' deleted\"}");
-+            else request->send(404, "application/json", "{\"ok\":false,\"msg\":\"QR not found\"}");
-+        } else {
-+            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid action\"}");
-+        }
-+    });
- 
--            size_t binSize = 0;
--            tft.getBinLog(screenBinBuffer, binSize);
--            if (binSize > screenBinBufferSize) {
--                request->send(500, "text/plain", "Screen buffer overflow");
-+    // BadUSB Auto-Run — config + status for WebUI & Studio
-+#if !defined(LITE_VERSION)
-+    server->on("/badusb/autorun", HTTP_GET, [](AsyncWebServerRequest *request) {
-+        if (!checkUserWebAuth(request)) return;
-+        String resp = badUsbAutoRunGetStatusJson();
-+        request->send(200, "application/json", resp);
-+    });
-+    server->on("/badusb/autorun", HTTP_POST, [](AsyncWebServerRequest *request) {
-+        if (!checkUserWebAuth(request)) return;
-+        auto parseBounded = [request](const char *key, long lo, long hi, long &out) {
-+            if (!request->hasArg(key)) return false;
-+            String value = request->arg(key); value.trim();
-+            if (value.isEmpty()) return false;
-+            char *end = nullptr;
-+            out = strtol(value.c_str(), &end, 10);
-+            return end && *end == '\0' && out >= lo && out <= hi;
-+        };
-+        String act = request->hasArg("action") ? request->arg("action") : "";
-+        act.trim(); act.toLowerCase();
-+        if (act == "enable" && request->hasArg("enabled")) {
-+            bool en = request->arg("enabled") == "1" || request->arg("enabled").equalsIgnoreCase("true");
-+            bruceConfig.setBadUsbAutoRunEnabled(en);
-+            if (en) badUsbAutoRunStartTask(); else badUsbAutoRunStopTask();
-+            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Auto-Run " + String(en?"enabled":"disabled") + "\"}");
-+        } else if (act == "setpayload" && request->hasArg("payloadFs") && request->hasArg("payloadPath")) {
-+            String fs = request->arg("payloadFs"); fs.trim();
-+            String path = request->arg("payloadPath"); path.trim();
-+            if (fs != "LittleFS" && fs != "SD") { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"payloadFs must be LittleFS or SD\"}"); return; }
-+            if (path.isEmpty() || path.length()>128) { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid payloadPath\"}"); return; }
-+            bruceConfig.setBadUsbAutoRunPayload(fs, path);
-+            if (bruceConfig.badUsbAutoRun.enabled) badUsbAutoRunStartTask();
-+            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Payload set to " + jsonEscape(fs+":"+path) + "\"}");
-+        } else if (act == "setdelay" && request->hasArg("delayMs")) {
-+            long v = 0;
-+            if (!parseBounded("delayMs", 0, 10000, v)) {
-+                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"delayMs must be 0..10000\"}"); return;
-+            }
-+            bruceConfig.setBadUsbAutoRunDelayMs((uint16_t)v);
-+            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Delay set\"}");
-+        } else if (act == "setconfirm" && request->hasArg("confirmWindow")) {
-+            bool cw = request->arg("confirmWindow")=="1" || request->arg("confirmWindow").equalsIgnoreCase("true");
-+            long ms = 0;
-+            if (request->hasArg("confirmMs") && !parseBounded("confirmMs", 1000, 10000, ms)) {
-+                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"confirmMs must be 1000..10000\"}"); return;
-+            }
-+            bruceConfig.setBadUsbAutoRunConfirm(cw, (uint16_t)ms);
-+            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Confirm window updated\"}");
-+        } else if (act == "settrigger" && request->hasArg("trigger")) {
-+            long tr = 0;
-+            if (!parseBounded("trigger", 0, 2, tr)) { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"trigger 0..2\"}"); return; }
-+            if (tr == 1) { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"VBUS trigger is not supported on this board\"}"); return; }
-+            bruceConfig.setBadUsbAutoRunTrigger((uint8_t)tr);
-+            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Trigger set\"}");
-+        } else if (act == "setrunonce" && request->hasArg("runOncePerPlug")) {
-+            bool ro = request->arg("runOncePerPlug")=="1" || request->arg("runOncePerPlug").equalsIgnoreCase("true");
-+            bruceConfig.badUsbAutoRun.runOncePerPlug=ro;
-+            bruceConfig.saveFile();
-+            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"RunOnce updated\"}");
-+        } else if (act == "testrun") {
-+            if (!badUsbAutoRunIsArmed()) { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"No payload set\"}"); return; }
-+#if defined(USB_as_HID)
-+            if (xTaskCreate(badUsbAutoRunTestTask, "badUsbAutoTest", 6144, nullptr, 1, nullptr) != pdPASS) {
-+                request->send(503, "application/json", "{\"ok\":false,\"msg\":\"Unable to schedule test\"}");
-                 return;
-             }
--            request->send(200, "application/octet-stream", (const uint8_t *)screenBinBuffer, binSize);
-+            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Test run triggered — watch device screen\"}");
-+#else
-+            request->send(501, "application/json", "{\"ok\":false,\"msg\":\"USB HID unavailable\"}");
-+#endif
-+        } else if (act == "clearpayload") {
-+            bruceConfig.setBadUsbAutoRunPayload("LittleFS", "");
-+            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Payload cleared\"}");
-+        } else {
-+            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid action\"}");
-         }
      });
-+#endif
- 
+-
 -    // Rename file or folder
 -    server->on("/rename", HTTP_POST, [](AsyncWebServerRequest *request) {
 -        if (checkUserWebAuth(request)) {
@@ -21373,52 +21528,44 @@ index a8679bd..efa838b 100644
 -                        request->send(200, "text/plain", filePath + " renamed to " + filePath2);
 -                    else request->send(200, "text/plain", "Fail renaming file.");
 -                }
-+    // Personalization & Theme API
-+    server->on("/personalize", HTTP_GET, [](AsyncWebServerRequest *request) {
++    server->on("/studio/qrcodes", HTTP_POST, [](AsyncWebServerRequest *request) {
 +        if (!checkUserWebAuth(request)) return;
-+        String json;
-+        json.reserve(512);
-+        json += "{\"ok\":true,\"ownerName\":\"";
-+        json += jsonEscape(bruceConfig.ownerName);
-+        json += "\",\"bootBannerTag\":\"";
-+        json += jsonEscape(bruceConfig.bootBannerTag);
-+        json += "\",\"mdnsHost\":\"";
-+        json += jsonEscape(bruceConfig.mdnsHost);
-+        json += "\",\"apSsid\":\"";
-+        json += jsonEscape(bruceConfig.wifiAp.ssid);
-+        json += "\",\"apPwd\":\"";
-+        json += jsonEscape(bruceConfig.wifiAp.pwd);
-+        json += "\",\"priColor\":\"";
-+        json += color565ToWebHex(bruceConfig.priColor);
-+        json += "\",\"secColor\":\"";
-+        json += color565ToWebHex(bruceConfig.secColor);
-+        json += "\",\"bgColor\":\"";
-+        json += color565ToWebHex(bruceConfig.bgColor);
-+        json += "\",\"menuStyle\":";
-+        json += String(bruceConfig.mainMenuStyle);
-+        json += ",\"bright\":";
-+        json += String(bruceConfig.bright);
-+        json += ",\"webUser\":\"";
-+        json += jsonEscape(bruceConfig.webUI.user);
-+        json += "\"}";
-+        request->send(200, "application/json", json);
-+    });
-+
-+    server->on("/personalize", HTTP_POST, [](AsyncWebServerRequest *request) {
-+        if (!checkUserWebAuth(request)) return;
-+        if (request->hasArg("epoch")) {
-+#if defined(HAS_RTC)
-+            request->send(501, "application/json", "{\"ok\":false,\"msg\":\"Clock sync unavailable on this board\"}");
-+            return;
-+#else
-+            if (atoll(request->arg("epoch").c_str()) <= 1700000000LL) {
-+                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid clock value\"}");
++        String act = request->hasArg("action") ? request->arg("action") : "";
++        act.trim(); act.toLowerCase();
++        if (act == "add" && request->hasArg("name") && request->hasArg("content")) {
++            String name = request->arg("name"); name.trim();
++            String content = request->arg("content"); content.trim();
++            if (name.isEmpty() || content.isEmpty()) {
++                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Name and content required\"}");
 +                return;
++            }
++            bool updated=false;
++            for (auto &e : bruceConfig.qrCodes) {
++                if (e.menuName.equalsIgnoreCase(name)) { e.content = content; updated=true; break; }
              }
-+#endif
++            // RAM only; addQrCodeEntry() would rewrite the whole config here.
++            if (!updated) bruceConfig.qrCodes.push_back({name, content});
++            webUiRequestConfigSave();
++            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"QR \'"+jsonEscape(name)+"\' saved\"}");
++        } else if (act == "delete" && request->hasArg("name")) {
++            String name = request->arg("name"); name.trim();
++            if (name.isEmpty()) { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Name required\"}"); return; }
++            size_t before = bruceConfig.qrCodes.size();
++            // Same in-RAM removal removeQrCodeEntry() does, without its saveFile().
++            bruceConfig.qrCodes.erase(
++                std::remove_if(bruceConfig.qrCodes.begin(), bruceConfig.qrCodes.end(),
++                               [&name](const BruceConfig::QrCodeEntry &e) { return e.menuName == name; }),
++                bruceConfig.qrCodes.end());
++            if (bruceConfig.qrCodes.size() < before) {
++                request->send(200, "application/json", "{\"ok\":true,\"msg\":\"QR \'"+jsonEscape(name)+"\' deleted\"}");
++                webUiRequestConfigSave();
++            } else {
++                request->send(404, "application/json", "{\"ok\":false,\"msg\":\"QR not found\"}");
++            }
++        } else {
++            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid action\"}");
          }
--    });
-+        String prevMdns = bruceConfig.mdnsHost;
+     });
  
 -    // Route to send a generic command (Tasmota compatible API)
 -    // https://tasmota.github.io/docs/Commands/#with-web-requests
@@ -21452,31 +21599,182 @@ index a8679bd..efa838b 100644
 -                } else {
 -                    request->send(400, "text/plain", "command failed, check the serial log for details");
 -                }
++    // BadUSB Auto-Run — config + status for WebUI & Studio
++#if !defined(LITE_VERSION)
++    server->on("/badusb/autorun", HTTP_GET, [](AsyncWebServerRequest *request) {
++        if (!checkUserWebAuth(request)) return;
++        String resp = badUsbAutoRunGetStatusJson();
++        request->send(200, "application/json", resp);
++    });
++    server->on("/badusb/autorun", HTTP_POST, [](AsyncWebServerRequest *request) {
++        if (!checkUserWebAuth(request)) return;
++        auto parseBounded = [request](const char *key, long lo, long hi, long &out) {
++            if (!request->hasArg(key)) return false;
++            String value = request->arg(key); value.trim();
++            if (value.isEmpty()) return false;
++            char *end = nullptr;
++            out = strtol(value.c_str(), &end, 10);
++            return end && *end == '\0' && out >= lo && out <= hi;
++        };
++        String act = request->hasArg("action") ? request->arg("action") : "";
++        act.trim(); act.toLowerCase();
++        if (act == "enable" && request->hasArg("enabled")) {
++            bool en = request->arg("enabled") == "1" || request->arg("enabled").equalsIgnoreCase("true");
++            bruceConfig.badUsbAutoRun.enabled = en;
++            if (en) badUsbAutoRunStartTask(); else badUsbAutoRunStopTask();
++            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Auto-Run " + String(en?"enabled":"disabled") + "\"}");
++            webUiRequestConfigSave();
++        } else if (act == "setpayload" && request->hasArg("payloadFs") && request->hasArg("payloadPath")) {
++            String fs = request->arg("payloadFs"); fs.trim();
++            String path = request->arg("payloadPath"); path.trim();
++            if (fs != "LittleFS" && fs != "SD") { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"payloadFs must be LittleFS or SD\"}"); return; }
++            if (path.isEmpty() || path.length()>128) { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid payloadPath\"}"); return; }
++            bruceConfig.badUsbAutoRun.payloadFs = fs;
++            bruceConfig.badUsbAutoRun.payloadPath = path;
++            bruceConfig.validateBadUsbAutoRun();
++            if (bruceConfig.badUsbAutoRun.enabled) badUsbAutoRunStartTask();
++            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Payload set to " + jsonEscape(fs+":"+path) + "\"}");
++            webUiRequestConfigSave();
++        } else if (act == "setdelay" && request->hasArg("delayMs")) {
++            long v = 0;
++            if (!parseBounded("delayMs", 0, 10000, v)) {
++                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"delayMs must be 0..10000\"}"); return;
++            }
++            bruceConfig.badUsbAutoRun.delayMs = (uint16_t)v;
++            bruceConfig.validateBadUsbAutoRun();
++            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Delay set\"}");
++            webUiRequestConfigSave();
++        } else if (act == "setconfirm" && request->hasArg("confirmWindow")) {
++            bool cw = request->arg("confirmWindow")=="1" || request->arg("confirmWindow").equalsIgnoreCase("true");
++            long ms = 0;
++            if (request->hasArg("confirmMs") && !parseBounded("confirmMs", 1000, 10000, ms)) {
++                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"confirmMs must be 1000..10000\"}"); return;
++            }
++            bruceConfig.badUsbAutoRun.confirmWindow = cw;
++            // Same rule as setBadUsbAutoRunConfirm(): only a non-zero value
++            // replaces the stored countdown.
++            if (ms) bruceConfig.badUsbAutoRun.confirmMs = (uint16_t)ms;
++            bruceConfig.validateBadUsbAutoRun();
++            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Confirm window updated\"}");
++            webUiRequestConfigSave();
++        } else if (act == "settrigger" && request->hasArg("trigger")) {
++            long tr = 0;
++            if (!parseBounded("trigger", 0, 2, tr)) { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"trigger 0..2\"}"); return; }
++            if (tr == 1) { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"VBUS trigger is not supported on this board\"}"); return; }
++            bruceConfig.badUsbAutoRun.trigger = (uint8_t)tr;
++            bruceConfig.validateBadUsbAutoRun();
++            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Trigger set\"}");
++            webUiRequestConfigSave();
++        } else if (act == "setrunonce" && request->hasArg("runOncePerPlug")) {
++            bool ro = request->arg("runOncePerPlug")=="1" || request->arg("runOncePerPlug").equalsIgnoreCase("true");
++            bruceConfig.badUsbAutoRun.runOncePerPlug=ro;
++            webUiRequestConfigSave();
++            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"RunOnce updated\"}");
++        } else if (act == "testrun") {
++            if (!badUsbAutoRunIsArmed()) { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"No payload set\"}"); return; }
++#if defined(USB_as_HID)
++            if (xTaskCreate(badUsbAutoRunTestTask, "badUsbAutoTest", 6144, nullptr, 1, nullptr) != pdPASS) {
++                request->send(503, "application/json", "{\"ok\":false,\"msg\":\"Unable to schedule test\"}");
++                return;
+             }
++            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Test run triggered — watch device screen\"}");
++#else
++            request->send(501, "application/json", "{\"ok\":false,\"msg\":\"USB HID unavailable\"}");
++#endif
++        } else if (act == "clearpayload") {
++            bruceConfig.badUsbAutoRun.payloadFs = "LittleFS";
++            bruceConfig.badUsbAutoRun.payloadPath = "";
++            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Payload cleared\"}");
++            webUiRequestConfigSave();
+         } else {
+-            request->send(400, "text/plain", "http request missing required arg: cmnd");
++            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid action\"}");
+         }
+     });
++#endif
+ 
+-    // Reboot device
+-    server->on("/reboot", HTTP_GET, [](AsyncWebServerRequest *request) {
+-        if (checkUserWebAuth(request)) { ESP.restart(); }
++    // Personalization & Theme API
++    server->on("/personalize", HTTP_GET, [](AsyncWebServerRequest *request) {
++        if (!checkUserWebAuth(request)) return;
++        String json;
++        json.reserve(512);
++        json += "{\"ok\":true,\"ownerName\":\"";
++        json += jsonEscape(bruceConfig.ownerName);
++        json += "\",\"bootBannerTag\":\"";
++        json += jsonEscape(bruceConfig.bootBannerTag);
++        json += "\",\"mdnsHost\":\"";
++        json += jsonEscape(bruceConfig.mdnsHost);
++        json += "\",\"apSsid\":\"";
++        json += jsonEscape(bruceConfig.wifiAp.ssid);
++        json += "\",\"apPwd\":\"";
++        json += jsonEscape(bruceConfig.wifiAp.pwd);
++        json += "\",\"priColor\":\"";
++        json += color565ToWebHex(bruceConfig.priColor);
++        json += "\",\"secColor\":\"";
++        json += color565ToWebHex(bruceConfig.secColor);
++        json += "\",\"bgColor\":\"";
++        json += color565ToWebHex(bruceConfig.bgColor);
++        json += "\",\"menuStyle\":";
++        json += String(bruceConfig.mainMenuStyle);
++        json += ",\"bright\":";
++        json += String(bruceConfig.bright);
++        json += ",\"webUser\":\"";
++        json += jsonEscape(bruceConfig.webUI.user);
++        json += "\"}";
++        request->send(200, "application/json", json);
+     });
+ 
+-    // List files
+-    server->on("/listfiles", HTTP_GET, [](AsyncWebServerRequest *request) {
+-        if (checkUserWebAuth(request)) {
+-            String folder = "/";
+-            if (request->hasArg("folder")) { folder = request->arg("folder"); }
+-            if (strcmp(request->arg("fs").c_str(), "SD") == 0) {
+-                request->send(200, "text/plain", listFiles(SD, folder));
+-            } else {
+-                request->send(200, "text/plain", listFiles(LittleFS, folder));
++    server->on("/personalize", HTTP_POST, [](AsyncWebServerRequest *request) {
++        if (!checkUserWebAuth(request)) return;
++        if (request->hasArg("epoch")) {
++#if defined(HAS_RTC)
++            request->send(501, "application/json", "{\"ok\":false,\"msg\":\"Clock sync unavailable on this board\"}");
++            return;
++#else
++            if (atoll(request->arg("epoch").c_str()) <= 1700000000LL) {
++                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid clock value\"}");
++                return;
++            }
++#endif
++        }
++        String prevMdns = bruceConfig.mdnsHost;
++
 +        if (request->hasArg("ownerName")) {
 +            String v = request->arg("ownerName");
 +            v.trim();
-+            if (!v.isEmpty()) bruceConfig.setOwnerName(v);
++            if (!v.isEmpty()) { bruceConfig.ownerName = v; bruceConfig.validateOwnerName(); }
 +        }
 +        if (request->hasArg("bootBannerTag")) {
 +            String v = request->arg("bootBannerTag");
 +            v.trim();
-+            if (!v.isEmpty()) bruceConfig.setBootBannerTag(v);
++            if (!v.isEmpty()) { bruceConfig.bootBannerTag = v; bruceConfig.validateBootBannerTag(); }
 +        }
 +        if (request->hasArg("mdnsHost")) {
 +            String v = request->arg("mdnsHost");
 +            v.trim();
-+            if (!v.isEmpty()) bruceConfig.setMdnsHost(v);
++            if (!v.isEmpty()) { bruceConfig.mdnsHost = v; bruceConfig.validateMdnsHost(); }
 +        }
 +        if (request->hasArg("apSsid") || request->hasArg("apPwd")) {
 +            String s = request->hasArg("apSsid") ? request->arg("apSsid") : bruceConfig.wifiAp.ssid;
 +            String p = request->hasArg("apPwd") ? request->arg("apPwd") : bruceConfig.wifiAp.pwd;
 +            s.trim();
 +            if (s.length() >= 1 && (p.length() == 0 || p.length() >= 8)) {
-+                bruceConfig.setWifiApCreds(s, p);
-             }
--        } else {
--            request->send(400, "text/plain", "http request missing required arg: cmnd");
-         }
++                bruceConfig.wifiAp.ssid = s;
++                bruceConfig.wifiAp.pwd = p;
++            }
++        }
 +        uint16_t pri = bruceConfig.priColor;
 +        uint16_t sec = bruceConfig.secColor;
 +        uint16_t bg = bruceConfig.bgColor;
@@ -21484,18 +21782,27 @@ index a8679bd..efa838b 100644
 +        if (request->hasArg("priColor") && parseWebHexTo565(request->arg("priColor"), pri)) colorChanged = true;
 +        if (request->hasArg("secColor") && parseWebHexTo565(request->arg("secColor"), sec)) colorChanged = true;
 +        if (request->hasArg("bgColor") && parseWebHexTo565(request->arg("bgColor"), bg)) colorChanged = true;
-+        if (colorChanged) { bruceConfig.setUiColor(pri, &sec, &bg); }
++        if (colorChanged) {
++            // _setUiColor() is the pure part of setUiColor(): it assigns the
++            // three colours and nothing else. The wrapper ends in saveFile(),
++            // which this route used to reach once per changed field.
++            bruceConfig._setUiColor(pri, &sec, &bg);
++        }
 +        if (request->hasArg("menuStyle")) {
 +            String style = request->arg("menuStyle");
-+            if (style == "0" || style == "1") bruceConfig.setMainMenuStyle(style.toInt());
++            if (style == "0" || style == "1") {
++                bruceConfig.mainMenuStyle = style.toInt();
++                bruceConfig.validateMainMenuStyle();
++            }
 +        }
 +        if (request->hasArg("bright")) {
 +            int br = request->arg("bright").toInt();
 +            if (br >= 10 && br <= 100) {
-+                bruceConfig.setBright((uint8_t)br);
++                bruceConfig.bright = (uint8_t)br;
++                bruceConfig.validateBrightValue();
 +                setBrightness((uint8_t)br, false);
-+            }
-+        }
+             }
+         }
 +#if !defined(HAS_RTC)
 +        if (request->hasArg("epoch")) {
 +            long long ep = atoll(request->arg("epoch").c_str());
@@ -21533,11 +21840,17 @@ index a8679bd..efa838b 100644
 +        json += String(bruceConfig.bright);
 +        json += ",\"msg\":\"Saved! Theme & identity updated.\"}";
 +        request->send(200, "application/json", json);
++        // One queued write for the whole form. Applying the fields directly above
++        // matters: the old code reached LittleFS once per changed setting, so
++        // saving the Personalize tab could rewrite the config seven times while
++        // the browser waited.
++        webUiRequestConfigSave();
      });
  
--    // Reboot device
--    server->on("/reboot", HTTP_GET, [](AsyncWebServerRequest *request) {
--        if (checkUserWebAuth(request)) { ESP.restart(); }
+-    // Download, create folder and delete
+-    server->on("/file", HTTP_GET, [](AsyncWebServerRequest *request) {
+-        if (checkUserWebAuth(request)) {
+-            if (request->hasArg("name") && request->hasArg("action")) {
 +    // Wi-Fi Status & LAN Wi-Fi Setup (allows switching from AP to 192.168.x.x LAN from browser)
 +    server->on("/wifistatus", HTTP_GET, [](AsyncWebServerRequest *request) {
 +        if (!checkUserWebAuth(request)) return;
@@ -21551,17 +21864,8 @@ index a8679bd..efa838b 100644
 +                      jsonEscape(activeWifiSsidString()) + "\",\"ip\":\"" + ip +
 +                      "\",\"rssi\":" + String(rssi) + ",\"ota_url\":\"http://" + ip + "/ota\"}";
 +        request->send(200, "application/json", json);
-     });
- 
--    // List files
--    server->on("/listfiles", HTTP_GET, [](AsyncWebServerRequest *request) {
--        if (checkUserWebAuth(request)) {
--            String folder = "/";
--            if (request->hasArg("folder")) { folder = request->arg("folder"); }
--            if (strcmp(request->arg("fs").c_str(), "SD") == 0) {
--                request->send(200, "text/plain", listFiles(SD, folder));
--            } else {
--                request->send(200, "text/plain", listFiles(LittleFS, folder));
++    });
++
 +    server->on("/wifiscan", HTTP_GET, [](AsyncWebServerRequest *request) {
 +        if (!checkUserWebAuth(request)) return;
 +        if (isOtaInProgress() || s_wifiSwitchBusy) {
@@ -21591,7 +21895,7 @@ index a8679bd..efa838b 100644
 +                    found = true;
 +                    break;
 +                }
-             }
++            }
 +            if (!found) { netsList.push_back({ssid, rssi, enc, bruceConfig.hasWifiCredential(ssid)}); }
 +        }
 +        WiFi.scanDelete();
@@ -21606,21 +21910,11 @@ index a8679bd..efa838b 100644
 +            json += "{\"ssid\":\"" + jsonEscape(netsList[i].ssid) + "\",\"rssi\":" +
 +                    String(netsList[i].rssi) + ",\"enc\":" + (netsList[i].enc ? "true" : "false") +
 +                    ",\"saved\":" + (netsList[i].saved ? "true" : "false") + "}";
-         }
++        }
 +        json += "]}";
 +        request->send(200, "application/json", json);
-     });
- 
--    // Download, create folder and delete
--    server->on("/file", HTTP_GET, [](AsyncWebServerRequest *request) {
--        if (checkUserWebAuth(request)) {
--            if (request->hasArg("name") && request->hasArg("action")) {
--                String fileName = request->arg("name").c_str();
--                String fileAction = request->arg("action").c_str();
--                String fileSys = request->arg("fs").c_str();
--                bool useSD = false;
--                if (fileSys == "SD") useSD = true;
--
++    });
++
 +    server->on("/wificonnect", HTTP_POST, [](AsyncWebServerRequest *request) {
 +        if (!checkUserWebAuth(request)) return;
 +        if (isOtaInProgress() || s_wifiSwitchBusy) {
@@ -21633,12 +21927,15 @@ index a8679bd..efa838b 100644
 +        }
 +        String ssid = request->arg("ssid");
 +        String pwd = request->hasArg("pwd") ? request->arg("pwd") : "";
++        bool credentialsChanged = false;
 +        if (pwd.length() > 0) {
-+            bruceConfig.addWifiCredential(ssid, pwd);
++            bruceConfig.wifi[ssid] = pwd;
++            credentialsChanged = true;
 +        } else if (bruceConfig.hasWifiCredential(ssid)) {
 +            pwd = bruceConfig.getWifiPassword(ssid);
 +        } else {
-+            bruceConfig.addWifiCredential(ssid, "");
++            bruceConfig.wifi[ssid] = "";
++            credentialsChanged = true;
 +        }
 +
 +        s_pendingWifiSsid = ssid;
@@ -21655,6 +21952,10 @@ index a8679bd..efa838b 100644
 +        AsyncWebServerResponse *resp = request->beginResponse(200, "application/json", respJson);
 +        resp->addHeader("Connection", "close");
 +        request->send(resp);
++        // Persist the new credential off the HTTP task. Deliberately after the
++        // response: this handler also starts the reconnect task, and the old
++        // code blocked on a flash write before the browser heard anything.
++        if (credentialsChanged) webUiRequestConfigSave();
 +    });
 +
 +    // Chunked Resumable WebOTA API (/ota/begin -> /ota/chunk -> /ota/commit | /ota/abort)
@@ -22185,12 +22486,21 @@ index a8679bd..efa838b 100644
 +            ((action == "sound" || action == "menuTones") && v > 1)) {
 +            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid value\"}"); return;
 +        }
-+        if (action == "sound") bruceConfig.setSoundEnabled((int)v);
++        // Direct field writes, one queued save at the end: each setter used to
++        // rewrite the config file on its own, inside this handler.
++        if (action == "sound") {
++            bruceConfig.soundEnabled = (v != 0);
++            bruceConfig.validateSoundEnabledValue();
++        }
 +        else if (action == "menuTones") uxSetUiFeedback(v != 0);
-+        else if (action == "volume") bruceConfig.setSoundVolume((int)v);
++        else if (action == "volume") {
++            bruceConfig.soundVolume = (int)v;
++            bruceConfig.validateSoundVolumeValue();
++        }
 +        else if (action == "brightness") setBrightness((uint8_t)v, true);
 +        else { request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Unknown action\"}"); return; }
 +        request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Saved\"}");
++        if (action == "sound" || action == "volume") webUiRequestConfigSave();
 +    });
 +#endif
 +
@@ -22269,7 +22579,7 @@ index a8679bd..efa838b 100644
 +                );
 +                return;
 +            }
-+            bruceConfig.setWolBotToken(token);
++            bruceConfig.setWolBotTokenInRam(token);
 +        }
 +
 +        if (request->hasArg("chatId")) {
@@ -22284,13 +22594,15 @@ index a8679bd..efa838b 100644
 +                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Chat id must be a number\"}");
 +                return;
 +            }
-+            bruceConfig.setWolBotChatId(chat);
++            bruceConfig.setWolBotChatIdInRam(chat);
 +        }
 +
 +        // A running bot polled with the old token until it was restarted; now it
-+        // picks the new one up on its next loop.
++        // picks the new one up on its next loop. The write itself is queued: two
++        // setters used to mean two full LittleFS rewrites inside this handler.
 +        wolbot::applyConfig();
 +        request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Saved\"}");
++        webUiRequestConfigSave();
 +    });
 +
 +    // Start/stop from the browser. Starting requires Wi-Fi (the bot dials out),
@@ -22387,10 +22699,14 @@ index a8679bd..efa838b 100644
 +                    return;
 +                }
 +            }
-+            bruceConfig.setWolDefaultHost(normalized);
++            bruceConfig.setWolDefaultHostInRam(normalized);
 +            const char *msg = normalized[0] == '\0' ? "Default cleared (a bare /wake lists the machines)"
 +                                                    : "Default machine saved";
 +            request->send(200, "application/json", String("{\"ok\":true,\"msg\":\"") + msg + "\"}");
++            // Answer first, then queue the write. The handler used to block the
++            // HTTP task on a full LittleFS rewrite, which is the freeze people
++            // see when they press a save button while a menu is open.
++            webUiRequestConfigSave();
 +            return;
 +        }
 +
@@ -22404,13 +22720,12 @@ index a8679bd..efa838b 100644
 +                request->send(404, "application/json", "{\"ok\":false,\"msg\":\"No machine with that name\"}");
 +                return;
 +            }
-+            // Clear the default first, then write the list: each setter ends in
-+            // saveFile(), so doing it the other way round wrote LittleFS twice
-+            // for one delete. Only write the default when it actually points at
-+            // the machine being removed.
-+            if (bruceConfig.wolDefaultHost == normalized) bruceConfig.setWolDefaultHost("");
-+            bruceConfig.setWolHosts(updated);
++            // RAM only in both setters, one write queued at the end: the old
++            // code called two flash-writing setters per delete.
++            if (bruceConfig.wolDefaultHost == normalized) bruceConfig.setWolDefaultHostInRam("");
++            bruceConfig.setWolHostsInRam(updated);
 +            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Machine removed\"}");
++            webUiRequestConfigSave();
 +            return;
 +        }
 +
@@ -22453,9 +22768,10 @@ index a8679bd..efa838b 100644
 +            );
 +            return;
 +        }
-+        bruceConfig.setWolHosts(updated);
++        bruceConfig.setWolHostsInRam(updated);
 +        String msg = replaced ? "Machine updated" : "Machine saved";
 +        request->send(200, "application/json", String("{\"ok\":true,\"msg\":\"") + msg + "\"}");
++        webUiRequestConfigSave();
 +    });
 +
 +    // Send a magic packet straight from the browser. Useful while testing: the
@@ -22515,7 +22831,9 @@ index a8679bd..efa838b 100644
 +        bruceConfig.dimmerSet = static_cast<int>(dimmer);
 +        bruceConfig.screenOffSet = static_cast<int>(off);
 +        bruceConfig.powerMode = static_cast<int>(power);
-+        bruceConfig.saveFile();
++        // Queued, not written here: this handler answers a browser that is
++        // waiting, and saveFile() rewrites the whole config.
++        webUiRequestConfigSave();
 +        applyPowerProfile(isScreenOff);
 +        request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Screen settings saved\"}");
 +    });
@@ -22705,16 +23023,10 @@ index a8679bd..efa838b 100644
 +    server->on("/file", HTTP_GET, [](AsyncWebServerRequest *request) {
 +        if (checkUserWebAuth(request)) {
 +            if (request->hasArg("name") && request->hasArg("action")) {
-+                String fileName = request->arg("name").c_str();
-+                String fileAction = request->arg("action").c_str();
-+                String fileSys = request->arg("fs").c_str();
-+                bool useSD = false;
-+                if (fileSys == "SD") useSD = true;
-+
-                 FS *fs;
-                 if (useSD) {
-                     fs = &SD;
-@@ -632,6 +2984,11 @@ void configureWebServer() {
+                 String fileName = request->arg("name").c_str();
+                 String fileAction = request->arg("action").c_str();
+                 String fileSys = request->arg("fs").c_str();
+@@ -632,6 +3104,11 @@ void configureWebServer() {
                  } else {
                      if (strcmp(fileAction.c_str(), "download") == 0) {
                          request->send(*fs, fileName, "application/octet-stream", true);
@@ -22726,7 +23038,7 @@ index a8679bd..efa838b 100644
                      } else if (strcmp(fileAction.c_str(), "image") == 0) {
                          String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
                          // https://www.iana.org/assignments/media-types/media-types.xhtml#image
-@@ -700,7 +3057,7 @@ void configureWebServer() {
+@@ -700,7 +3177,7 @@ void configureWebServer() {
  
                  File editFile = fs->open(fileName, FILE_WRITE);
                  if (editFile) {
@@ -22735,7 +23047,7 @@ index a8679bd..efa838b 100644
                          request->send(200, "text/plain", "File edited: " + fileName);
                      } else {
                          request->send(500, "text/plain", "Failed to write to file: " + fileName);
-@@ -720,7 +3077,13 @@ void configureWebServer() {
+@@ -720,7 +3197,13 @@ void configureWebServer() {
      server->on(
          "/upload",
          HTTP_POST,
@@ -22750,10 +23062,23 @@ index a8679bd..efa838b 100644
          handleUpload
      );
  
-@@ -737,6 +3100,427 @@ void configureWebServer() {
-             }
-         }
-     });
+@@ -730,13 +3213,436 @@ void configureWebServer() {
+             if (request->hasArg("usr") && request->hasArg("pwd")) {
+                 const char *usr = request->arg("usr").c_str();
+                 const char *pwd = request->arg("pwd").c_str();
+-                bruceConfig.setWebUICreds(usr, pwd);
+-                request->send(
+-                    200, "text/plain", "User: " + String(usr) + " configured with password: " + String(pwd)
+-                );
++                // Wait: the response must never echo the password back, and the
++                // write is queued so this handler does not block on flash.
++                bruceConfig.webUI.user = usr;
++                bruceConfig.webUI.pwd = pwd;
++                request->send(200, "text/plain", "User: " + String(usr) + " configured.");
++                webUiRequestConfigSave();
++            }
++        }
++    });
 +
 +
 +    // Evil Portal Templates — WebUI CRUD for /portal_templates/*.html
@@ -22900,7 +23225,7 @@ index a8679bd..efa838b 100644
 +                } else {
 +                    request->send(409, "application/json", "{\"ok\":false,\"msg\":\"" + jsonEscape(err) + "\"}");
 +                }
-+            }
+             }
 +        } else if (act == "stop") {
 +            naptStop(false);
 +            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"NAPT Router stopped\"}");
@@ -22938,9 +23263,9 @@ index a8679bd..efa838b 100644
 +                          jsonEscape(msg) + "\"}");
 +        } else {
 +            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid action\"}");
-+        }
+         }
 +#endif
-+    });
+     });
 +
 +    // 2B/2C: WPAD PAC. Kept unauthenticated and AP-only so captive clients can
 +    // discover the cleartext HTTP proxy. When the inspector is OFF the PAC
@@ -22993,7 +23318,7 @@ index a8679bd..efa838b 100644
 +        else if (act == "pmkid_auto") {
 +            bool en = argBool("enable", bruceConfig.seclabPlus.pmkidAutoExport);
 +            bruceConfig.seclabPlus.pmkidAutoExport = en;
-+            bruceConfig.saveFile();
++            webUiRequestConfigSave();
 +            reply(true, String("PMKID auto-export ") + (en ? "ON" : "OFF"));
 +        }
 +        else if (act == "csa_start") replyResult(csaStartStrongest(&err), "CSA/PMF test started");
@@ -23011,7 +23336,7 @@ index a8679bd..efa838b 100644
 +            bruceConfig.seclabPlus.csaChannel = (uint8_t)ch;
 +            bruceConfig.seclabPlus.csaBursts = (uint16_t)bursts;
 +            bruceConfig.validateSecLabPlus();
-+            bruceConfig.saveFile();
++            webUiRequestConfigSave();
 +            reply(true, String("CSA defaults: CH") + bruceConfig.seclabPlus.csaChannel + " / " +
 +                        bruceConfig.seclabPlus.csaBursts + " bursts");
 +        }
@@ -23042,7 +23367,7 @@ index a8679bd..efa838b 100644
 +        else if (act == "http_export") { bool ok = naptHttpInspectorExport(); reply(ok, ok ? "Saved /napt_http_findings.json" : "HTTP findings export failed"); }
 +        else if (act == "http_auto") {
 +            bruceConfig.seclabPlus.httpInspectorAutoStart = argBool("enable", bruceConfig.seclabPlus.httpInspectorAutoStart);
-+            bruceConfig.saveFile();
++            webUiRequestConfigSave();
 +            reply(true, String("HTTP auto-start ") + (bruceConfig.seclabPlus.httpInspectorAutoStart ? "ON" : "OFF"));
 +        }
 +        else if (act == "http_port") {
@@ -23051,12 +23376,12 @@ index a8679bd..efa838b 100644
 +            if (port < 1024 || port > 65535) { reply(false, "Proxy port must be 1024-65535"); return; }
 +            bruceConfig.seclabPlus.httpInspectorPort = (uint16_t)port;
 +            bruceConfig.validateSecLabPlus();
-+            bruceConfig.saveFile();
++            webUiRequestConfigSave();
 +            reply(true, String("Proxy port set to ") + bruceConfig.seclabPlus.httpInspectorPort + " (applies on next start)");
 +        }
 +        else if (act == "http_redact") {
 +            bruceConfig.seclabPlus.httpInspectorRedact = argBool("enable", bruceConfig.seclabPlus.httpInspectorRedact);
-+            bruceConfig.saveFile();
++            webUiRequestConfigSave();
 +            reply(true, String("HTTP redaction ") + (bruceConfig.seclabPlus.httpInspectorRedact ? "ON" : "OFF"));
 +        }
 +        else if (act == "led_start") replyResult(smartBadUsbStartLedLink(0, &err), "LED Link armed");
@@ -23089,7 +23414,7 @@ index a8679bd..efa838b 100644
 +        else if (act == "pair_mode") {
 +            bool jw = argBool("enable", bruceConfig.seclabPlus.blePairAuditJustWorks);
 +            bruceConfig.seclabPlus.blePairAuditJustWorks = jw;
-+            bruceConfig.saveFile();
++            webUiRequestConfigSave();
 +            reply(true, String("Pair audit mode: ") + (jw ? "Just Works" : "MITM baseline"));
 +        }
 +        else if (act == "pair_audit") {
@@ -23100,7 +23425,7 @@ index a8679bd..efa838b 100644
 +            String canonical = seclabMacColon(mac);
 +            bool justWorks = argBool("justworks", bruceConfig.seclabPlus.blePairAuditJustWorks);
 +            bruceConfig.seclabPlus.blePairAuditJustWorks = justWorks;
-+            bruceConfig.saveFile();
++            webUiRequestConfigSave();
 +            bool ok = blePairingAuditStartAsync(
 +                canonical, (uint8_t)(request->hasArg("type") ? request->arg("type").toInt() : 0), justWorks, &err
 +            );
@@ -23109,13 +23434,13 @@ index a8679bd..efa838b 100644
 +        else if (act == "hid_auto") {
 +            bool en = argBool("enable", bruceConfig.seclabPlus.hidLedAutoArm);
 +            bruceConfig.seclabPlus.hidLedAutoArm = en;
-+            bruceConfig.saveFile();
++            webUiRequestConfigSave();
 +            reply(true, String("LED Link auto-arm ") + (en ? "ON" : "OFF"));
 +        }
 +        else if (act == "os_warn") {
 +            bool en = argBool("enable", bruceConfig.seclabPlus.badUsbOsWarn);
 +            bruceConfig.seclabPlus.badUsbOsWarn = en;
-+            bruceConfig.saveFile();
++            webUiRequestConfigSave();
 +            reply(true, String("First-run OS warning ") + (en ? "ON" : "OFF"));
 +        }
 +        else if (act == "hid_timeout") {
@@ -23125,17 +23450,17 @@ index a8679bd..efa838b 100644
 +            if (sec > 300) sec = 300;
 +            bruceConfig.seclabPlus.hidLedTimeoutSec = (uint16_t)sec;
 +            bruceConfig.validateSecLabPlus();
-+            bruceConfig.saveFile();
++            webUiRequestConfigSave();
 +            reply(true, String("LED timeout: ") + bruceConfig.seclabPlus.hidLedTimeoutSec + "s (applies on next arm)");
 +        }
 +        else if (act == "perm_check") {
 +            bruceConfig.seclabPlus.badUsbPermissionCheck = argBool("enable", bruceConfig.seclabPlus.badUsbPermissionCheck);
-+            bruceConfig.saveFile();
++            webUiRequestConfigSave();
 +            reply(true, String("Permission check ") + (bruceConfig.seclabPlus.badUsbPermissionCheck ? "ON" : "OFF"));
 +        }
 +        else if (act == "ble_fuzzer") {
 +            bruceConfig.seclabPlus.bleSafeFuzzer = argBool("enable", bruceConfig.seclabPlus.bleSafeFuzzer);
-+            bruceConfig.saveFile();
++            webUiRequestConfigSave();
 +            reply(true, String("Boundary writes ") + (bruceConfig.seclabPlus.bleSafeFuzzer ? "ON" : "OFF"));
 +        }
 +        else if (act == "stop_all") {
@@ -23168,7 +23493,7 @@ index a8679bd..efa838b 100644
 +            else if (which == "portal-lan" || which == "portal_lan") bruceConfig.seclabPlus.chainPortalLanAuto = en;
 +            else if (which == "guard-audit" || which == "guard_audit") bruceConfig.seclabPlus.chainGuardAuditAuto = en;
 +            else { reply(false, "Unknown chain auto target"); return; }
-+            bruceConfig.saveFile(); chainWatcherEnsure();
++            webUiRequestConfigSave(); chainWatcherEnsure();
 +            reply(true, String("Chain ") + which + " auto " + (en ? "ON" : "OFF"));
 +        }
 +        else reply(false, "Unknown SecLab+ action", 400);
@@ -23178,7 +23503,7 @@ index a8679bd..efa838b 100644
      server->begin();
      Serial.println("Webserver started");
  }
-@@ -745,25 +3529,78 @@ void configureWebServer() {
+@@ -745,25 +3651,78 @@ void configureWebServer() {
  **  Function: startWebUi
  **  Start the WebUI
  **********************************************************************/
@@ -23220,8 +23545,9 @@ index a8679bd..efa838b 100644
 +        wifiIP = WiFi.localIP().toString();
 +        if (server && !mdnsRunning) mdnsRunning = startMdnsResponder();
 +        return true;
-+    }
-+
+     }
+ 
+-    // configure web server
 +    if (WiFi.getMode() & WIFI_MODE_AP) {
 +        if (mdnsRunning) {
 +            MDNS.end();
@@ -23235,9 +23561,8 @@ index a8679bd..efa838b 100644
 +        wifiIP = WiFi.localIP().toString();
 +        if (server) mdnsRunning = startMdnsResponder();
 +        return true;
-     }
- 
--    // configure web server
++    }
++
 +    return wifiConnectMenu(WIFI_STA);
 +}
 +
@@ -23266,7 +23591,7 @@ index a8679bd..efa838b 100644
          new (server) AsyncWebServer(default_webserverporthttp);
  
          configureWebServer();
-@@ -771,24 +3608,213 @@ void startWebUi(bool mode_ap) {
+@@ -771,24 +3730,213 @@ void startWebUi(bool mode_ap) {
          isWebUIActive = true;
      }
      tft.setLogging();
@@ -23365,10 +23690,9 @@ index a8679bd..efa838b 100644
 +        } else if (choice == 2 || choice == 3) {
 +            if (stopWebUiFromMenu(choice == 3)) exitWebUiLoop = true;
 +        }
-     }
++    }
 +}
- 
--    bool closeServer = false;
++
 +/**********************************************************************
 +**  Function: startWebUiHeadless
 +**  Silently connects to saved Wi-Fi (or falls back to AP) and starts the
@@ -23379,7 +23703,7 @@ index a8679bd..efa838b 100644
 +    if (s_webUiStarting || s_webUiCancelRequested) {
 +        s_webUiQueued = false;
 +        return false;
-+    }
+     }
 +    s_webUiStarting = true;
 +    s_webUiQueued = false;
 +
@@ -23390,9 +23714,7 @@ index a8679bd..efa838b 100644
 +            vTaskDelay(pdMS_TO_TICKS(100));
 +        }
  
--    options.clear();
--    options.emplace_back("Run in background", []() {});
--    options.emplace_back("Exit", [&closeServer]() { closeServer = true; });
+-    bool closeServer = false;
 +        if (!s_webUiCancelRequested && radioHasMemForWifi()) {
 +            ensureWifiPlatform();
 +            if (!bruceConfig.wifi.empty() && !s_webUiCancelRequested) {
@@ -23422,17 +23744,16 @@ index a8679bd..efa838b 100644
 +                WiFi.scanDelete();
 +            }
  
--    loopOptions(options);
+-    options.clear();
+-    options.emplace_back("Run in background", []() {});
+-    options.emplace_back("Exit", [&closeServer]() { closeServer = true; });
 +            if (s_webUiCancelRequested) {
 +                wifiDisconnect();
 +                s_webUiStarting = false;
 +                return false;
 +            }
  
--    if (closeServer) {
--        stopWebUi();
--        vTaskDelay(pdMS_TO_TICKS(100));
--        if (!keepWifiConnected) { wifiDisconnect(); }
+-    loopOptions(options);
 +            if (WiFi.isConnected()) {
 +                hasNetwork = true;
 +            } else if (allowApFallback && !s_webUiCancelRequested) {
@@ -23441,7 +23762,11 @@ index a8679bd..efa838b 100644
 +            }
 +        }
 +    }
-+
+ 
+-    if (closeServer) {
+-        stopWebUi();
+-        vTaskDelay(pdMS_TO_TICKS(100));
+-        if (!keepWifiConnected) { wifiDisconnect(); }
 +    if (s_webUiCancelRequested) {
 +        if (!isWebUIActive) wifiDisconnect();
 +        s_webUiStarting = false;
@@ -23494,10 +23819,10 @@ index a8679bd..efa838b 100644
      }
  }
 diff --git a/src/core/wifi/webInterface.h b/src/core/wifi/webInterface.h
-index d14ae9f..775ed9f 100644
+index d14ae9f..38e411a 100644
 --- a/src/core/wifi/webInterface.h
 +++ b/src/core/wifi/webInterface.h
-@@ -23,5 +23,18 @@ void serveWebUIFile(
+@@ -23,5 +23,21 @@ void serveWebUIFile(
  );
  void configureWebServer();
  void startWebUi(bool mode_ap = false);
@@ -23511,6 +23836,9 @@ index d14ae9f..775ed9f 100644
 +void otaUiCheckpoint();
 +bool otaUiConsumeRedraw();
 +#endif
++/// Queue a config save on the dedicated saver task. Never call saveFile()
++/// directly from a request handler: it would block the HTTP task.
++void webUiRequestConfigSave();
  void stopWebUi();
 +// Menu-driven stop refuses to interrupt OTA or an ongoing network transition.
 +bool stopWebUiFromMenu(bool stopWifi = false);

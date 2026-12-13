@@ -272,6 +272,106 @@ check(
     "wolLoad() reaches /wol/send; a page load would send packets",
 )
 
+# (21)-(24) Flash writes must never happen inside an HTTP handler.
+#
+# saveFile() serialises the whole config, rewrites bruce.conf in LittleFS and
+# mirrors it to SD when a card is mounted. Called from an AsyncWebServer
+# callback it blocks the HTTP task while the browser waits for that very
+# response -- the reported symptom was "pressing save freezes the board and it
+# never saves". It is also reachable from the UI task, so two tasks could write
+# the same file at once and truncate it.
+web_src = read("src/core/wifi/webInterface.cpp")
+
+# Split the source into route bodies: from a `server->on(` line to its closing
+# `    });`, which is how every route in this file terminates.
+route_bodies = []
+for m in re.finditer(r"server->on\(", web_src):
+    body = web_src[m.start():]
+    end = body.find("\n    });")
+    if end != -1:
+        route_bodies.append(body[:end])
+
+direct_saves = [
+    b.splitlines()[0].strip() for b in route_bodies
+    if re.search(r"bruceConfig\.saveFile\s*\(|bruceConfig\.persistConfig\s*\(", b)
+]
+check(
+    "(21) no route may write the config file inside its handler",
+    not direct_saves,
+    f"blocking flash write in: {direct_saves}",
+)
+
+# (22) The Wol setters that end in saveFile() must not appear in a route at all.
+#      The InRam variants exist for exactly that. This is checked per setter and
+#      NOT excused by an InRam call in a sibling branch: one /wol/hosts handler
+#      serves save/delete/default, so a stray setWolHosts() in one branch would
+#      still block the HTTP task while the others looked correct.
+savefile_setters = ["setWolHosts", "setWolDefaultHost", "setWolBotToken", "setWolBotChatId"]
+offenders = []
+for b in route_bodies:
+    for setter in savefile_setters:
+        # `setWolHostsInRam(` must not satisfy the check for `setWolHosts(`.
+        if re.search(r"\b%s\s*\(" % setter, b):
+            offenders.append(setter)
+check(
+    "(22) Wol routes must use the InRam setters",
+    not offenders,
+    f"routes call flash-writing setters: {sorted(set(offenders))}",
+)
+
+# (23) A queued save must actually be executed somewhere. A flag nothing drains
+#      is a silent data loss bug, so require a saver task that calls persistConfig.
+check(
+    "(23) a queued save must have a worker that runs it",
+    "persistConfig()" in web_src and "xTaskCreate(configSaveTask" in web_src,
+    "webUiRequestConfigSave() has no drain path",
+)
+
+# (24) Session validation runs on every authenticated request; it must not
+#     mutate webUISessions, because toJson() walks that vector during saveFile().
+cfg_src = read("src/core/config.cpp")
+session_fn = cfg_src[cfg_src.find("bool BruceConfig::isValidWebUISession"):]
+session_fn = session_fn[:session_fn.find("\n}")]
+check(
+    "(24) session check must be read-only",
+    "webUISessions.erase" not in session_fn and "webUISessions.push_back" not in session_fn,
+    "mutating the vector that toJson() iterates is a data race with saveFile()",
+)
+
+# (25) No route may call a setter that writes flash on its own.
+#
+# This is the defect that made the reported bug look intermittent: the setters
+# in config.cpp end in saveFile(), so a form that applies seven settings used to
+# rewrite bruce.conf seven times inside one request. Rule (21) only looked for a
+# literal saveFile() in the handler, and these calls hid behind a setter name.
+setter_decls = {}
+for m in re.finditer(r"void BruceConfig::(\w+)\([^)]*\)\s*\{", cfg_src):
+    name = m.group(1)
+    i = m.end()
+    depth = 1
+    while i < len(cfg_src) and depth:
+        if cfg_src[i] == "{":
+            depth += 1
+        elif cfg_src[i] == "}":
+            depth -= 1
+        i += 1
+    if "saveFile()" in cfg_src[m.end():i]:
+        setter_decls[name] = True
+
+# Setters that legitimately run from the UI/menu task are not reachable from a
+# route, so only the intersection matters.
+flash_setters = sorted(setter_decls)
+offenders = []
+for b in route_bodies:
+    for setter in flash_setters:
+        if re.search(r"bruceConfig\.%s\s*\(" % setter, b):
+            offenders.append(setter)
+check(
+    "(25) routes must not call saveFile()-ending setters",
+    not offenders,
+    f"each of these rewrites the whole config inside the handler: {sorted(set(offenders))}",
+)
+
 print("UI/UX consistency checks passed")
 
 if fails:
