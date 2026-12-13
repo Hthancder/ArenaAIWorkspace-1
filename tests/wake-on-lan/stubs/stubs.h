@@ -32,3 +32,4 @@ inline String operator+(const String &a, const String &b) { return String(a.s + 
 inline String operator+(const char *a, const String &b) { return String(std::string(a) + b.s); }
 inline String operator+(const String &a, const char *b) { return String(a.s + b); }
 inline String operator+(int a, const String &b) { return String(std::to_string(a) + b.s); }
+inline String &operator+=(String &a, char c) { a.s += c; return a; }

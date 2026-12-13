@@ -15,7 +15,15 @@ START = "bool parseMac("
 # display). It used to key on the "struct WolHost" declaration, but that struct
 # now lives in the header so the WebUI can share it; key on the next real marker
 # instead and fail loudly if neither is present.
-_END_CANDIDATES = ("namespace {\n\nString formatMac(", "namespace {\n\nstruct WolHost")
+# The pure section ends where code that needs ESP-IDF begins. Several markers are
+# accepted because this boundary has already moved twice (WolHost and formatMac
+# were promoted to the header for the WebUI). Matching on the *first* line that
+# needs the radio is more durable than on a helper's name.
+_END_CANDIDATES = (
+    "namespace {\n\nbool ensureStaConnected(",
+    "namespace {\n\nString formatMac(",
+    "namespace {\n\nstruct WolHost",
+)
 try:
     a = src.index(START)
 except ValueError as exc:  # pragma: no cover

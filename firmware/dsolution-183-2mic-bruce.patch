@@ -2758,10 +2758,10 @@ index bda7b42..0bbd995 100644
 +.monitor-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
 +#mon-last { font-size:11px; }
 diff --git a/embedded_resources/web_interface/index.html b/embedded_resources/web_interface/index.html
-index 5290300..00d8f4c 100644
+index 5290300..f02bad1 100644
 --- a/embedded_resources/web_interface/index.html
 +++ b/embedded_resources/web_interface/index.html
-@@ -1,700 +1,1290 @@
+@@ -1,700 +1,1297 @@
  <!doctype html>
  <html lang="en">
 -  <head>
@@ -2893,18 +2893,26 @@ index 5290300..00d8f4c 100644
 +          </div>
 +          <div class="ux-settings" aria-label="Wake on LAN">
 +            <h4>Wake on LAN</h4>
-+            <label for="wol-pick">Known device</label>
++            <div id="wol-status" role="status" aria-live="polite">Loading...</div>
++
++            <h4>My machines</h4>
++            <div id="wol-saved-list">No machines saved yet.</div>
++            <label for="wol-name">Name</label>
++            <input id="wol-name" type="text" autocomplete="off" spellcheck="false"
++                   placeholder="desktop" maxlength="20" />
++            <label for="wol-device">This name is for</label>
 +            <div class="sl-row">
-+              <select id="wol-pick"><option value="">Type a MAC below, or refresh the list</option></select>
++              <select id="wol-device"><option value="">Refresh to see devices</option></select>
 +              <button type="button" class="btn-action" id="wol-refresh">Refresh</button>
 +            </div>
-+            <label for="wol-mac">Target MAC</label>
++            <label for="wol-mac">MAC (filled from the list above)</label>
 +            <input id="wol-mac" type="text" inputmode="text" autocomplete="off"
 +                   placeholder="AA:BB:CC:DD:EE:FF" maxlength="17" />
 +            <div class="sl-row">
-+              <button type="button" class="btn-action" id="wol-send">Send magic packet</button>
++              <button type="button" class="btn-action" id="wol-save-host">Save name</button>
++              <button type="button" class="btn-action" id="wol-send">Wake now</button>
 +            </div>
-+            <small>The list shows devices the board has talked to (ARP). Stale entries are normal: a MAC that is listed may already be offline, and a machine that is asleep may not be listed at all. Use the MAC of the card that stays powered - on a laptop that is usually the <b>Wi-Fi</b> adapter, not Ethernet. A magic packet cannot cross a router, so this only reaches the board's own network.</small>
++            <small>Name it once, then just send <code>/wake desktop</code> on Telegram - you never have to know the MAC. Pick the device from the list (the board finds them on its own network) and the MAC fills in. Names use letters, digits, dash and underscore. A machine that is asleep may not appear in the list: wake it once by hand, or paste its MAC if you have it.</small>
 +
 +            <h4>Telegram bot</h4>
 +            <label for="wol-token">Bot token</label>
@@ -2918,7 +2926,6 @@ index 5290300..00d8f4c 100644
 +              <button type="button" class="btn-action" id="wol-bot">Start bot</button>
 +            </div>
 +            <small>Message the bot from your phone and it replies with your chat id even before you save one; paste that number above. The token is stored on the board and never sent back to the browser, so leaving the field blank keeps the current one. Saving a new token reaches a running bot without a restart.</small>
-+            <div id="wol-status" role="status" aria-live="polite">Loading...</div>
 +          </div>
 +          <div id="dash-action-status" class="ota-status hidden"></div>
 +        </div>
@@ -3015,8 +3022,8 @@ index 5290300..00d8f4c 100644
 +            <div class="dash-card-head"><h3>Wi-Fi Scan</h3><span class="sl-badge">2.4 GHz</span></div>
 +            <div class="sl-row"><button type="button" class="btn-action btn-default" data-monslab-jump="network">Open Network &amp; Wi-Fi →</button></div>
 +          </div>
-+        </div>
-+      </div>
+         </div>
+       </div>
 +
 +      <!-- Network -->
 +      <div id="monslab-network" class="slab-view hidden">
@@ -3168,8 +3175,8 @@ index 5290300..00d8f4c 100644
 +            <div id="st-ov-sonar-events" class="sl-scroll" style="max-height:132px"></div>
 +            <div class="sl-row sl-mt"><button type="button" class="btn-action" data-stslab-jump="mic">Chi tiết →</button></div>
 +          </div>
-         </div>
-       </div>
++        </div>
++      </div>
 +
 +      <!-- Mic & Sonar -->
 +      <div id="stslab-mic" class="slab-view hidden">
@@ -4688,7 +4695,7 @@ index 5290300..00d8f4c 100644
 +</body>
  </html>
 diff --git a/embedded_resources/web_interface/index.js b/embedded_resources/web_interface/index.js
-index fd61602..6aa5d86 100644
+index fd61602..4bb83d6 100644
 --- a/embedded_resources/web_interface/index.js
 +++ b/embedded_resources/web_interface/index.js
 @@ -6,20 +6,17 @@ const T = {
@@ -6481,7 +6488,8 @@ index fd61602..6aa5d86 100644
 +  $("#ota-prog-msg").textContent = "Cancelling...";
 +  if (otaAbortCtrl) otaAbortCtrl.abort();
 +});
-+
+ 
+-window.ondragenter = () => $(".upload-area").classList.remove("hidden");
 +$("#ota-start-btn").addEventListener("click", async () => {
 +  if (!selectedOtaFile || otaBusy) return;
 +  otaBusy = true;
@@ -6595,8 +6603,7 @@ index fd61602..6aa5d86 100644
 +      $("#ota-prog-pct").textContent = pct + "%";
 +      $("#ota-prog-msg").textContent = `${(offset / 1048576).toFixed(2)}/${(selectedOtaFile.size / 1048576).toFixed(2)} MB • ${kbps} KB/s • ETA ${eta}s${retries ? ` • ${retries} retries` : ""}`;
 +    }
- 
--window.ondragenter = () => $(".upload-area").classList.remove("hidden");
++
 +    if (otaCancelled) throw new Error("OTA cancelled by user.");
 +    otaCommitting = true;
 +    $("#ota-cancel-btn").classList.add("hidden");
@@ -6880,7 +6887,7 @@ index fd61602..6aa5d86 100644
      return;
    }
  
-@@ -1062,662 +1640,1802 @@ $(".container").addEventListener("click", async (e) => {
+@@ -1062,662 +1640,1884 @@ $(".container").addEventListener("click", async (e) => {
    if (actPlay) {
      e.preventDefault();
      let cmd = actPlay.getAttribute("data-cmd");
@@ -7171,20 +7178,6 @@ index fd61602..6aa5d86 100644
 -    } else {
 -      textarea.setSelectionRange(newStart, newStart);
 -    }
--  };
--
--  const getCurrentLine = (pos) => {
--    const lineStart = textarea.value.lastIndexOf("\n", pos - 1) + 1;
--    const lineEnd = textarea.value.indexOf("\n", pos);
--    const line = textarea.value.slice(
--      lineStart,
--      lineEnd === -1 ? undefined : lineEnd,
--    );
--    return {
--      line,
--      lineStart,
--      lineEnd: lineEnd === -1 ? textarea.value.length : lineEnd,
--    };
 +    textarea.setSelectionRange(newStart, newEnd);
    };
 +  if (e.key === "Tab") {
@@ -7207,6 +7200,28 @@ index fd61602..6aa5d86 100644
 +  }
 +});
  
+-  const getCurrentLine = (pos) => {
+-    const lineStart = textarea.value.lastIndexOf("\n", pos - 1) + 1;
+-    const lineEnd = textarea.value.indexOf("\n", pos);
+-    const line = textarea.value.slice(
+-      lineStart,
+-      lineEnd === -1 ? undefined : lineEnd,
+-    );
+-    return {
+-      line,
+-      lineStart,
+-      lineEnd: lineEnd === -1 ? textarea.value.length : lineEnd,
+-    };
+-  };
++$(".file-content").addEventListener("keyup", (e) => {
++  if ($(".dialog.editor:not(.hidden)")) {
++    $(".act-save-edit-file").disabled = !isModified(e.target);
++    updateLineNumbers();
++  }
++});
++$(".file-content").addEventListener("scroll", () => { if ($(".dialog.editor:not(.hidden)")) syncScrolling(); });
++$(".file-content").addEventListener("input", (e) => { if ($(".dialog.editor:not(.hidden)")) { updateLineNumbers(); $(".act-save-edit-file").disabled = editorSaving || !isModified(e.target); } });
+ 
 -  const handleTab = (shift) => {
 -    if (start === end) {
 -      const { line, lineStart, lineEnd } = getCurrentLine(start);
@@ -7222,105 +7237,40 @@ index fd61602..6aa5d86 100644
 -        insertText(tabSpaces, start + TAB_SIZE, start + TAB_SIZE, false);
 -      }
 -      return;
--    }
--
--    // Expand selection to full first and last lines
--    const { lineStart: firstLineStart } = getCurrentLine(start);
--    const { lineEnd: lastLineEnd } = getCurrentLine(
--      end === start ? end : end - 1,
--    );
--
--    const selectedFullText = textarea.value.slice(firstLineStart, lastLineEnd);
--    const fullLines = selectedFullText.split("\n");
--
--    let totalChange = 0;
--    const newTextLines = fullLines.map((line, idx) => {
--      const isLast = idx === fullLines.length - 1;
--      const skipLast = isLast && /^\s*$/.test(line);
-+$(".file-content").addEventListener("keyup", (e) => {
-+  if ($(".dialog.editor:not(.hidden)")) {
-+    $(".act-save-edit-file").disabled = !isModified(e.target);
-+    updateLineNumbers();
-+  }
-+});
-+$(".file-content").addEventListener("scroll", () => { if ($(".dialog.editor:not(.hidden)")) syncScrolling(); });
-+$(".file-content").addEventListener("input", (e) => { if ($(".dialog.editor:not(.hidden)")) { updateLineNumbers(); $(".act-save-edit-file").disabled = editorSaving || !isModified(e.target); } });
- 
--      if (skipLast) return line;
 +$(".oinput-text-submit").addEventListener("keyup", function (e) {
 +  if (e.key === "Enter" || e.keyCode === 13) {
 +    e.preventDefault();
 +    this.closest(".dialog").querySelector(".btn-default")?.click();
 +  }
 +});
- 
--      const leadingSpaces = line.match(leadingSpacesRegex)[0].length;
++
 +(async function () {
 +  try { await fetchSystemInfo(); } catch (_) { /* Folder view remains available for retry. */ }
 +  const urlParams = getURLParams();
 +  let initialDrive = urlParams.drive || (sdCardAvailable ? "SD" : "LittleFS");
 +  let initialPath = urlParams.path || "/";
 +  await fetchFiles(initialDrive, initialPath);
- 
--      if (shift) {
--        const remove = Math.min(leadingSpaces, TAB_SIZE);
--        totalChange -= remove;
--        return line.slice(remove);
--      } else {
--        const add = TAB_SIZE - (leadingSpaces % TAB_SIZE);
--        totalChange += add;
--        return " ".repeat(add) + line;
--      }
--    });
++
 +  if (urlParams.editFile) {
 +    switchTab("files");
 +    setTimeout(() => openFileInEditor(currentDrive, urlParams.editFile), 100);
 +  }
- 
--    // Replace the expanded selection using execCommand to preserve undo
--    // This may become an issue when execCommand is removed since it's deprecated but only way to preserve undo for now
--    textarea.setSelectionRange(firstLineStart, lastLineEnd);
--    document.execCommand("insertText", false, newTextLines.join("\n"));
--    textarea.setSelectionRange(
--      firstLineStart,
--      firstLineStart + newTextLines.join("\n").length,
--    );
--  };
++
 +  // Keep the browser's applied palette/layout in sync with device-side changes.
 +  // Do not overwrite a potentially unsaved Personalize form. This is the only
 +  // system-info poll; tab refreshers share their own guarded schedules.
 +  setInterval(() => {
 +    if (!document.hidden && $(".dialog-background.hidden") && !_runningUpload && !otaBusy) {
 +      fetchSystemInfo(true).catch(() => {});
-+    }
+     }
 +  }, 15000);
 +})();
  
--  const handleEnter = () => {
--    const { line } = getCurrentLine(start);
--    const indentation = line.match(leadingSpacesRegex)[0] || "";
--
--    const nextChar = start < textarea.value.length ? textarea.value[start] : "";
--    const prevChar = start > 0 ? textarea.value[start - 1] : "";
--    const pairs = { "{": "}", "(": ")", "[": "]" };
--
--    if (pairs[prevChar] === nextChar) {
--      const extraIndent = " ".repeat(TAB_SIZE);
--      const insert = `\n${indentation + extraIndent}\n${indentation}`;
--      insertText(
--        insert,
--        start + indentation.length + extraIndent.length + 1,
--        start + indentation.length + extraIndent.length + 1,
--      );
--    } else {
--      const closingLine = closingCharRegex.test(nextChar)
--        ? "\n" + indentation
--        : "";
--      insertText(
--        "\n" + indentation + closingLine,
--        start + indentation.length + 1,
--        start + indentation.length + 1,
--      );
+-    // Expand selection to full first and last lines
+-    const { lineStart: firstLineStart } = getCurrentLine(start);
+-    const { lineEnd: lastLineEnd } = getCurrentLine(
+-      end === start ? end : end - 1,
+-    );
 +// ============ SECLAB DASHBOARD ============
 +let secLabTimer = null;
 +let secLabBusy = false;
@@ -7339,8 +7289,7 @@ index fd61602..6aa5d86 100644
 +  secLabTimer = setInterval(() => {
 +    if (activeTab === "seclab" && !document.hidden && $(".dialog-background.hidden") && !otaBusy) {
 +      refreshSecLab().catch(() => {});
-     }
--  };
++    }
 +  }, 8000);
 +}
 +function stopSecLabPoll() {
@@ -7449,25 +7398,13 @@ index fd61602..6aa5d86 100644
 +  refreshStudio();
 +});
  
--  const handleAutoPair = (key) => {
--    const pairs = {
--      "(": ")",
--      "{": "}",
--      "[": "]",
--      '"': '"',
--      "'": "'",
--      "`": "`",
--      "<": ">",
--    };
+-    const selectedFullText = textarea.value.slice(firstLineStart, lastLineEnd);
+-    const fullLines = selectedFullText.split("\n");
  
--    if (start === end) {
--      // No selection - insert pair at cursor
--      insertText(key + pairs[key], start + 1, start + 1, false);
--    } else {
--      // Has selection - wrap selected text with pair
--      const selectedText = textarea.value.slice(start, end);
--      const wrappedText = key + selectedText + pairs[key];
--      insertText(wrappedText, start + 1, start + 1 + selectedText.length, true);
+-    let totalChange = 0;
+-    const newTextLines = fullLines.map((line, idx) => {
+-      const isLast = idx === fullLines.length - 1;
+-      const skipLast = isLast && /^\s*$/.test(line);
 +document.getElementById("pt-refresh")?.addEventListener("click", portalRefresh);
 +document.getElementById("pt-save")?.addEventListener("click", portalSave);
 +document.getElementById("pt-cancel")?.addEventListener("click", ()=> portalSetForm("", "", ""));
@@ -7531,12 +7468,7 @@ index fd61602..6aa5d86 100644
 +    const auto = document.getElementById("st-auto");
 +    if(activeTab==="studio" && (!auto || auto.checked) && !document.hidden && !otaBusy){
 +      refreshStudio().catch(()=>{});
-     }
--  };
--
--  const handleSkipCloser = () => {
--    textarea.setSelectionRange(start + 1, start + 1);
--  };
++    }
 +  }, 10000);
 +}
 +function stopStudioPoll(){ if(studioTimer){ clearInterval(studioTimer); studioTimer=null; } }
@@ -7581,28 +7513,7 @@ index fd61602..6aa5d86 100644
 +document.getElementById("st-dual-xiaozhi")?.addEventListener("click", ()=> requestGet("/reboot?target=xiaozhi").then(()=>{}).catch(()=>{}));
 +document.getElementById("st-dual-menu")?.addEventListener("click", ()=> requestGet("/reboot?target=menu").then(()=>{}).catch(()=>{}));
  
--  const handleComment = (commentStr) => {
--    const toggleComment = (line) => {
--      const indentation = line.match(leadingSpacesRegex)[0] || "";
--      const content = line.slice(indentation.length);
--
--      if (content.startsWith(commentStr + " ")) {
--        return {
--          line: indentation + content.slice(commentStr.length + 1),
--          offset: -(commentStr.length + 1),
--        };
--      } else if (content.startsWith(commentStr)) {
--        return {
--          line: indentation + content.slice(commentStr.length),
--          offset: -commentStr.length,
--        };
--      } else {
--        return {
--          line: indentation + commentStr + " " + content,
--          offset: commentStr.length + 1,
--        };
--      }
--    };
+-      if (skipLast) return line;
 +// delegated actions for QR preview/delete
 +document.addEventListener("click", (e)=>{
 +  const t=e.target.closest("[data-st-qr-show]");
@@ -7632,19 +7543,18 @@ index fd61602..6aa5d86 100644
 +  if(t){ e.preventDefault(); const path=t.dataset.stPlayWav; const pl=document.getElementById("st-sonar-player"); if(pl && path){ pl.src=(IS_DEV?"/bruce":"")+"/file?fs=LittleFS&action=download&name="+encodeURIComponent(path); pl.classList.remove("hidden"); pl.play().catch(()=>{}); } }
 +});
  
--    const isCommented = (line) => {
--      const content = line.slice(
--        (line.match(leadingSpacesRegex)[0] || "").length,
--      );
--      return (
--        content.startsWith(commentStr + " ") || content.startsWith(commentStr)
--      );
--    };
+-      const leadingSpaces = line.match(leadingSpacesRegex)[0].length;
  
--    if (start === end) {
--      // Single line - toggle comment
--      const { line, lineStart, lineEnd } = getCurrentLine(start);
--      const { line: newLine, offset: cursorOffset } = toggleComment(line);
+-      if (shift) {
+-        const remove = Math.min(leadingSpaces, TAB_SIZE);
+-        totalChange -= remove;
+-        return line.slice(remove);
+-      } else {
+-        const add = TAB_SIZE - (leadingSpaces % TAB_SIZE);
+-        totalChange += add;
+-        return " ".repeat(add) + line;
+-      }
+-    });
 +function switchMonSlab(name){
 +  if (!document.getElementById("monslab-" + name)) name = "overview";
 +  document.querySelectorAll('[id^="monslab-"]').forEach(v=>v.classList.toggle("hidden", v.id!=="monslab-"+name));
@@ -7652,10 +7562,15 @@ index fd61602..6aa5d86 100644
 +  try{ localStorage.setItem("monitorSlab", name);}catch(e){}
 +}
  
--      textarea.setSelectionRange(lineStart, lineEnd);
--      document.execCommand("insertText", false, newLine);
--      textarea.setSelectionRange(start + cursorOffset, start + cursorOffset);
--      return;
+-    // Replace the expanded selection using execCommand to preserve undo
+-    // This may become an issue when execCommand is removed since it's deprecated but only way to preserve undo for now
+-    textarea.setSelectionRange(firstLineStart, lastLineEnd);
+-    document.execCommand("insertText", false, newTextLines.join("\n"));
+-    textarea.setSelectionRange(
+-      firstLineStart,
+-      firstLineStart + newTextLines.join("\n").length,
+-    );
+-  };
 +async function refreshMonitor(){
 +  if (monRefreshBusy) return;
 +  monRefreshBusy = true;
@@ -7671,7 +7586,7 @@ index fd61602..6aa5d86 100644
 +    // Preview fallback: if no device backend, use mock data so tab is not empty
 +    if(!monLastSys && isPreview){
 +      monLastSys = {BRUCE_VERSION:"1.17-preview", BOARD:"DSolution 1.83 2-Mic", OWNER:"DSolution", MAC:"AA:BB:CC:DD:EE:FF", UPTIME_SEC: 3421, BAT: 76, BAT_MV: 3980, CHG:true, CPU_MHZ:240, HEAP_FREE:"68 KB", PSRAM_FREE:"2.1 MB", DMA_FREE:"41 KB", DMA_BLOCK:"32 KB", DUALBOOT:true, OTA_SLOT:"ota_1", OTA_NEXT:"ota_0", OTA_MAX:"4.0 MB", WIFI_MODE:"AP", WIFI_IP:"192.168.4.1", WIFI_SSID:"", WIFI_RSSI:0, AP_SSID:"BruceNet", MDNS:"bruce", SD:{free:"1.2 GB", used:"800 MB", total:"2.0 GB"}, LittleFS:{free:"1.4 MB", used:"600 KB", total:"2.0 MB"}, HAS_SD:true, WIDS_LOG:true, BLE_LOG:true, PRI_COLOR:"#00f0ff", SEC_COLOR:"#50aebd", BG_COLOR:"#070d12", MENU_STYLE:0, BRIGHT:80};
-     }
++    }
 +    if(!monLastSecLab && isPreview){
 +      monLastSecLab = {napt:{running:true, starting:false, uptimeSec:128, staConnected:true, staSsid:"MyHomeWiFi", staIp:"192.168.1.23", apSsid:"BruceNet", apIp:"192.168.4.1", clients:[{ip:"192.168.4.2", mac:"11:22:33:44:55:66"}], total:24, blocked:3, trackers:5, autoBlock:true, blockList:["ads.example.com"], feed:[{dom:"ads.example.com", ip:"0.0.0.0", blk:true},{dom:"api.example.com", ip:"1.2.3.4", trk:true}]}, probe:{devices:[{id:1, os:"iPhone", rot:2, pnls:["MyHomeWiFi"], rssi:-52, watched:false}], totalMacs:3}, bleGatt:{mode:"SCAN", txPhy:"1M", connected:false, profiles:[{name:"HeartRate", addr:"AA:BB:CC:DD:EE:01", path:"/ble_gatt/hr.json", services:2, chars:5}]}, airtime:{bestCh:6, bestScore:78, channels:[{ch:1, load:22, retry:5, rssi:-45, sampled:true},{ch:6, load:12, retry:2, rssi:-52, sampled:true},{ch:11, load:65, retry:12, rssi:-60, sampled:true}], hidden:[{ssid:"HiddenNet", bssid:"AA:BB:CC:DD:EE:FF", ch:6, rssi:-58, decloaked:true}]}, sonar:{armed:true, alarm:false, carrierHz:18000, sens:"mid", peak:12, signal:"OK", events:[{dir:"left", pct:34, ts:12}]}, usb:{psramFree:2100000, flashImgBytes:65536, vaultFiles:[{name:"payload.txt", size:124}]}, plus:{available:true, osProfile:"windows", portalHandoff:true, httpAuto:true, httpRedact:true, bleSafeFuzzer:false, lanGuardAuto:true, permissionCheck:true, pairJustWorks:true, hidAutoArm:false, hidTimeoutSec:25, httpPort:3128, osWarn:true, pmkidAutoExport:false, csaChannel:1, csaBursts:3}, pmkid:{running:false, hashes:2}, csa:{running:false}, portal:{running:false, armed:true, napt:false, handoffDone:false}, lanAudit:{running:false, devices:3, findings:1, findingList:[{ip:"192.168.4.1", port:80, proto:"http", verdict:"open", risk:"HIGH"}]}, responderPlus:{running:false}, lanGuard:{running:true, alerts:[{kind:"ARP", ip:"192.168.4.5", detail:"new MAC"}], arpChanges:1, dhcpMismatch:0, arpWatch:true, dhcpSniff:true, dhcpComparison:"ok"}, httpInspector:{running:false, port:3128, findings:[{host:"example.com", kind:"GET", detail:"cleartext"}]}, ledLink:{running:false, bytes:0}, bleAudit:{findings:2, findingList:[{verdict:"WEAK", uuid:"0x1800", detail:"no auth"}]}, pairAudit:{verdict:"NOT_RUN"}, tagBeacon:{running:false}, chain:{running:[{id:"evil-twin-route", step:"Verify", status:"RUN"}]}};
 +    }
@@ -7834,80 +7749,32 @@ index fd61602..6aa5d86 100644
 +  }
 +}
  
--    // Multiple lines - toggle comment for all lines
--    const { lineStart: firstLineStart } = getCurrentLine(start);
--    const { lineEnd: lastLineEnd } = getCurrentLine(
--      end === start ? end : end - 1,
--    );
--    const fullLines = textarea.value
--      .slice(firstLineStart, lastLineEnd)
--      .split("\n");
+-  const handleEnter = () => {
+-    const { line } = getCurrentLine(start);
+-    const indentation = line.match(leadingSpacesRegex)[0] || "";
 -
--    // Find the minimum indentation level (excluding empty lines)
--    const nonEmptyLines = fullLines.filter((line) => line.trim().length > 0);
--    const minIndentation = Math.min(
--      ...nonEmptyLines.map(
--        (line) => (line.match(leadingSpacesRegex)[0] || "").length,
--      ),
--    );
--    const commentIndent = " ".repeat(minIndentation);
+-    const nextChar = start < textarea.value.length ? textarea.value[start] : "";
+-    const prevChar = start > 0 ? textarea.value[start - 1] : "";
+-    const pairs = { "{": "}", "(": ")", "[": "]" };
 -
--    const allCommented = nonEmptyLines.every(isCommented);
--
--    const newTextLines = fullLines.map((line, idx) => {
--      const isLast = idx === fullLines.length - 1;
--      const skipLast = isLast && /^\s*$/.test(line);
--
--      if (skipLast || line.trim().length === 0) return line;
--
--      const indentation = line.match(leadingSpacesRegex)[0] || "";
--      const content = line.slice(indentation.length);
--
--      if (allCommented) {
--        // Remove comments
--        if (content.startsWith(commentStr + " ")) {
--          return indentation + content.slice(commentStr.length + 1);
--        } else if (content.startsWith(commentStr)) {
--          return indentation + content.slice(commentStr.length);
--        }
--        return line;
--      } else {
--        // Add comments at minimum indentation level
--        return commentIndent + commentStr + " " + line.slice(minIndentation);
--      }
--    });
--
--    textarea.setSelectionRange(firstLineStart, lastLineEnd);
--    document.execCommand("insertText", false, newTextLines.join("\n"));
--    textarea.setSelectionRange(
--      firstLineStart,
--      firstLineStart + newTextLines.join("\n").length,
--    );
--  };
- 
--  switch (e.key) {
--    case "Tab":
--      e.preventDefault();
--      handleTab(e.shiftKey);
--      return;
--    case "Enter":
--      e.preventDefault();
--      handleEnter();
--      return;
--    case "/":
--      if (e.ctrlKey || e.metaKey) {
--        e.preventDefault();
--        handleComment("//");
--        return;
--      }
--      break;
--    case "#":
--      if (e.ctrlKey || e.metaKey) {
--        e.preventDefault();
--        handleComment("#");
--        return;
--      }
--      break;
+-    if (pairs[prevChar] === nextChar) {
+-      const extraIndent = " ".repeat(TAB_SIZE);
+-      const insert = `\n${indentation + extraIndent}\n${indentation}`;
+-      insertText(
+-        insert,
+-        start + indentation.length + extraIndent.length + 1,
+-        start + indentation.length + extraIndent.length + 1,
+-      );
+-    } else {
+-      const closingLine = closingCharRegex.test(nextChar)
+-        ? "\n" + indentation
+-        : "";
+-      insertText(
+-        "\n" + indentation + closingLine,
+-        start + indentation.length + 1,
+-        start + indentation.length + 1,
+-      );
++
 +async function refreshStudio(){
 +  if (studioRefreshBusy) { studioRefreshQueued = true; return; }
 +  studioRefreshBusy = true;
@@ -7962,14 +7829,8 @@ index fd61602..6aa5d86 100644
 +    if (studioRefreshQueued) {
 +      studioRefreshQueued = false;
 +      refreshStudio().catch(() => {});
-+    }
-   }
--
--  const nextChar = start < textarea.value.length ? textarea.value[start] : "";
--  const closers = [")", "}", "]", ">", '"', "'", "`"];
--  if (closers.includes(e.key) && nextChar === e.key) {
--    e.preventDefault();
--    handleSkipCloser();
+     }
++  }
 +}
 +function renderStudioOverview(sys, sec, qr){
 +  if(!sys && !sec) { sys=studioLastSys||{}; sec=studioLastSecLab||{}; } else { sys=sys||studioLastSys||{}; sec=sec||studioLastSecLab||{}; }
@@ -8040,8 +7901,8 @@ index fd61602..6aa5d86 100644
 +  if(!box) return;
 +  if(!list.length){
 +    box.innerHTML=`<div class="sl-item muted-sm">No QRCodes yet \u2014 add one above or via device <b>Studio \u2192 QRCodes \u2192 Save&amp;Display</b></div>`;
-     return;
-   }
++    return;
++  }
 +  box.innerHTML = list.map(q=> `<div class="sl-item"><span><strong>${slEsc(q.name||q.menuName)}</strong><br><small class="mono muted-sm">${slEsc((q.content||"").slice(0,64))}${(q.content||"").length>64?"\u2026":""}</small></span><span style="display:flex;gap:6px"><button type="button" class="sl-tag ok" data-st-qr-show="${slEsc(q.name||q.menuName)}" data-st-qr-content="${slEsc(q.content||"")}">View</button><button type="button" class="sl-tag blk" data-st-qr-del="${slEsc(q.name||q.menuName)}">Del</button></span></div>`).join("");
 +}
 +function renderStudioClock(sys){
@@ -8059,15 +7920,7 @@ index fd61602..6aa5d86 100644
 +  const b=document.getElementById("st-dual-badge");
 +  if(b){ b.textContent=sys.DUALBOOT?"DUAL":"single"; b.className="sl-badge "+(sys.DUALBOOT?"on":""); }
 +}
- 
--  const pairs = {
--    "(": ")",
--    "{": "}",
--    "[": "]",
--    '"': '"',
--    "'": "'",
--    "`": "`",
--    "<": ">",
++
 +function renderStudioBadusb(b){
 +  const d=b||studioLastBadusb||{};
 +  const set=(id,txt)=>{ const el=document.getElementById(id); if(el) el.textContent=txt; };
@@ -8085,10 +7938,6 @@ index fd61602..6aa5d86 100644
 +    if (!field || field.dataset.touched || document.activeElement === field) return;
 +    if (checkbox) field.checked=!!value; else field.value=String(value ?? "");
    };
--  if (e.key in pairs) {
--    e.preventDefault();
--    handleAutoPair(e.key);
--    return;
 +  setField("st-badusb-enabled-toggle", enabled, true);
 +  setField("st-badusb-confirm-toggle", d.confirmWindow, true);
 +  setField("st-badusb-once-toggle", d.runOncePerPlug, true);
@@ -8098,7 +7947,17 @@ index fd61602..6aa5d86 100644
 +  setField("st-badusb-trigger-sel", d.trigger ?? 0);
 +  setField("st-badusb-confirmMs", d.confirmMs ?? 3000);
 +}
-+
+ 
+-  const handleAutoPair = (key) => {
+-    const pairs = {
+-      "(": ")",
+-      "{": "}",
+-      "[": "]",
+-      '"': '"',
+-      "'": "'",
+-      "`": "`",
+-      "<": ">",
+-    };
 +let portalTemplates=[], portalActive="";
 +async function portalRefresh(){
 +  const msg=document.getElementById("pt-msg");
@@ -8121,8 +7980,7 @@ index fd61602..6aa5d86 100644
 +    if(msg){ msg.classList.add("hidden"); }
 +  }catch(e){
 +    if(msg){ msg.className="ota-status err"; msg.textContent=e.message||"Could not load the list"; msg.classList.remove("hidden"); }
-   }
--});
++  }
 +}
 +function portalSetForm(name, content, ap){
 +  const n=document.getElementById("pt-name"), c=document.getElementById("pt-content"), a=document.getElementById("pt-ap");
@@ -8139,12 +7997,7 @@ index fd61602..6aa5d86 100644
 +  if(!c.trim()){ if(msg){ msg.className="ota-status err"; msg.textContent="HTML content is empty"; msg.classList.remove("hidden"); } return; }
 +  try{ const raw=await requestPost("/portal/templates",{action:"save", name:n, content:c, apName:ap}); const j=JSON.parse(raw); if(msg){ msg.className="ota-status "+(j.ok?"ok":"err"); msg.textContent=j.msg||""; msg.classList.remove("hidden"); } if(j.ok) { portalRefresh(); } }catch(e){ if(msg){ msg.className="ota-status err"; msg.textContent=e.message; msg.classList.remove("hidden"); } }
 +}
- 
--$(".file-content").addEventListener("keyup", function (e) {
--  if ($(".dialog.editor:not(.hidden)")) {
--    $(".act-save-edit-file").disabled = !isModified(e.target);
--    // Update line numbers when content changes
--    updateLineNumbers();
++
 +function slEsc(s) {
 +  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 +}
@@ -8160,8 +8013,7 @@ index fd61602..6aa5d86 100644
 +      box.classList.add("hidden");
 +      secLabMsgTimers.delete(box);
 +    }, autoHideMs));
-   }
--});
++  }
 +}
 +function slErrorText(e, fallback) {
 +  let msg = e?.message || fallback;
@@ -8183,11 +8035,7 @@ index fd61602..6aa5d86 100644
 +  const box = $("#sl-napt-msg");
 +  if (box) box.setAttribute("aria-busy", busy ? "true" : "false");
 +}
- 
--$(".file-content").addEventListener("scroll", function (e) {
--  if ($(".dialog.editor:not(.hidden)")) {
--    // Sync scrolling between textarea and line numbers
--    syncScrolling();
++
 +async function naptPost(params, messageBox = $("#sl-napt-msg")) {
 +  if (params.action === "block" || params.action === "unblock") {
 +    const domain = String(params.domain || "").trim();
@@ -8196,8 +8044,7 @@ index fd61602..6aa5d86 100644
 +      return false;
 +    }
 +    params.domain = domain;
-   }
--});
++  }
 +  if (secLabNaptBusy) return false;
 +  secLabNaptBusy = true;
 +  secLabLastNaptActionAt = Date.now();
@@ -8219,10 +8066,9 @@ index fd61602..6aa5d86 100644
 +  return ok;
 +}
  
--$(".file-content").addEventListener("input", function (e) {
--  if ($(".dialog.editor:not(.hidden)")) {
--    // Update line numbers on any input change
--    updateLineNumbers();
+-    if (start === end) {
+-      // No selection - insert pair at cursor
+-      insertText(key + pairs[key], start + 1, start + 1, false);
 +async function seclabPlusPost(params) {
 +  if (secLabBusy) return;
 +  secLabBusy = true;
@@ -8234,26 +8080,26 @@ index fd61602..6aa5d86 100644
 +    const d = JSON.parse(raw);
 +    if (d.ok === false) {
 +      slShowMsg(box, d.msg || "SecLab+ action failed", false, 0);
-+    } else {
+     } else {
+-      // Has selection - wrap selected text with pair
+-      const selectedText = textarea.value.slice(start, end);
+-      const wrappedText = key + selectedText + pairs[key];
+-      insertText(wrappedText, start + 1, start + 1 + selectedText.length, true);
 +      slShowMsg(box, d.msg || "SecLab+ action OK", true, 4500);
-+    }
+     }
+-  };
 +    await refreshSecLab();
 +  } catch (e) {
 +    slShowMsg(box, slErrorText(e, "SecLab+ action failed"), false, 0);
 +  } finally {
 +    secLabBusy = false;
 +    slBusyButtons(false);
-   }
--});
++  }
 +}
  
--$(".oinput-text-submit").addEventListener("keyup", function (e) {
--  // Submit using default button on Enter key
--  if (e.key === "Enter" || e.keyCode === 13) {
--    e.preventDefault();
--    const dialog = this.closest(".dialog");
--    const btn = dialog.querySelector(".btn-default");
--    if (btn) btn.click();
+-  const handleSkipCloser = () => {
+-    textarea.setSelectionRange(start + 1, start + 1);
+-  };
 +function slNumber(id, min, max, label) {
 +  const el = $(id);
 +  const raw = el ? String(el.value || "").trim() : "";
@@ -8308,10 +8154,30 @@ index fd61602..6aa5d86 100644
 +    p.addr = addr;
 +    p.type = $("#sl-plus-pair-type")?.value || "0";
 +    p.justworks = ($("#sl-plus-pair-mode")?.value || "justworks") === "justworks" ? "1" : "0";
-   }
++  }
 +  return p;
 +}
-+
+ 
+-  const handleComment = (commentStr) => {
+-    const toggleComment = (line) => {
+-      const indentation = line.match(leadingSpacesRegex)[0] || "";
+-      const content = line.slice(indentation.length);
+-
+-      if (content.startsWith(commentStr + " ")) {
+-        return {
+-          line: indentation + content.slice(commentStr.length + 1),
+-          offset: -(commentStr.length + 1),
+-        };
+-      } else if (content.startsWith(commentStr)) {
+-        return {
+-          line: indentation + content.slice(commentStr.length),
+-          offset: -commentStr.length,
+-        };
+-      } else {
+-        return {
+-          line: indentation + commentStr + " " + content,
+-          offset: commentStr.length + 1,
+-        };
 +document.querySelectorAll("[data-sl-action]").forEach((btn) => {
 +  btn.addEventListener("click", () => {
 +    if (secLabBusy) return;
@@ -8323,57 +8189,20 @@ index fd61602..6aa5d86 100644
 +        !window.confirm("Boundary writes may modify or disrupt the target. Enable only for authorized devices?")) return;
 +    seclabPlusPost(p);
 +  });
- });
- 
--// Handle browser back/forward navigation
--window.addEventListener("popstate", (event) => {
--  if (event.state && event.state.drive && event.state.path) {
--    fetchFiles(event.state.drive, event.state.path);
++});
++
 +$("#sl-plus-pair-mode")?.addEventListener("change", (ev) => {
 +  const jw = ev.target.value === "justworks";
 +  secLabPlusState.pairJustWorks = jw;
 +  slSyncSecLabToggles(secLabPlusState);
 +  seclabPlusPost({ action: "pair_mode", enable: jw ? "1" : "0" });
 +});
- 
--    // Restore edit state if present
--    if (event.state.editFile) {
--      setTimeout(async () => {
--        try {
--          let editor = $(".dialog.editor .file-content");
--          $(".dialog.editor .editor-file-name").textContent =
--            event.state.editFile;
--          editor.value = "";
--
--          Dialog.loading.show("Fetching content...");
--          let r = await requestGet(
--            `/file?fs=${event.state.drive}&name=${encodeURIComponent(event.state.editFile)}&action=edit`,
--          );
--          editor.value = r;
--          editor.setAttribute("data-hash", calcHash(r));
--
--          // Update line numbers
--          updateLineNumbers();
--
--          $(".act-save-edit-file").disabled = true;
--
--          let serial = getSerialCommand(event.state.editFile);
--          if (serial === undefined) {
--            $(".act-run-edit-file").classList.add("hidden");
--          } else {
--            $(".act-run-edit-file").classList.remove("hidden");
--          }
++
 +function slSetInput(id, value) {
 +  const el = $(id);
 +  if (el && document.activeElement !== el) el.value = String(value);
 +}
- 
--          Dialog.loading.hide();
--          Dialog.show("editor");
--        } catch (error) {
--          console.error("Failed to restore file editor:", error);
--        }
--      }, 100);
++
 +function slSyncSecLabToggles(plus) {
 +  document.querySelectorAll("[data-sl-toggle]").forEach((btn) => {
 +    const key = btn.dataset.slToggle;
@@ -8426,7 +8255,8 @@ index fd61602..6aa5d86 100644
 +      if (Date.now() - secLabLastNaptActionAt > 8000 &&
 +          (box.classList.contains("hidden") || box.className.indexOf(" ok") >= 0)) {
 +        slShowMsg(box, n.lastErr, false, 0);
-+      }
+       }
+-    };
 +    }
 +    if ($("#sl-napt-up")) $("#sl-napt-up").textContent = n.staConnected ? `${n.staSsid} (${n.staIp})` : "Not connected";
 +    if ($("#sl-napt-ap")) $("#sl-napt-ap").textContent = `${n.apSsid || "BruceNet"} (${n.apIp || "192.168.4.1"})`;
@@ -8437,41 +8267,16 @@ index fd61602..6aa5d86 100644
 +      naptAuto.textContent = `Auto-Block Trackers: ${n.autoBlock ? "ON" : "OFF"}`;
 +      naptAuto.classList.toggle("btn-default", !!n.autoBlock);
 +      naptAuto.setAttribute("aria-pressed", n.autoBlock ? "true" : "false");
-     }
--  } else {
--    // Fallback: parse URL parameters
--    const urlParams = getURLParams();
--    const drive = urlParams.drive || (sdCardAvailable ? "SD" : "LittleFS");
--    const path = urlParams.path || "/";
--    fetchFiles(drive, path);
++    }
  
--    // Handle edit file restoration from URL
--    if (urlParams.editFile) {
--      setTimeout(async () => {
--        try {
--          let editor = $(".dialog.editor .file-content");
--          $(".dialog.editor .editor-file-name").textContent =
--            urlParams.editFile;
--          editor.value = "";
--
--          Dialog.loading.show("Fetching content...");
--          let r = await requestGet(
--            `/file?fs=${drive}&name=${encodeURIComponent(urlParams.editFile)}&action=edit`,
--          );
--          editor.value = r;
--          editor.setAttribute("data-hash", calcHash(r));
--
--          // Update line numbers
--          updateLineNumbers();
--
--          $(".act-save-edit-file").disabled = true;
--
--          let serial = getSerialCommand(urlParams.editFile);
--          if (serial === undefined) {
--            $(".act-run-edit-file").classList.add("hidden");
--          } else {
--            $(".act-run-edit-file").classList.remove("hidden");
--          }
+-    const isCommented = (line) => {
+-      const content = line.slice(
+-        (line.match(leadingSpacesRegex)[0] || "").length,
+-      );
+-      return (
+-        content.startsWith(commentStr + " ") || content.startsWith(commentStr)
+-      );
+-    };
 +    if ($("#sl-blk-chips")) {
 +      $("#sl-blk-chips").innerHTML = (n.blockList || []).map((dom) =>
 +        `<span class="sl-chip">${slEsc(dom)}<button type="button" data-napt-action="unblock" data-napt-domain="${slEsc(dom)}" aria-label="Unblock ${slEsc(dom)}">&times;</button></span>`
@@ -8490,19 +8295,16 @@ index fd61602..6aa5d86 100644
 +      ).join("") || `<div class="sl-item muted-sm">No clients connected to AP</div>`;
 +    }
  
--          Dialog.loading.hide();
--          Dialog.show("editor");
--        } catch (error) {
--          console.error("Failed to restore file editor from URL:", error);
--          updateURL(drive, path, null);
--        }
--      }, 100);
+-    if (start === end) {
+-      // Single line - toggle comment
+-      const { line, lineStart, lineEnd } = getCurrentLine(start);
+-      const { line: newLine, offset: cursorOffset } = toggleComment(line);
 +    // #6 Sonar
 +    const sn = d.sonar || {};
 +    if ($("#sl-sonar-badge")) {
 +      $("#sl-sonar-badge").textContent = sn.armed ? (sn.alarm ? "ALERT!" : "ARMED") : "IDLE";
 +      $("#sl-sonar-badge").className = "sl-badge " + (sn.alarm ? "alert" : (sn.armed ? "on" : ""));
-     }
++    }
 +    if ($("#sl-sonar-cfg")) $("#sl-sonar-cfg").textContent = sn.carrierHz ? `${sn.carrierHz} Hz / ${sn.sens || "-"}` : "Not run yet";
 +    if ($("#sl-sonar-act")) $("#sl-sonar-act").textContent = sn.action || "--";
 +    if ($("#sl-sonar-pk")) $("#sl-sonar-pk").textContent = `${sn.peak || 0}%`;
@@ -8515,7 +8317,11 @@ index fd61602..6aa5d86 100644
 +        return `<div class="sl-item"><span>${slEsc(ev.dir)} (${ev.pct ?? ev.score ?? 0}%)</span>${right}</div>`;
 +      }).join("") || `<div class="sl-item muted-sm">Launch Others -> Sonar Guard on device</div>`;
 +    }
-+
+ 
+-      textarea.setSelectionRange(lineStart, lineEnd);
+-      document.execCommand("insertText", false, newLine);
+-      textarea.setSelectionRange(start + cursorOffset, start + cursorOffset);
+-      return;
 +    // #8 Virtual USB Vault
 +    const u = d.usb || {};
 +    const vaultFiles = u.vaultFiles || [];
@@ -8531,8 +8337,50 @@ index fd61602..6aa5d86 100644
 +        const fp = "/usb_vault/" + vf.name;
 +        return `<div class="sl-item"><span>${slEsc(vf.name)} <small class="muted-sm">${vf.size}B</small></span><span><a class="sl-tag" href="${IS_DEV ? "/bruce" : ""}/file?fs=LittleFS&amp;action=download&amp;name=${encodeURIComponent(fp)}">Get</a> <button type="button" class="sl-tag blk" data-sl-delete-vault="${slEsc(fp)}">Del</button></span></div>`;
 +      }).join("") || `<div class="sl-item muted-sm">/usb_vault is empty. Upload files or Ducky .txt!</div>`;
-+    }
-+
+     }
+ 
+-    // Multiple lines - toggle comment for all lines
+-    const { lineStart: firstLineStart } = getCurrentLine(start);
+-    const { lineEnd: lastLineEnd } = getCurrentLine(
+-      end === start ? end : end - 1,
+-    );
+-    const fullLines = textarea.value
+-      .slice(firstLineStart, lastLineEnd)
+-      .split("\n");
+-
+-    // Find the minimum indentation level (excluding empty lines)
+-    const nonEmptyLines = fullLines.filter((line) => line.trim().length > 0);
+-    const minIndentation = Math.min(
+-      ...nonEmptyLines.map(
+-        (line) => (line.match(leadingSpacesRegex)[0] || "").length,
+-      ),
+-    );
+-    const commentIndent = " ".repeat(minIndentation);
+-
+-    const allCommented = nonEmptyLines.every(isCommented);
+-
+-    const newTextLines = fullLines.map((line, idx) => {
+-      const isLast = idx === fullLines.length - 1;
+-      const skipLast = isLast && /^\s*$/.test(line);
+-
+-      if (skipLast || line.trim().length === 0) return line;
+-
+-      const indentation = line.match(leadingSpacesRegex)[0] || "";
+-      const content = line.slice(indentation.length);
+-
+-      if (allCommented) {
+-        // Remove comments
+-        if (content.startsWith(commentStr + " ")) {
+-          return indentation + content.slice(commentStr.length + 1);
+-        } else if (content.startsWith(commentStr)) {
+-          return indentation + content.slice(commentStr.length);
+-        }
+-        return line;
+-      } else {
+-        // Add comments at minimum indentation level
+-        return commentIndent + commentStr + " " + line.slice(minIndentation);
+-      }
+-    });
 +    // #4 Air-Time & Hidden SSID
 +    const air = d.airtime || {};
 +    if ($("#sl-air-best")) {
@@ -8548,7 +8396,14 @@ index fd61602..6aa5d86 100644
 +        `<div class="sl-item"><span>${slEsc(h.decloaked ? h.ssid : "<Hidden>")} <small class="muted-sm">${slEsc(h.bssid)}</small></span><span class="sl-tag ${h.decloaked ? "ok" : ""}">C${h.ch} ${h.rssi}dB</span></div>`
 +      ).join("") || `<div class="sl-item muted-sm">No hidden SSIDs cached</div>`;
 +    }
-+
+ 
+-    textarea.setSelectionRange(firstLineStart, lastLineEnd);
+-    document.execCommand("insertText", false, newTextLines.join("\n"));
+-    textarea.setSelectionRange(
+-      firstLineStart,
+-      firstLineStart + newTextLines.join("\n").length,
+-    );
+-  };
 +    // #2 Probe Radar & #12 BLE GATT
 +    const prb = d.probe || {};
 +    if ($("#sl-prb-stat")) $("#sl-prb-stat").textContent = `${(prb.devices || []).length} / ${prb.totalMacs || 0}`;
@@ -8557,7 +8412,31 @@ index fd61602..6aa5d86 100644
 +        `<div class="sl-item"><span>#${p.id} ${slEsc(p.os)} (${p.rot} MACs) <small class="muted-sm">${slEsc((p.pnls || []).join(", "))}</small></span><span class="sl-tag ${p.watched ? "blk" : ""}">${p.rssi}dB</span></div>`
 +      ).join("") || `<div class="sl-item muted-sm">Run WiFi -> Probe Radar to cluster devices</div>`;
 +    }
-+
+ 
+-  switch (e.key) {
+-    case "Tab":
+-      e.preventDefault();
+-      handleTab(e.shiftKey);
+-      return;
+-    case "Enter":
+-      e.preventDefault();
+-      handleEnter();
+-      return;
+-    case "/":
+-      if (e.ctrlKey || e.metaKey) {
+-        e.preventDefault();
+-        handleComment("//");
+-        return;
+-      }
+-      break;
+-    case "#":
+-      if (e.ctrlKey || e.metaKey) {
+-        e.preventDefault();
+-        handleComment("#");
+-        return;
+-      }
+-      break;
+-  }
 +    const bg = d.bleGatt || {};
 +    if ($("#sl-ble-phy")) {
 +      $("#sl-ble-phy").textContent = `PHY ${bg.txPhy || "1M"}`;
@@ -8569,7 +8448,14 @@ index fd61602..6aa5d86 100644
 +        `<div class="sl-item"><span>${slEsc(gp.name)} <small class="muted-sm">${slEsc(gp.addr)}</small></span><button type="button" class="sl-tag" data-sl-open-file="${slEsc(gp.path)}">${gp.services}S/${gp.chars}C</button></div>`
 +      ).join("") || `<div class="sl-item muted-sm">No saved GATT profiles in /ble_gatt</div>`;
 +    }
-+
+ 
+-  const nextChar = start < textarea.value.length ? textarea.value[start] : "";
+-  const closers = [")", "}", "]", ">", '"', "'", "`"];
+-  if (closers.includes(e.key) && nextChar === e.key) {
+-    e.preventDefault();
+-    handleSkipCloser();
+-    return;
+-  }
 +    // SecLab+ 1A-4B control center
 +    const plus = d.plus || {};
 +    secLabPlusState = plus;
@@ -8615,7 +8501,20 @@ index fd61602..6aa5d86 100644
 +    if (pairMode && document.activeElement !== pairMode) {
 +      pairMode.value = plus.pairJustWorks ? "justworks" : "mitm";
 +    }
-+
+ 
+-  const pairs = {
+-    "(": ")",
+-    "{": "}",
+-    "[": "]",
+-    '"': '"',
+-    "'": "'",
+-    "`": "`",
+-    "<": ">",
+-  };
+-  if (e.key in pairs) {
+-    e.preventDefault();
+-    handleAutoPair(e.key);
+-    return;
 +    const feed = [];
 +    const push = (label, value, cls) => feed.push(`<div class="sl-item"><span>${slEsc(label)}</span><span class="sl-tag ${cls || ""}">${slEsc(value)}</span></div>`);
 +    if (pm.lastErr) push("1A PMKID", pm.lastErr, "blk");
@@ -8647,8 +8546,12 @@ index fd61602..6aa5d86 100644
 -});
 +}
  
--(async function () {
--  await fetchSystemInfo();
+-$(".file-content").addEventListener("keyup", function (e) {
+-  if ($(".dialog.editor:not(.hidden)")) {
+-    $(".act-save-edit-file").disabled = !isModified(e.target);
+-    // Update line numbers when content changes
+-    updateLineNumbers();
+-  }
 +function playSonarWav(path) {
 +  const pl = $("#sl-sonar-player");
 +  if (!pl) return;
@@ -8656,12 +8559,7 @@ index fd61602..6aa5d86 100644
 +  pl.src = (IS_DEV ? "/bruce" : "") + "/file?fs=LittleFS&action=audio&name=" + encodeURIComponent(path);
 +  pl.play().catch(() => {});
 +}
- 
--  // Get initial state from URL parameters or use defaults
--  const urlParams = getURLParams();
--  let initialDrive = urlParams.drive;
--  let initialPath = urlParams.path;
--  let editFile = urlParams.editFile;
++
 +async function deleteVaultFile(path) {
 +  if (!confirm("Delete " + path + "?")) return;
 +  await requestGet("/file", { fs: "LittleFS", action: "delete", name: path });
@@ -8690,8 +8588,12 @@ index fd61602..6aa5d86 100644
 +});
 +slDelegatedAction("#sl-ble-profs", "[data-sl-open-file]", (el) => {
 +  if (el.dataset.slOpenFile) openFileInEditor("LittleFS", el.dataset.slOpenFile);
-+});
-+
+ });
+ 
+-$(".file-content").addEventListener("scroll", function (e) {
+-  if ($(".dialog.editor:not(.hidden)")) {
+-    // Sync scrolling between textarea and line numbers
+-    syncScrolling();
 +$("#sl-refresh")?.addEventListener("click", () => refreshSecLab());
 +$("#sl-napt-start")?.addEventListener("click", () => {
 +  const ssid = $("#sl-napt-ssid")?.value.trim() || "";
@@ -8700,7 +8602,7 @@ index fd61602..6aa5d86 100644
 +  if (ssid) {
 +    p.ssid = ssid;
 +    p.pwd = pwd;
-+  }
+   }
 +  naptPost(p);
 +});
 +$("#sl-napt-stop")?.addEventListener("click", () => naptPost({ action: "stop" }));
@@ -8721,11 +8623,12 @@ index fd61602..6aa5d86 100644
 +  if (!dom) return;
 +  inp.value = "";
 +  naptPost({ action: "block", domain: dom });
-+});
+ });
  
--  // Validate and fallback to defaults if needed
--  if (!initialDrive) {
--    initialDrive = sdCardAvailable ? "SD" : "LittleFS";
+-$(".file-content").addEventListener("input", function (e) {
+-  if ($(".dialog.editor:not(.hidden)")) {
+-    // Update line numbers on any input change
+-    updateLineNumbers();
 +$("#sl-vault-up")?.addEventListener("change", async function () {
 +  if (!this.files.length) return;
 +  const msg = $("#sl-vault-msg");
@@ -8759,10 +8662,16 @@ index fd61602..6aa5d86 100644
 +    this.value = "";
 +    refreshSecLab();
    }
--  if (!initialPath) {
--    initialPath = "/";
-+});
-+
+ });
+ 
+-$(".oinput-text-submit").addEventListener("keyup", function (e) {
+-  // Submit using default button on Enter key
+-  if (e.key === "Enter" || e.keyCode === 13) {
+-    e.preventDefault();
+-    const dialog = this.closest(".dialog");
+-    const btn = dialog.querySelector(".btn-default");
+-    if (btn) btn.click();
+-  }
 +$("#sl-vault-newtxt")?.addEventListener("click", async () => {
 +  let nm = prompt("Payload filename in /usb_vault (e.g. demo.txt):", "payload.txt");
 +  if (!nm) return;
@@ -8772,8 +8681,12 @@ index fd61602..6aa5d86 100644
 +  await requestGet("/file", { fs: "LittleFS", action: "createfile", name: full });
 +  await openFileInEditor("LittleFS", full);
 +  refreshSecLab();
-+});
-+
+ });
+ 
+-// Handle browser back/forward navigation
+-window.addEventListener("popstate", (event) => {
+-  if (event.state && event.state.drive && event.state.path) {
+-    fetchFiles(event.state.drive, event.state.path);
 +// Canonicalise 16-bit PCM WAV files for the board without decoding or inventing audio.
 +// Metadata chunks are safely skipped; long clips are trimmed only after confirmation.
 +function prepareUiSound(input, event) {
@@ -8796,7 +8709,7 @@ index fd61602..6aa5d86 100644
 +        byteRate:v.getUint32(start+8,true), align:v.getUint16(start+12,true), bits:v.getUint16(start+14,true)};
 +    } else if (tag(p, "data") && !data) data = {start, len};
 +    p = start + len + (len & 1);
-   }
++  }
 +  if (!fmt || !data || fmt.type !== 1 || ![1,2].includes(fmt.channels) || fmt.rate !== 48000 ||
 +      fmt.bits !== 16 || fmt.align !== fmt.channels * 2 || fmt.byteRate !== 48000 * fmt.align ||
 +      !data.len || data.len % fmt.align) throw new Error("Use uncompressed PCM, 16-bit, 48 kHz, mono or stereo.");
@@ -8812,7 +8725,33 @@ index fd61602..6aa5d86 100644
 +  return {bytes:result, trimmed:data.len > count, maxMs:limits[event]};
 +}
  
--  await fetchFiles(initialDrive, initialPath);
+-    // Restore edit state if present
+-    if (event.state.editFile) {
+-      setTimeout(async () => {
+-        try {
+-          let editor = $(".dialog.editor .file-content");
+-          $(".dialog.editor .editor-file-name").textContent =
+-            event.state.editFile;
+-          editor.value = "";
+-
+-          Dialog.loading.show("Fetching content...");
+-          let r = await requestGet(
+-            `/file?fs=${event.state.drive}&name=${encodeURIComponent(event.state.editFile)}&action=edit`,
+-          );
+-          editor.value = r;
+-          editor.setAttribute("data-hash", calcHash(r));
+-
+-          // Update line numbers
+-          updateLineNumbers();
+-
+-          $(".act-save-edit-file").disabled = true;
+-
+-          let serial = getSerialCommand(event.state.editFile);
+-          if (serial === undefined) {
+-            $(".act-run-edit-file").classList.add("hidden");
+-          } else {
+-            $(".act-run-edit-file").classList.remove("hidden");
+-          }
 +$("#ux-wav-upload")?.addEventListener("click", async () => {
 +  const status = $("#ux-wav-status"), button = $("#ux-wav-upload");
 +  const file = $("#ux-wav-file").files[0], event = $("#ux-wav-event").value;
@@ -8835,6 +8774,198 @@ index fd61602..6aa5d86 100644
 +  finally { button.disabled = false; }
 +});
  
+-          Dialog.loading.hide();
+-          Dialog.show("editor");
+-        } catch (error) {
+-          console.error("Failed to restore file editor:", error);
+-        }
+-      }, 100);
+-    }
+-  } else {
+-    // Fallback: parse URL parameters
+-    const urlParams = getURLParams();
+-    const drive = urlParams.drive || (sdCardAvailable ? "SD" : "LittleFS");
+-    const path = urlParams.path || "/";
+-    fetchFiles(drive, path);
++// Board controls: all mutations use a custom same-origin header; the endpoint
++// still checks the authenticated WebUI session. Saving is explicit, not on drag.
++async function uxPost(action, value) {
++  const body = new FormData();
++  body.append("action", action);
++  if (value !== undefined) body.append("value", String(value));
++  const response = await fetch((IS_DEV ? "/bruce" : "") + "/ux", {
++    method: "POST", headers: {"X-Bruce-UI": "1"}, body, credentials: "same-origin"
++  });
++  let data = {};
++  try { data = await response.json(); } catch (_) {}
++  if (!response.ok) throw new Error(data.msg || `Request failed (${response.status})`);
++  return data;
++}
++// Wake on LAN. The board sends the packet; the browser only asks. The bot token
++// is write-only: GET returns tokenLen, never the token itself.
++// Wake on LAN. The point of this panel is that the user never handles a MAC: a
++// machine is picked from what the board has seen, given a name, and from then on
++// Telegram works with the name. The bot token is write-only: GET returns its
++// length, never the value.
++let wolState = { saved: [], default: "" };
++
++function wolName(name) {
++  return (name || "").trim().toLowerCase().slice(0, 20);
++}
+ 
+-    // Handle edit file restoration from URL
+-    if (urlParams.editFile) {
+-      setTimeout(async () => {
+-        try {
+-          let editor = $(".dialog.editor .file-content");
+-          $(".dialog.editor .editor-file-name").textContent =
+-            urlParams.editFile;
+-          editor.value = "";
+-
+-          Dialog.loading.show("Fetching content...");
+-          let r = await requestGet(
+-            `/file?fs=${drive}&name=${encodeURIComponent(urlParams.editFile)}&action=edit`,
+-          );
+-          editor.value = r;
+-          editor.setAttribute("data-hash", calcHash(r));
+-
+-          // Update line numbers
+-          updateLineNumbers();
+-
+-          $(".act-save-edit-file").disabled = true;
+-
+-          let serial = getSerialCommand(urlParams.editFile);
+-          if (serial === undefined) {
+-            $(".act-run-edit-file").classList.add("hidden");
+-          } else {
+-            $(".act-run-edit-file").classList.remove("hidden");
+-          }
++function wolRenderSaved() {
++  const box = $("#wol-saved-list");
++  if (!box) return;
++  box.innerHTML = "";
++  if (!wolState.saved.length) {
++    box.textContent = "No machines saved yet. Pick a device below, name it, save.";
++    return;
++  }
++  wolState.saved.forEach((host) => {
++    // Reuse the shared list classes: .sl-item gives the row its flex layout and
++    // .sl-tag the small buttons. Inventing .wol-row left the row unstyled.
++    const row = document.createElement("div");
++    row.className = "sl-item";
++    const isDefault = host.name === wolState.default;
++    const label = document.createElement("span");
++    label.textContent = `${isDefault ? "> " : ""}${host.name}  ${host.mac}`;
++    const makeDefault = document.createElement("button");
++    makeDefault.type = "button";
++    makeDefault.className = isDefault ? "sl-tag ok" : "sl-tag";
++    makeDefault.textContent = isDefault ? "default" : "set default";
++    makeDefault.disabled = isDefault;
++    makeDefault.addEventListener("click", async () => {
++      try {
++        await wolPost("/wol/hosts", { action: "default", name: host.name });
++        await wolLoad();
++        // AFTER wolLoad(): it repaints the status line and would hide this.
++        $("#wol-status").textContent = `Bare /wake now wakes ${host.name}.`;
++      } catch (err) { $("#wol-status").textContent = `Not saved: ${err.message}`; }
++    });
++    const remove = document.createElement("button");
++    remove.type = "button";
++    remove.className = "sl-tag blk";
++    remove.textContent = "remove";
++    remove.addEventListener("click", async () => {
++      try {
++        await wolPost("/wol/hosts", { action: "delete", name: host.name });
++        await wolLoad();
++        $("#wol-status").textContent = `Removed ${host.name}.`;
++      } catch (err) { $("#wol-status").textContent = `Not removed: ${err.message}`; }
++    });
++    const buttons = document.createElement("span");
++    buttons.style.display = "flex";
++    buttons.style.gap = "6px";
++    buttons.append(makeDefault, remove);
++    row.append(label, buttons);
++    box.appendChild(row);
++  });
++}
+ 
+-          Dialog.loading.hide();
+-          Dialog.show("editor");
+-        } catch (error) {
+-          console.error("Failed to restore file editor from URL:", error);
+-          updateURL(drive, path, null);
+-        }
+-      }, 100);
++async function wolLoad() {
++  const status = $("#wol-status");
++  if (!status) return;
++  try {
++    // One request covers both halves: bot state and the saved machine list.
++    const data = JSON.parse(await requestGet("/wol/config"));
++    const tokenField = $("#wol-token");
++    if (tokenField) {
++      tokenField.placeholder = data.tokenLen
++        ? `stored (${data.tokenLen} chars) - leave blank to keep`
++        : "not set - paste the BotFather token";
+     }
++    const chat = $("#wol-chat");
++    if (chat && document.activeElement !== chat) chat.value = data.chatId || "";
++    const botButton = $("#wol-bot");
++    if (botButton) botButton.textContent = data.running ? "Stop bot" : "Start bot";
++    if (data.saved) wolState = { saved: data.saved, default: data.default || "" };
++    wolRenderSaved();
++    const where = data.onWifi ? `board ${data.ip}` : "board not on Wi-Fi";
++    status.textContent = data.running
++      ? `Bot running (${data.state || "starting"}), ${where}.`
++      : `Bot stopped, ${where}.`;
++  } catch (error) {
++    status.textContent = `Cannot read WoL settings: ${error.message}`;
+   }
+-});
+-
+-(async function () {
+-  await fetchSystemInfo();
+-
+-  // Get initial state from URL parameters or use defaults
+-  const urlParams = getURLParams();
+-  let initialDrive = urlParams.drive;
+-  let initialPath = urlParams.path;
+-  let editFile = urlParams.editFile;
++}
+ 
+-  // Validate and fallback to defaults if needed
+-  if (!initialDrive) {
+-    initialDrive = sdCardAvailable ? "SD" : "LittleFS";
+-  }
+-  if (!initialPath) {
+-    initialPath = "/";
++async function wolDevices() {
++  const pick = $("#wol-device");
++  if (!pick) return;
++  const status = $("#wol-status");
++  try {
++    const data = JSON.parse(await requestGet("/wol/hosts"));
++    const devices = data.hosts || [];
++    pick.innerHTML = "";
++    const blank = document.createElement("option");
++    blank.value = "";
++    blank.textContent = devices.length
++      ? `Pick one of ${devices.length} device(s)`
++      : "No devices seen yet - wake the machine by hand once";
++    pick.appendChild(blank);
++    devices.forEach((host) => {
++      const option = document.createElement("option");
++      option.value = host.mac;
++      option.textContent = `${host.ip}  ${host.mac}`;
++      pick.appendChild(option);
++    });
++  } catch (error) {
++    if (status) status.textContent = `Cannot list devices: ${error.message}`;
+   }
++}
+ 
+-  await fetchFiles(initialDrive, initialPath);
+-
 -  // If there's an edit file parameter, open the file editor
 -  if (editFile) {
 -    setTimeout(async () => {
@@ -8862,82 +8993,6 @@ index fd61602..6aa5d86 100644
 -        } else {
 -          $(".act-run-edit-file").classList.remove("hidden");
 -        }
-+// Board controls: all mutations use a custom same-origin header; the endpoint
-+// still checks the authenticated WebUI session. Saving is explicit, not on drag.
-+async function uxPost(action, value) {
-+  const body = new FormData();
-+  body.append("action", action);
-+  if (value !== undefined) body.append("value", String(value));
-+  const response = await fetch((IS_DEV ? "/bruce" : "") + "/ux", {
-+    method: "POST", headers: {"X-Bruce-UI": "1"}, body, credentials: "same-origin"
-+  });
-+  let data = {};
-+  try { data = await response.json(); } catch (_) {}
-+  if (!response.ok) throw new Error(data.msg || `Request failed (${response.status})`);
-+  return data;
-+}
-+// Wake on LAN. The board sends the packet; the browser only asks. The bot token
-+// is write-only: GET returns tokenLen, never the token itself.
-+async function wolLoad() {
-+  const status = $("#wol-status");
-+  if (!status) return;
-+  try {
-+    const data = JSON.parse(await requestGet("/wol/config"));
-+    const tokenField = $("#wol-token");
-+    if (tokenField) {
-+      tokenField.placeholder = data.tokenLen
-+        ? `stored (${data.tokenLen} chars) - leave blank to keep`
-+        : "not set - paste the BotFather token";
-+    }
-+    const chat = $("#wol-chat");
-+    if (chat && document.activeElement !== chat) chat.value = data.chatId || "";
-+    const botButton = $("#wol-bot");
-+    if (botButton) botButton.textContent = data.running ? "Stop bot" : "Start bot";
-+    // Say what is actually true instead of "running"/"stopped" alone: the worker
-+    // can be up but unable to reach Telegram, and that is the state users hit.
-+    const where = data.onWifi ? `board ${data.ip}` : "board not on Wi-Fi";
-+    status.textContent = data.running
-+      ? `Bot running (${data.state || "starting"}), ${where}.`
-+      : `Bot stopped, ${where}.`;
-+  } catch (error) {
-+    status.textContent = `Cannot read WoL settings: ${error.message}`;
-+  }
-+}
- 
--        Dialog.loading.hide();
--        Dialog.show("editor");
--      } catch (error) {
--        console.error("Failed to open file for editing:", error);
--        // Remove edit parameter from URL if file loading fails
--        updateURL(currentDrive, currentPath, null);
--      }
--    }, 100); // Small delay to ensure the file list is loaded first
-+async function wolHosts() {
-+  const pick = $("#wol-pick");
-+  if (!pick) return;
-+  const status = $("#wol-status");
-+  try {
-+    const data = JSON.parse(await requestGet("/wol/hosts"));
-+    const hosts = data.hosts || [];
-+    pick.innerHTML = "";
-+    const blank = document.createElement("option");
-+    blank.value = "";
-+    blank.textContent = hosts.length
-+      ? `Pick one of ${hosts.length} known device(s)`
-+      : "No devices seen yet - type a MAC below";
-+    pick.appendChild(blank);
-+    hosts.forEach((host) => {
-+      const option = document.createElement("option");
-+      option.value = host.mac;
-+      option.textContent = `${host.mac}  ${host.ip}`;
-+      pick.appendChild(option);
-+    });
-+  } catch (error) {
-+    if (status) status.textContent = `Cannot list devices: ${error.message}`;
-   }
--})();
-+}
-+
 +async function wolPost(path, fields) {
 +  const body = new FormData();
 +  Object.entries(fields).forEach(([k, v]) => body.append(k, v));
@@ -8949,7 +9004,17 @@ index fd61602..6aa5d86 100644
 +  if (!response.ok) throw new Error(data.msg || `Request failed (${response.status})`);
 +  return data;
 +}
-+
+ 
+-        Dialog.loading.hide();
+-        Dialog.show("editor");
+-      } catch (error) {
+-        console.error("Failed to open file for editing:", error);
+-        // Remove edit parameter from URL if file loading fails
+-        updateURL(currentDrive, currentPath, null);
+-      }
+-    }, 100); // Small delay to ensure the file list is loaded first
+-  }
+-})();
 +let uxGeneration = 0;
 +let uxFindStartRequest = null;
 +async function uxLoad(showSettings = false, generation = uxGeneration) {
@@ -8996,14 +9061,36 @@ index fd61602..6aa5d86 100644
 +});
 +// Wake on LAN controls. Both actions are explicit button presses; nothing is
 +// sent on page load, so opening the dashboard cannot wake a machine.
-+$("#wol-pick")?.addEventListener("change", () => {
-+  const pick = $("#wol-pick"), mac = $("#wol-mac");
-+  if (pick && mac && pick.value) mac.value = pick.value;
++$("#wol-device")?.addEventListener("change", () => {
++  const pick = $("#wol-device"), mac = $("#wol-mac"), name = $("#wol-name");
++  if (!pick || !mac) return;
++  if (pick.value) mac.value = pick.value;
++  // Focus the name box after the MAC is filled: the next thing the user must do
++  // is name the machine, and it saves them a tap.
++  if (name && !name.value) name.focus();
 +});
 +$("#wol-refresh")?.addEventListener("click", async () => {
 +  const button = $("#wol-refresh");
 +  button.disabled = true;
-+  try { await wolHosts(); } finally { button.disabled = false; }
++  try { await wolDevices(); } finally { button.disabled = false; }
++});
++$("#wol-save-host")?.addEventListener("click", async () => {
++  const status = $("#wol-status"), button = $("#wol-save-host");
++  const name = wolName($("#wol-name")?.value);
++  const mac = ($("#wol-mac")?.value || "").trim();
++  if (!name) { status.textContent = "Give the machine a name first."; return; }
++  if (!mac) { status.textContent = "Pick a device or paste its MAC."; return; }
++  button.disabled = true;
++  status.textContent = "Saving...";
++  try {
++    const data = await wolPost("/wol/hosts", { name, mac });
++    if ($("#wol-name")) $("#wol-name").value = "";
++    await wolLoad();
++    // Set the message AFTER wolLoad(): it repaints the status line with the bot
++    // state, which used to wipe the confirmation the user needs to see.
++    status.textContent = `${data.msg || "Saved"}. On Telegram send /wake ${name}`;
++  } catch (err) { status.textContent = `Not saved: ${err.message}`; }
++  finally { button.disabled = false; }
 +});
 +$("#wol-bot")?.addEventListener("click", async () => {
 +  const status = $("#wol-status"), button = $("#wol-bot");
@@ -11817,7 +11904,7 @@ index d8ec5e0..d1c5953 100644
  	; elecrow-28B
  	; elecrow-35B
 diff --git a/src/core/config.cpp b/src/core/config.cpp
-index e7ceca1..ff9ead2 100644
+index e7ceca1..aaa6f6b 100644
 --- a/src/core/config.cpp
 +++ b/src/core/config.cpp
 @@ -14,6 +14,8 @@ JsonDocument BruceConfig::toJson() const {
@@ -11842,16 +11929,18 @@ index e7ceca1..ff9ead2 100644
  
  #ifdef HAS_RGB_LED
      setting["ledBright"] = ledBright;
-@@ -45,6 +51,8 @@ JsonDocument BruceConfig::toJson() const {
+@@ -45,6 +51,10 @@ JsonDocument BruceConfig::toJson() const {
      _wifiAp["pwd"] = wifiAp.pwd;
      setting["wifiMAC"] = wifiMAC; //@IncursioHack
      setting["TerminalLog"] = TerminalLog;
 +    setting["wolBotToken"] = wolBotToken;
 +    setting["wolBotChatId"] = wolBotChatId;
++    setting["wolHosts"] = wolHosts;
++    setting["wolDefaultHost"] = wolDefaultHost;
  
      JsonArray _evilWifiNames = setting["evilWifiNames"].to<JsonArray>();
      for (auto key : evilWifiNames) _evilWifiNames.add(key);
-@@ -74,6 +82,38 @@ JsonDocument BruceConfig::toJson() const {
+@@ -74,6 +84,38 @@ JsonDocument BruceConfig::toJson() const {
      setting["badUSBBLEKeyDelay"] = badUSBBLEKeyDelay;
      setting["badUSBBLEShowOutput"] = badUSBBLEShowOutput;
  
@@ -11890,7 +11979,7 @@ index e7ceca1..ff9ead2 100644
      JsonArray dm = setting["disabledMenus"].to<JsonArray>();
      for (int i = 0; i < disabledMenus.size(); i++) { dm.add(disabledMenus[i]); }
  
-@@ -160,6 +200,16 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -160,6 +202,16 @@ void BruceConfig::fromFile(bool checkFS) {
          count++;
          log_e("Fail");
      }
@@ -11907,7 +11996,7 @@ index e7ceca1..ff9ead2 100644
      if (!setting["bright"].isNull()) {
          bright = setting["bright"].as<int>();
      } else {
-@@ -208,6 +258,11 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -208,6 +260,11 @@ void BruceConfig::fromFile(bool checkFS) {
          count++;
          log_e("Fail");
      }
@@ -11919,7 +12008,7 @@ index e7ceca1..ff9ead2 100644
      if (!setting["instantBoot"].isNull()) {
          instantBoot = setting["instantBoot"].as<int>();
      } else {
-@@ -219,6 +274,21 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -219,6 +276,21 @@ void BruceConfig::fromFile(bool checkFS) {
      } else {
          keyboardLang = "QWERTY";
      }
@@ -11941,7 +12030,7 @@ index e7ceca1..ff9ead2 100644
  
  #ifdef HAS_RGB_LED
      if (!setting["ledBright"].isNull()) {
-@@ -300,6 +370,10 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -300,6 +372,12 @@ void BruceConfig::fromFile(bool checkFS) {
          count++;
          log_e("TerminalLog not found, using default");
      }
@@ -11949,10 +12038,12 @@ index e7ceca1..ff9ead2 100644
 +    // "not found" counter that flags an old config file.
 +    if (!setting["wolBotToken"].isNull()) { wolBotToken = setting["wolBotToken"].as<String>(); }
 +    if (!setting["wolBotChatId"].isNull()) { wolBotChatId = setting["wolBotChatId"].as<String>(); }
++    if (!setting["wolHosts"].isNull()) { wolHosts = setting["wolHosts"].as<String>(); }
++    if (!setting["wolDefaultHost"].isNull()) { wolDefaultHost = setting["wolDefaultHost"].as<String>(); }
  
      // Wifi List
      if (!setting["wifi"].isNull()) {
-@@ -415,6 +489,46 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -415,6 +493,46 @@ void BruceConfig::fromFile(bool checkFS) {
          log_e("Fail");
      }
  
@@ -11999,7 +12090,7 @@ index e7ceca1..ff9ead2 100644
      if (!setting["disabledMenus"].isNull()) {
          disabledMenus.clear();
          JsonArray dm = setting["disabledMenus"].as<JsonArray>();
-@@ -455,8 +569,10 @@ void BruceConfig::saveFile() {
+@@ -455,8 +573,10 @@ void BruceConfig::saveFile() {
          return;
      };
  
@@ -12012,7 +12103,7 @@ index e7ceca1..ff9ead2 100644
      if (serializeJsonPretty(jsonDoc, file) < 5) log_e("Failed to write config file");
      else log_i("config file written successfully");
  
-@@ -474,11 +590,16 @@ void BruceConfig::factoryReset() {
+@@ -474,11 +594,16 @@ void BruceConfig::factoryReset() {
  
  void BruceConfig::validateConfig() {
      validateDimmerValue();
@@ -12029,7 +12120,7 @@ index e7ceca1..ff9ead2 100644
  #ifdef HAS_RGB_LED
      validateLedBrightValue();
      validateLedColorValue();
-@@ -493,6 +614,7 @@ void BruceConfig::validateConfig() {
+@@ -493,6 +618,7 @@ void BruceConfig::validateConfig() {
      validateMainMenuStyle();
      validateBadUSBBLEKeyboardLayout();
      validateBadUSBBLEKeyDelay();
@@ -12037,7 +12128,7 @@ index e7ceca1..ff9ead2 100644
      validateEvilEndpointCreds();
      validateEvilEndpointSsid();
      validateEvilPasswordMode();
-@@ -511,8 +633,29 @@ void BruceConfig::setDimmer(int value) {
+@@ -511,8 +637,29 @@ void BruceConfig::setDimmer(int value) {
  }
  
  void BruceConfig::validateDimmerValue() {
@@ -12069,7 +12160,7 @@ index e7ceca1..ff9ead2 100644
  }
  
  void BruceConfig::setBright(uint8_t value) {
-@@ -580,6 +723,58 @@ void BruceConfig::validateWifiAtStartupValue() {
+@@ -580,6 +727,58 @@ void BruceConfig::validateWifiAtStartupValue() {
      if (wifiAtStartup > 1) wifiAtStartup = 1;
  }
  
@@ -12128,7 +12219,7 @@ index e7ceca1..ff9ead2 100644
  #ifdef HAS_RGB_LED
  void BruceConfig::setLedBright(int value) {
      ledBright = value;
-@@ -663,6 +858,16 @@ void BruceConfig::setTerminalLog(bool value) {
+@@ -663,6 +862,26 @@ void BruceConfig::setTerminalLog(bool value) {
      saveFile();
  }
  
@@ -12142,10 +12233,20 @@ index e7ceca1..ff9ead2 100644
 +    saveFile();
 +}
 +
++void BruceConfig::setWolHosts(const String &value) {
++    wolHosts = value;
++    saveFile();
++}
++
++void BruceConfig::setWolDefaultHost(const String &value) {
++    wolDefaultHost = value;
++    saveFile();
++}
++
  void BruceConfig::addWifiCredential(const String &ssid, const String &pwd) {
      wifi[ssid] = pwd;
      saveFile();
-@@ -801,7 +1006,7 @@ void BruceConfig::setMainMenuStyle(int value) {
+@@ -801,7 +1020,7 @@ void BruceConfig::setMainMenuStyle(int value) {
  
  void BruceConfig::validateMainMenuStyle() {
      if (mainMenuStyle < MAIN_MENU_CAROUSEL || mainMenuStyle > MAIN_MENU_GRID)
@@ -12154,7 +12255,7 @@ index e7ceca1..ff9ead2 100644
  }
  
  void BruceConfig::setBadUSBBLEKeyboardLayout(int value) {
-@@ -829,6 +1034,44 @@ void BruceConfig::setBadUSBBLEShowOutput(bool value) {
+@@ -829,6 +1048,44 @@ void BruceConfig::setBadUSBBLEShowOutput(bool value) {
      badUSBBLEShowOutput = value;
      saveFile();
  }
@@ -12199,7 +12300,7 @@ index e7ceca1..ff9ead2 100644
  void BruceConfig::ensureMifareKeysLoaded() {
      if (!_mifareKeysLoaded) {
          MifareKeysManager::ensureLoaded(mifareKeys);
-@@ -909,13 +1152,18 @@ bool BruceConfig::isValidWebUISession(const String &token) {
+@@ -909,13 +1166,18 @@ bool BruceConfig::isValidWebUISession(const String &token) {
          return true; // Already most recent, no changes needed
      }
  
@@ -12221,7 +12322,7 @@ index e7ceca1..ff9ead2 100644
      return true;
  }
 diff --git a/src/core/config.h b/src/core/config.h
-index 72d69eb..3953102 100644
+index 72d69eb..81eaf6d 100644
 --- a/src/core/config.h
 +++ b/src/core/config.h
 @@ -17,12 +17,77 @@
@@ -12326,7 +12427,7 @@ index 72d69eb..3953102 100644
  
  #ifdef HAS_RGB_LED
      // Led
-@@ -77,6 +148,11 @@ public:
+@@ -77,6 +148,18 @@ public:
      String wifiMAC = ""; //@IncursioHack
      bool TerminalLog = true;
  
@@ -12335,10 +12436,17 @@ index 72d69eb..3953102 100644
 +    String wolBotToken;
 +    String wolBotChatId;
 +
++    // Machines the owner gave a name to, so /wake works without typing a MAC.
++    // JSON: [{"name":"desktop","mac":"AA:BB:CC:DD:EE:FF"}, ...]. Kept as text
++    // because the list is small and only the bot and the WebUI read it.
++    String wolHosts;
++    // Name used by a bare "/wake". Empty means "the only saved host".
++    String wolDefaultHost;
++
      // EvilPortal
      EvilPortalEndpoints evilPortalEndpoints = {"/creds", "/ssid", true, true, true};
      EvilPortalPasswordMode evilPortalPasswordMode = FULL_PASSWORD;
-@@ -98,10 +174,12 @@ public:
+@@ -98,10 +181,12 @@ public:
      int devMode = 0;
  
      int colorInverted = DEFAULT_COLOR_INVERTED;
@@ -12352,7 +12460,7 @@ index 72d69eb..3953102 100644
  
      std::vector<String> disabledMenus = {};
  
-@@ -138,6 +216,10 @@ public:
+@@ -138,6 +223,10 @@ public:
      // Settings
      void setDimmer(int value);
      void validateDimmerValue();
@@ -12363,7 +12471,7 @@ index 72d69eb..3953102 100644
      void setBright(uint8_t value);
      void validateBrightValue();
      void setAutomaticTimeUpdateViaNTP(bool value);
-@@ -151,6 +233,13 @@ public:
+@@ -151,6 +240,13 @@ public:
      void validateSoundVolumeValue();
      void setWifiAtStartup(int value);
      void validateWifiAtStartupValue();
@@ -12377,16 +12485,18 @@ index 72d69eb..3953102 100644
  
  #ifdef HAS_RGB_LED
      // Led
-@@ -172,6 +261,8 @@ public:
+@@ -172,6 +268,10 @@ public:
      void setWebUICreds(const String &usr, const String &pwd);
      void setWifiApCreds(const String &ssid, const String &pwd);
      void setTerminalLog(bool value);
 +    void setWolBotToken(const String &value);
 +    void setWolBotChatId(const String &value);
++    void setWolHosts(const String &value);
++    void setWolDefaultHost(const String &value);
      void addWifiCredential(const String &ssid, const String &pwd);
      void addQrCodeEntry(const String &menuName, const String &content);
      void removeQrCodeEntry(const String &menuName);
-@@ -212,8 +303,18 @@ public:
+@@ -212,8 +312,18 @@ public:
      void setBadUSBBLEKeyDelay(uint16_t value);
      void validateBadUSBBLEKeyDelay();
      void setBadUSBBLEShowOutput(bool value);
@@ -19600,10 +19710,10 @@ index 0000000..a28c8b5
 +
 +#endif
 diff --git a/src/core/wifi/webInterface.cpp b/src/core/wifi/webInterface.cpp
-index a8679bd..83b68c5 100644
+index a8679bd..efa838b 100644
 --- a/src/core/wifi/webInterface.cpp
 +++ b/src/core/wifi/webInterface.cpp
-@@ -1,19 +1,52 @@
+@@ -1,19 +1,53 @@
  #include "webInterface.h"
 +#include "web_navigation.h"
 +#include "core/dsolution_ux.h"
@@ -19641,6 +19751,7 @@ index a8679bd..83b68c5 100644
 +#include "modules/wifi/responder_plus.h"
 +#include "modules/wol/telegram_wol.h"
 +#include "modules/wol/wol.h"
++#include "modules/wol/wol_hosts.h"
 +#endif
  #include "webFiles.h"
  #include <MD5Builder.h>
@@ -19656,7 +19767,7 @@ index a8679bd..83b68c5 100644
  #include <globals.h>
  
  File uploadFile;
-@@ -22,12 +55,707 @@ FS _webFS = LittleFS;
+@@ -22,12 +56,707 @@ FS _webFS = LittleFS;
  const int default_webserverporthttp = 80;
  
  // WiFi as an Access Point
@@ -20366,7 +20477,7 @@ index a8679bd..83b68c5 100644
  
  // Generate random token
  String generateToken(int length = 24) {
-@@ -42,36 +770,73 @@ String generateToken(int length = 24) {
+@@ -42,36 +771,73 @@ String generateToken(int length = 24) {
  **  Turn off the WebUI
  **********************************************************************/
  void stopWebUi() {
@@ -20455,7 +20566,7 @@ index a8679bd..83b68c5 100644
  
      // Disconnect WiFi AP mode if it's the WebUI's AP
      // Check if we're in AP or APSTA mode (used by WebUI)
-@@ -82,30 +847,41 @@ void cleanlyStopWebUiForWiFiFeature() {
+@@ -82,30 +848,41 @@ void cleanlyStopWebUiForWiFiFeature() {
          vTaskDelay(pdMS_TO_TICKS(250));
      }
  
@@ -20514,7 +20625,7 @@ index a8679bd..83b68c5 100644
  }
  
  /**********************************************************************
-@@ -127,6 +903,7 @@ String humanReadableSize(uint64_t bytes) {
+@@ -127,6 +904,7 @@ String humanReadableSize(uint64_t bytes) {
  String listFiles(FS &fs, const String &folder) {
      // log_i("Listfiles Start");
      String returnText = "pa:" + folder + ":0\n";
@@ -20522,7 +20633,7 @@ index a8679bd..83b68c5 100644
      // Serial.println("Listing files stored on SD");
  
      _webFS = fs;
-@@ -168,19 +945,26 @@ String listFiles(FS &fs, const String &folder) {
+@@ -168,19 +946,26 @@ String listFiles(FS &fs, const String &folder) {
  ** used by server->on functions to discern whether a user has the correct
  ** httpapitoken OR is authenticated by username and password
  **********************************************************************/
@@ -20561,7 +20672,7 @@ index a8679bd..83b68c5 100644
      if (onFailureReturnLoginPage) {
          serveWebUIFile(request, "login.html", "text/html", true, login_html, login_html_size);
      } else {
-@@ -220,49 +1004,68 @@ void createDirRecursive(const String &path, FS fs) {
+@@ -220,49 +1005,68 @@ void createDirRecursive(const String &path, FS fs) {
  **  Function: handleUpload
  ** handles uploads to the filserver
  **********************************************************************/
@@ -20669,7 +20780,7 @@ index a8679bd..83b68c5 100644
      }
  }
  
-@@ -272,43 +1075,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
+@@ -272,43 +1076,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
  **  Function: drawWebUiScreen
  **  Draw information on screen of WebUI.
  **********************************************************************/
@@ -20892,7 +21003,7 @@ index a8679bd..83b68c5 100644
  
  #if defined(HAS_TOUCH)
      TouchFooter();
-@@ -348,11 +1304,29 @@ void serveWebUIFile(
+@@ -348,11 +1305,29 @@ void serveWebUIFile(
  ) {
      AsyncWebServerResponse *response = nullptr;
      FS *fs = NULL;
@@ -20926,7 +21037,7 @@ index a8679bd..83b68c5 100644
      if (fs) {
          response = request->beginResponse(*fs, "/BruceWebUI/" + filename, contentType);
      } else {
-@@ -361,6 +1335,7 @@ void serveWebUIFile(
+@@ -361,6 +1336,7 @@ void serveWebUIFile(
                           ";--sec-color:" + color565ToWebHex(bruceConfig.secColor) +
                           ";--background:" + color565ToWebHex(bruceConfig.bgColor) + ";}";
              AsyncWebServerResponse *themeResponse = request->beginResponse(200, "text/css", css);
@@ -20934,7 +21045,7 @@ index a8679bd..83b68c5 100644
              request->send(themeResponse);
              return;
          }
-@@ -369,6 +1344,7 @@ void serveWebUIFile(
+@@ -369,6 +1345,7 @@ void serveWebUIFile(
              if (!response->addHeader("Content-Encoding", "gzip")) log_e("Failed to add gzip header");
          }
      }
@@ -20942,7 +21053,7 @@ index a8679bd..83b68c5 100644
      request->send(response);
  }
  
-@@ -379,11 +1355,12 @@ void serveWebUIFile(
+@@ -379,11 +1356,12 @@ void serveWebUIFile(
  static bool startMdnsResponder() {
      RAM_LOG("before MDNS");
  
@@ -20957,7 +21068,7 @@ index a8679bd..83b68c5 100644
  
      RAM_LOG("after MDNS");
      return true;
-@@ -456,154 +1433,1419 @@ void configureWebServer() {
+@@ -456,154 +1434,1528 @@ void configureWebServer() {
      server->on("/index.js", HTTP_GET, [](AsyncWebServerRequest *request) {
          serveWebUIFile(request, "index.js", "text/javascript", true, index_js, index_js_size);
      });
@@ -22111,8 +22222,12 @@ index a8679bd..83b68c5 100644
 +        json += (WiFi.status() == WL_CONNECTED ? "true" : "false");
 +        json += ",\"ip\":\"";
 +        json += WiFi.localIP().toString();
-+        json += "\",\"mac\":\"";
-+        json += WiFi.macAddress(); // what a phone needs to wake the board's own net
++        json += "\",\"saved\":";
++        // The named machine list rides along: the panel needs it on the same
++        // paint as the bot state, and one request is one round trip.
++        json += bruceConfig.wolHosts.length() ? bruceConfig.wolHosts : String("[]");
++        json += ",\"default\":\"";
++        json += jsonEscape(bruceConfig.wolDefaultHost);
 +        json += "\"}";
 +        request->send(200, "application/json", json);
 +    });
@@ -22224,7 +22339,10 @@ index a8679bd..83b68c5 100644
 +        }
 +        std::vector<wol::WolHost> hosts = wol::arpHosts();
 +        String json;
-+        json.reserve(64 + hosts.size() * 48);
++        json.reserve(320 + hosts.size() * 48);
++        // Who the board has seen on its own network (ARP). The panel offers these
++        // as a picker, so the user never has to read a MAC off a laptop. The
++        // already-named list comes from GET /wol/config instead.
 +        json += "{\"ok\":true,\"hosts\":[";
 +        for (size_t i = 0; i < hosts.size(); i++) {
 +            if (i) json += ",";
@@ -22236,6 +22354,108 @@ index a8679bd..83b68c5 100644
 +        }
 +        json += "]}";
 +        request->send(200, "application/json", json);
++    });
++
++    // Add, rename or remove a named machine. This is the route that removes the
++    // need to know any MAC: the picker supplies it, the name is what the user
++    // types in Telegram afterwards.
++    server->on("/wol/hosts", HTTP_POST, [](AsyncWebServerRequest *request) {
++        if (!checkUserWebAuth(request)) return;
++        if (!request->hasHeader("X-Bruce-UI") || request->getHeader("X-Bruce-UI")->value() != "1") {
++            request->send(403, "application/json", "{\"ok\":false,\"msg\":\"Browser security check failed\"}");
++            return;
++        }
++        if (isOtaInProgress()) {
++            request->send(409, "application/json", "{\"ok\":false,\"msg\":\"OTA in progress\"}");
++            return;
++        }
++
++        String action = request->hasArg("action") ? request->arg("action") : String("save");
++
++        if (action == "default") {
++            String name = request->hasArg("name") ? request->arg("name") : String("");
++            name.trim();
++            char normalized[wolhosts::kMaxNameLen + 1];
++            wolhosts::normalizeName(name.c_str(), normalized, sizeof(normalized));
++            // An empty name clears the default, which is a valid choice.
++            if (normalized[0] != '\0') {
++                wolhosts::Host hosts[wolhosts::kMaxHosts];
++                uint8_t count = wolhosts::parseHosts(bruceConfig.wolHosts.c_str(), hosts, wolhosts::kMaxHosts);
++                char mac[18];
++                if (!wolhosts::findHost(hosts, count, normalized, mac, sizeof(mac), false)) {
++                    request->send(404, "application/json", "{\"ok\":false,\"msg\":\"No machine with that name\"}");
++                    return;
++                }
++            }
++            bruceConfig.setWolDefaultHost(normalized);
++            const char *msg = normalized[0] == '\0' ? "Default cleared (a bare /wake lists the machines)"
++                                                    : "Default machine saved";
++            request->send(200, "application/json", String("{\"ok\":true,\"msg\":\"") + msg + "\"}");
++            return;
++        }
++
++        if (action == "delete") {
++            String name = request->hasArg("name") ? request->arg("name") : String("");
++            name.trim();
++            char normalized[wolhosts::kMaxNameLen + 1];
++            wolhosts::normalizeName(name.c_str(), normalized, sizeof(normalized));
++            String updated = wolhosts::removeHost(bruceConfig.wolHosts, normalized);
++            if (updated == bruceConfig.wolHosts) {
++                request->send(404, "application/json", "{\"ok\":false,\"msg\":\"No machine with that name\"}");
++                return;
++            }
++            // Clear the default first, then write the list: each setter ends in
++            // saveFile(), so doing it the other way round wrote LittleFS twice
++            // for one delete. Only write the default when it actually points at
++            // the machine being removed.
++            if (bruceConfig.wolDefaultHost == normalized) bruceConfig.setWolDefaultHost("");
++            bruceConfig.setWolHosts(updated);
++            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Machine removed\"}");
++            return;
++        }
++
++        if (action != "save") {
++            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"action must be save, delete or default\"}");
++            return;
++        }
++
++        String name = request->hasArg("name") ? request->arg("name") : String("");
++        String macText = request->hasArg("mac") ? request->arg("mac") : String("");
++        name.trim();
++        macText.trim();
++
++        char normalized[wolhosts::kMaxNameLen + 1];
++        wolhosts::normalizeName(name.c_str(), normalized, sizeof(normalized));
++        if (!wolhosts::isValidName(normalized, strlen(normalized))) {
++            request->send(
++                400,
++                "application/json",
++                "{\"ok\":false,\"msg\":\"Name must be 1-20 letters, digits, - or _ (not a MAC)\"}"
++            );
++            return;
++        }
++
++        uint8_t macBytes[6];
++        if (!wol::parseMac(macText.c_str(), macBytes)) {
++            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid MAC address\"}");
++            return;
++        }
++        String canonical = wol::formatMac(macBytes);
++
++        bool replaced = false;
++        String updated = wolhosts::setHost(bruceConfig.wolHosts, normalized, canonical.c_str(), replaced);
++        if (updated == bruceConfig.wolHosts && !replaced) {
++            // setHost returns the input untouched only when the list is full.
++            request->send(
++                409,
++                "application/json",
++                "{\"ok\":false,\"msg\":\"Machine list is full (8). Remove one first.\"}"
++            );
++            return;
++        }
++        bruceConfig.setWolHosts(updated);
++        String msg = replaced ? "Machine updated" : "Machine saved";
++        request->send(200, "application/json", String("{\"ok\":true,\"msg\":\"") + msg + "\"}");
 +    });
 +
 +    // Send a magic packet straight from the browser. Useful while testing: the
@@ -22494,7 +22714,7 @@ index a8679bd..83b68c5 100644
                  FS *fs;
                  if (useSD) {
                      fs = &SD;
-@@ -632,6 +2874,11 @@ void configureWebServer() {
+@@ -632,6 +2984,11 @@ void configureWebServer() {
                  } else {
                      if (strcmp(fileAction.c_str(), "download") == 0) {
                          request->send(*fs, fileName, "application/octet-stream", true);
@@ -22506,7 +22726,7 @@ index a8679bd..83b68c5 100644
                      } else if (strcmp(fileAction.c_str(), "image") == 0) {
                          String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
                          // https://www.iana.org/assignments/media-types/media-types.xhtml#image
-@@ -700,7 +2947,7 @@ void configureWebServer() {
+@@ -700,7 +3057,7 @@ void configureWebServer() {
  
                  File editFile = fs->open(fileName, FILE_WRITE);
                  if (editFile) {
@@ -22515,7 +22735,7 @@ index a8679bd..83b68c5 100644
                          request->send(200, "text/plain", "File edited: " + fileName);
                      } else {
                          request->send(500, "text/plain", "Failed to write to file: " + fileName);
-@@ -720,7 +2967,13 @@ void configureWebServer() {
+@@ -720,7 +3077,13 @@ void configureWebServer() {
      server->on(
          "/upload",
          HTTP_POST,
@@ -22530,7 +22750,7 @@ index a8679bd..83b68c5 100644
          handleUpload
      );
  
-@@ -737,6 +2990,427 @@ void configureWebServer() {
+@@ -737,6 +3100,427 @@ void configureWebServer() {
              }
          }
      });
@@ -22958,7 +23178,7 @@ index a8679bd..83b68c5 100644
      server->begin();
      Serial.println("Webserver started");
  }
-@@ -745,25 +3419,78 @@ void configureWebServer() {
+@@ -745,25 +3529,78 @@ void configureWebServer() {
  **  Function: startWebUi
  **  Start the WebUI
  **********************************************************************/
@@ -23046,7 +23266,7 @@ index a8679bd..83b68c5 100644
          new (server) AsyncWebServer(default_webserverporthttp);
  
          configureWebServer();
-@@ -771,24 +3498,213 @@ void startWebUi(bool mode_ap) {
+@@ -771,24 +3608,213 @@ void startWebUi(bool mode_ap) {
          isWebUIActive = true;
      }
      tft.setLogging();
@@ -42227,10 +42447,10 @@ index 327074a..8cf95db 100644
                      tft.setTextColor(bruceConfig.priColor,bruceConfig.bgColor);
 diff --git a/src/modules/wol/telegram_wol.cpp b/src/modules/wol/telegram_wol.cpp
 new file mode 100644
-index 0000000..86a877d
+index 0000000..bea1ca6
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.cpp
-@@ -0,0 +1,523 @@
+@@ -0,0 +1,636 @@
 +#include "telegram_wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -42240,8 +42460,10 @@ index 0000000..86a877d
 +#include "core/utils.h"
 +#include "core/wifi/wifi_common.h"
 +#include "wol.h"
++#include "wol_hosts.h"
 +#include <ArduinoJson.h>
 +#include <WiFiClientSecure.h>
++#include <cctype> // isalnum for urlEncode
 +#include <freertos/semphr.h> // config lock shared with the WebUI save path
 +#include <globals.h>
 +
@@ -42295,10 +42517,12 @@ index 0000000..86a877d
 +/** What the bot answers to. Kept short so replies fit the 284 px panel. */
 +constexpr const char *kHelpText =
 +    "Commands:\n"
-+    "/wake <mac>  send magic packet\n"
-+    "/hosts       list known MACs\n"
-+    "/status      board health\n"
-+    "/help        this list";
++    "/wake <name>  wake a machine\n"
++    "/hosts        list your machines\n"
++    "/status       board health\n"
++    "/help         this list\n"
++    "\n"
++    "Names are set in the WebUI, so you never type a MAC.";
 +
 +struct BotState {
 +    TaskHandle_t task = nullptr;
@@ -42319,6 +42543,13 @@ index 0000000..86a877d
 +
 +    /** Set by the worker right before it exits, so stop() can return early. */
 +    volatile bool stopAcked = false;
++
++    /**
++     * Parsed machine list. Static rather than a local: it is 312 bytes, and the
++     * worker's task stack also has to hold a TLS handshake (~8 KB). Only the bot
++     * task touches this, so no lock is needed.
++     */
++    wolhosts::Host hosts[wolhosts::kMaxHosts];
 +};
 +
 +/**
@@ -42460,47 +42691,126 @@ index 0000000..86a877d
 +    httpsRequest("/bot" + token + "/sendMessage", body, resp);
 +}
 +
++/**
++ * Pull the single argument after the command, if any.
++ * "/wake desktop" -> "desktop"; "/wake" -> ""; "/wake@Bot x" -> "x".
++ */
++void commandArgument(const char *text, char *out, size_t outSize) {
++    if (out == nullptr || outSize == 0) return;
++    out[0] = '\0';
++    if (text == nullptr) return;
++    const char *p = text;
++    bool skippedCommand = false;
++    while (*p) {
++        while (*p == ' ') p++;
++        if (!*p) break;
++        const char *start = p;
++        while (*p && *p != ' ') p++;
++        if (!skippedCommand) {
++            skippedCommand = true;
++            continue;
++        }
++        size_t len = (size_t)(p - start);
++        if (len >= outSize) len = outSize - 1;
++        memcpy(out, start, len);
++        out[len] = '\0';
++        return;
++    }
++}
++
++/** Parse the saved list into the worker's static buffer. */
++uint8_t loadHosts() {
++    return wolhosts::parseHosts(bruceConfig.wolHosts.c_str(), s_state.hosts, wolhosts::kMaxHosts);
++}
++
++void wakeByMac(const String &token, int64_t chatId, const char *macText, const char *label) {
++    uint8_t mac[6];
++    if (!wol::parseMac(macText, mac)) {
++        sendMessage(token, chatId, String("Saved MAC looks broken: ") + macText);
++        return;
++    }
++    if (WiFi.status() != WL_CONNECTED) {
++        sendMessage(token, chatId, "Board is not on Wi-Fi");
++        return;
++    }
++    if (wol::sendMagicPacket(mac)) {
++        s_state.lastError = 0;
++        sendMessage(token, chatId, String("Magic packet sent to ") + label);
++    } else {
++        s_state.lastError = millis();
++        sendMessage(token, chatId, "Send failed (no broadcast address?)");
++    }
++}
++
 +void handleCommand(const String &token, int64_t chatId, const String &text) {
 +    char cmd[24];
 +    parseCommand(text.c_str(), cmd, sizeof(cmd));
 +
 +    if (strcmp(cmd, "wake") == 0) {
-+        char macText[20];
-+        if (!extractMacArgument(text.c_str(), macText, sizeof(macText))) {
-+            sendMessage(token, chatId, "Usage: /wake AA:BB:CC:DD:EE:FF");
-+            return;
-+        }
-+        uint8_t mac[6];
-+        if (!wol::parseMac(macText, mac)) {
-+            sendMessage(token, chatId, String("Bad MAC: ") + macText);
-+            return;
-+        }
-+        if (WiFi.status() != WL_CONNECTED) {
-+            sendMessage(token, chatId, "Board is not on Wi-Fi");
-+            return;
-+        }
-+        bool ok = wol::sendMagicPacket(mac);
-+        if (ok) {
-+            s_state.lastError = 0;
-+            sendMessage(token, chatId, String("Magic packet sent to ") + macText);
-+        } else {
-+            s_state.lastError = millis();
-+            sendMessage(token, chatId, "Send failed (no broadcast address?)");
-+        }
-+        return;
-+    }
++        char arg[wolhosts::kMaxNameLen + 1];
++        commandArgument(text.c_str(), arg, sizeof(arg));
 +
-+    if (strcmp(cmd, "status") == 0) {
-+        String msg = "Board: " + WiFi.localIP().toString() + "\n";
-+        msg += "RSSI: " + String(WiFi.RSSI()) + " dBm\n";
-+        msg += "Free heap: " + String(ESP.getFreeHeap() / 1024) + " KB\n";
-+        msg += "Uptime: " + String(millis() / 60000) + " min";
-+        sendMessage(token, chatId, msg);
++        // A MAC is still accepted so an old habit keeps working, but it is no
++        // longer required and the help text no longer advertises it.
++        if (arg[0] != '\0' && strchr(arg, ':') != nullptr) {
++            uint8_t probe[6];
++            if (wol::parseMac(arg, probe)) {
++                wakeByMac(token, chatId, arg, arg);
++                return;
++            }
++        }
++
++        char name[wolhosts::kMaxNameLen + 1];
++        wolhosts::normalizeName(arg, name, sizeof(name));
++        uint8_t count = loadHosts();
++        wolhosts::Host *hosts = s_state.hosts;
++
++        // A bare "/wake" means "the machine I use": the marked default, or the
++        // only one saved. With several saved and no default, refuse and list
++        // them rather than pick one at random.
++        if (name[0] == '\0') {
++            const char *def = bruceConfig.wolDefaultHost.c_str();
++            if (def[0] != '\0') {
++                snprintf(name, sizeof(name), "%s", def);
++            } else if (count == 1) {
++                // Exactly one machine saved: a bare "/wake" needs no name and no
++                // default. Without this the lookup below received an empty name
++                // and reported "no machine named ".
++                snprintf(name, sizeof(name), "%s", hosts[0].name);
++            } else {
++                sendMessage(token, chatId, wolhosts::formatHostList(hosts, count, ""));
++                return;
++            }
++        }
++
++        char macText[18];
++        if (!wolhosts::findHost(hosts, count, name, macText, sizeof(macText), true)) {
++            String reply = String("No machine named ") + name + ".\n";
++            reply += wolhosts::formatHostList(hosts, count, bruceConfig.wolDefaultHost.c_str());
++            sendMessage(token, chatId, reply);
++            return;
++        }
++        wakeByMac(token, chatId, macText, name);
 +        return;
 +    }
 +
 +    if (strcmp(cmd, "hosts") == 0) {
-+        sendMessage(token, chatId, "Use /wake <mac>. Known MACs are in the LAN scan menu.");
++        uint8_t count = loadHosts();
++        wolhosts::Host *hosts = s_state.hosts;
++        sendMessage(token, chatId, wolhosts::formatHostList(hosts, count, bruceConfig.wolDefaultHost.c_str()));
++        return;
++    }
++
++    if (strcmp(cmd, "status") == 0) {
++        // int8_t/uint8_t must be widened: String(int8_t) is the *character*
++        // constructor, so a direct insert produced an empty RSSI line.
++        String msg = "Board: " + WiFi.localIP().toString() + "\n";
++        msg += "RSSI: " + String((int)WiFi.RSSI()) + " dBm\n";
++        msg += "Free heap: " + String((int)(ESP.getFreeHeap() / 1024)) + " KB\n";
++        msg += "Uptime: " + String((long)(millis() / 60000)) + " min\n";
++        uint8_t count = loadHosts();
++        msg += "Machines saved: " + String((int)count);
++        sendMessage(token, chatId, msg);
 +        return;
 +    }
 +
@@ -42703,6 +43013,16 @@ index 0000000..86a877d
 +        String chatLabel = bruceConfig.wolBotChatId.length() == 0
 +                               ? String("Chat id: not set")
 +                               : String("Chat id: ") + bruceConfig.wolBotChatId;
++        // A bare "/wake" needs a default. Show it here, because this menu is the
++        // only place on the device that mentions it - the WebUI sets it.
++        uint8_t savedCount = loadHosts();
++        String machineLabel;
++        if (savedCount == 0) {
++            machineLabel = "Machines: none (set in WebUI)";
++        } else {
++            machineLabel = String("Machines: ") + String((int)savedCount);
++            machineLabel += bruceConfig.wolDefaultHost.length() ? " (default " + bruceConfig.wolDefaultHost + ")" : "";
++        }
 +
 +        options = {
 +            {isRunning() ? "Stop bot" : "Start bot",
@@ -42739,6 +43059,19 @@ index 0000000..86a877d
 +                 if (typed.length() == 0 || typed == "\x1B") return;
 +                 bruceConfig.setWolBotChatId(typed);
 +                 rebuild = true;
++             }},
++            {machineLabel, []() {
++                 // Read-only, and deliberately short: the panel is 284 px wide and
++                 // the reason this text exists at all is to say where to edit.
++                 // Typing a 46-char token or a name with three buttons is exactly
++                 // what the WebUI panel is for.
++                 loadHosts();
++                 String msg = "Set in WebUI:\nDashboard > Wake on LAN";
++                 for (uint8_t i = 0; i < wolhosts::kMaxHosts && s_state.hosts[i].name[0]; i++) {
++                     msg += "\n";
++                     msg += s_state.hosts[i].name;
++                 }
++                 displayInfo(msg, true);
 +             }},
 +            {"Back", [&rebuild]() {
 +                 rebuild = false;
@@ -42847,7 +43180,7 @@ index 0000000..fa424f7
 +#endif
 diff --git a/src/modules/wol/wol.cpp b/src/modules/wol/wol.cpp
 new file mode 100644
-index 0000000..0ad090b
+index 0000000..a8e7d93
 --- /dev/null
 +++ b/src/modules/wol/wol.cpp
 @@ -0,0 +1,233 @@
@@ -42943,12 +43276,6 @@ index 0000000..0ad090b
 +
 +namespace {
 +
-+String formatMac(const uint8_t mac[6]) {
-+    char buf[18];
-+    snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-+    return String(buf);
-+}
-+
 +bool ensureStaConnected() {
 +    // A magic packet is useless from AP mode: the radio has to be joined to the
 +    // same network as the target. wifiConnectMenu() returns false on Esc.
@@ -43041,6 +43368,12 @@ index 0000000..0ad090b
 +}
 +} // namespace
 +
++String formatMac(const uint8_t mac[6]) {
++    char buf[18];
++    snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
++    return String(buf);
++}
++
 +std::vector<WolHost> arpHosts() {
 +    std::vector<WolHost> found;
 +    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
@@ -43086,10 +43419,10 @@ index 0000000..0ad090b
 +#endif // LITE_VERSION
 diff --git a/src/modules/wol/wol.h b/src/modules/wol/wol.h
 new file mode 100644
-index 0000000..0e5cbac
+index 0000000..0d5acfb
 --- /dev/null
 +++ b/src/modules/wol/wol.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,75 @@
 +#ifndef __WIFI_WOL_H__
 +#define __WIFI_WOL_H__
 +#if !defined(LITE_VERSION)
@@ -43140,6 +43473,9 @@ index 0000000..0e5cbac
 +/** Broadcast address for the current STA connection (ip | ~mask). */
 +IPAddress currentBroadcast();
 +
++/** Render six octets as the canonical "AA:BB:CC:DD:EE:FF". */
++String formatMac(const uint8_t mac[6]);
++
 +/** One machine seen in the ARP table of the network this board joined. */
 +struct WolHost {
 +    IPAddress ip;
@@ -43159,6 +43495,315 @@ index 0000000..0e5cbac
 +void wolMenu();
 +
 +} // namespace wol
++
++#endif // LITE_VERSION
++#endif
+diff --git a/src/modules/wol/wol_hosts.cpp b/src/modules/wol/wol_hosts.cpp
+new file mode 100644
+index 0000000..5da7864
+--- /dev/null
++++ b/src/modules/wol/wol_hosts.cpp
+@@ -0,0 +1,195 @@
++#include "wol_hosts.h"
++#if !defined(LITE_VERSION)
++
++#include <ArduinoJson.h>
++#include <cstring>
++
++namespace wolhosts {
++
++namespace {
++
++bool isAllowedNameChar(char c) {
++    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
++}
++
++/** "AABBCCDDEEFF" or "AA:BB:...": six hex octets with optional separators. */
++bool looksLikeMac(const char *name, size_t length) {
++    size_t digits = 0;
++    for (size_t i = 0; i < length; i++) {
++        char c = name[i];
++        if (c == ':' || c == '-' || c == '.') continue;
++        bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
++        if (!hex) return false;
++        digits++;
++    }
++    return digits == 12;
++}
++
++} // namespace
++
++bool isValidName(const char *name, size_t length, bool requireLower) {
++    if (name == nullptr || length == 0 || length > kMaxNameLen) return false;
++    for (size_t i = 0; i < length; i++) {
++        char c = name[i];
++        if (!isAllowedNameChar(c)) return false;
++        if (requireLower && c >= 'A' && c <= 'Z') return false;
++    }
++    // A name that parses as a MAC would make "/wake <arg>" ambiguous for the
++    // reader and is certainly a mistake: the owner meant to paste a MAC.
++    if (looksLikeMac(name, length)) return false;
++    return true;
++}
++
++void normalizeName(const char *in, char *out, size_t outSize) {
++    if (out == nullptr || outSize == 0) return;
++    out[0] = '\0';
++    if (in == nullptr) return;
++    size_t i = 0;
++    while (*in && i + 1 < outSize) {
++        char c = *in++;
++        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
++        out[i++] = c;
++    }
++    out[i] = '\0';
++}
++
++uint8_t parseHosts(const char *json, Host *out, uint8_t maxHosts) {
++    if (out == nullptr || maxHosts == 0) return 0;
++    if (json == nullptr || json[0] == '\0') return 0;
++
++    JsonDocument doc;
++    if (deserializeJson(doc, json) != DeserializationError::Ok) return 0;
++
++    JsonArray entries = doc.as<JsonArray>();
++    uint8_t count = 0;
++    for (JsonObject entry : entries) {
++        if (count >= maxHosts) break;
++        const char *rawName = entry["name"] | "";
++        const char *mac = entry["mac"] | "";
++        char name[kMaxNameLen + 1];
++        normalizeName(rawName, name, sizeof(name));
++        if (!isValidName(name, strlen(name))) continue;
++        if (strlen(mac) != 17) continue; // canonical form only
++        bool duplicate = false;
++        for (uint8_t i = 0; i < count; i++) {
++            if (strcmp(out[i].name, name) == 0) { duplicate = true; break; }
++        }
++        if (duplicate) continue;
++        snprintf(out[count].name, sizeof(out[count].name), "%s", name);
++        snprintf(out[count].mac, sizeof(out[count].mac), "%s", mac);
++        count++;
++    }
++    return count;
++}
++
++String hostsToJson(const Host *hosts, uint8_t count) {
++    if (hosts == nullptr || count == 0) return String("[]");
++    JsonDocument doc;
++    JsonArray array = doc.to<JsonArray>();
++    for (uint8_t i = 0; i < count; i++) {
++        JsonObject entry = array.add<JsonObject>();
++        entry["name"] = hosts[i].name;
++        entry["mac"] = hosts[i].mac;
++    }
++    String out;
++    serializeJson(doc, out);
++    return out;
++}
++
++String setHost(const String &json, const char *name, const char *mac, bool &replaced) {
++    replaced = false;
++    if (name == nullptr || mac == nullptr) return json;
++
++    Host hosts[kMaxHosts];
++    uint8_t count = parseHosts(json.c_str(), hosts, kMaxHosts);
++
++    bool found = false;
++    for (uint8_t i = 0; i < count; i++) {
++        if (strcmp(hosts[i].name, name) == 0) {
++            snprintf(hosts[i].mac, sizeof(hosts[i].mac), "%s", mac);
++            found = true;
++            replaced = true;
++            break;
++        }
++    }
++    if (!found) {
++        if (count >= kMaxHosts) return json; // full: caller reports it, nothing changes
++        snprintf(hosts[count].name, sizeof(hosts[count].name), "%s", name);
++        snprintf(hosts[count].mac, sizeof(hosts[count].mac), "%s", mac);
++        count++;
++    }
++
++    // Keep the list ordered: the Telegram reply is then stable between calls.
++    for (uint8_t i = 1; i < count; i++) {
++        Host key = hosts[i];
++        int j = (int)i - 1;
++        while (j >= 0 && strcmp(hosts[j].name, key.name) > 0) {
++            hosts[j + 1] = hosts[j];
++            j--;
++        }
++        hosts[j + 1] = key;
++    }
++    return hostsToJson(hosts, count);
++}
++
++String removeHost(const String &json, const char *name) {
++    if (name == nullptr) return json;
++    Host hosts[kMaxHosts];
++    uint8_t count = parseHosts(json.c_str(), hosts, kMaxHosts);
++    Host kept[kMaxHosts];
++    uint8_t keptCount = 0;
++    for (uint8_t i = 0; i < count; i++) {
++        if (strcmp(hosts[i].name, name) == 0) continue;
++        kept[keptCount++] = hosts[i];
++    }
++    if (keptCount == count) return json; // nothing matched: do not rewrite flash
++    return hostsToJson(kept, keptCount);
++}
++
++bool findHost(
++    const Host *hosts, uint8_t count, const char *name, char *macOut, size_t macSize, bool uniqueWhenOne
++) {
++    if (hosts == nullptr || macOut == nullptr || macSize == 0) return false;
++    macOut[0] = '\0';
++
++    if (name == nullptr || name[0] == '\0') {
++        if (!uniqueWhenOne || count != 1) return false;
++        snprintf(macOut, macSize, "%s", hosts[0].mac);
++        return true;
++    }
++
++    for (uint8_t i = 0; i < count; i++) {
++        if (strcmp(hosts[i].name, name) == 0) {
++            snprintf(macOut, macSize, "%s", hosts[i].mac);
++            return true;
++        }
++    }
++    return false;
++}
++
++String formatHostList(const Host *hosts, uint8_t count, const char *markDefault) {
++    if (hosts == nullptr || count == 0) {
++        return String("No machines saved yet. Add one in the WebUI (Wake on LAN panel).");
++    }
++    String out = "Machines:\n";
++    for (uint8_t i = 0; i < count; i++) {
++        bool isDefault = markDefault != nullptr && markDefault[0] != '\0' && strcmp(hosts[i].name, markDefault) == 0;
++        out += isDefault ? "> " : "  ";
++        out += hosts[i].name;
++        out += "  ";
++        out += hosts[i].mac;
++        out += "\n";
++    }
++    if (count == 1) {
++        out += "Send /wake to wake it.";
++    } else if (markDefault != nullptr && markDefault[0] != '\0') {
++        out += "A bare /wake wakes the machine marked >.";
++    } else {
++        out += "Send /wake <name>. Mark a default in the WebUI to use a bare /wake.";
++    }
++    return out;
++}
++
++} // namespace wolhosts
++
++#endif // LITE_VERSION
+diff --git a/src/modules/wol/wol_hosts.h b/src/modules/wol/wol_hosts.h
+new file mode 100644
+index 0000000..6ccc6e3
+--- /dev/null
++++ b/src/modules/wol/wol_hosts.h
+@@ -0,0 +1,102 @@
++#ifndef __WOL_HOSTS_H__
++#define __WOL_HOSTS_H__
++#if !defined(LITE_VERSION)
++
++#include <Arduino.h>
++
++/**
++ * Named machines for Wake-on-LAN.
++ *
++ * The owner should never have to read a MAC address off a laptop and type it
++ * into Telegram. Instead a machine is saved once with a short name ("desktop",
++ * "nas") and the bot works from that name: /wake desktop.
++ *
++ * The list lives in bruceConfig.wolHosts as JSON text:
++ *   [{"name":"desktop","mac":"AA:BB:CC:DD:EE:FF"}, ...]
++ * JSON keeps it one config field, survives reordering, and is easy for the WebUI
++ * to read and write.
++ *
++ * Everything in this file is pure string work: no radio, no flash, no display.
++ * That is deliberate so the parsing can be tested on a host.
++ */
++namespace wolhosts {
++
++/** Longest accepted name. Short enough to type on a phone, long enough to read. */
++constexpr size_t kMaxNameLen = 20;
++
++/** Most machines we keep. Bounds the JSON size and the reply length. */
++constexpr uint8_t kMaxHosts = 8;
++
++/** Parsed entry. `mac` is the canonical AA:BB:CC:DD:EE:FF form. */
++struct Host {
++    char name[kMaxNameLen + 1];
++    char mac[18];
++};
++
++/**
++ * Reject names that would confuse the bot parser.
++ *
++ * Rules: 1..kMaxNameLen chars, ASCII letters/digits/dash/underscore only, and it
++ * must not look like a MAC. Spaces are refused because /wake takes one argument
++ * separated by spaces, so a name with a space could never be typed back.
++ *
++ * @param lower When true the name is also rejected if it is not lowercase, so
++ *              "Desktop" and "desktop" can never both be saved.
++ */
++bool isValidName(const char *name, size_t length, bool requireLower = false);
++
++/** Lowercase a name into `out` (ASCII only). Always NUL-terminates. */
++void normalizeName(const char *in, char *out, size_t outSize);
++
++/**
++ * Parse the stored JSON into `out`.
++ *
++ * Tolerant by design: a malformed entry is skipped instead of failing the whole
++ * list, because a corrupt config must not brick the bot. Duplicate names keep
++ * the first one, so an old entry cannot be shadowed by a new one silently.
++ *
++ * @return how many entries were written to `out` (at most maxHosts).
++ */
++uint8_t parseHosts(const char *json, Host *out, uint8_t maxHosts);
++
++/** Serialize `count` entries back to JSON. */
++String hostsToJson(const Host *hosts, uint8_t count);
++
++/**
++ * Add or replace one entry, keeping the list sorted by name for a stable reply.
++ *
++ * @param json     Current stored JSON (may be empty or malformed).
++ * @param name     Name to add; must already be normalized.
++ * @param mac      Canonical MAC string.
++ * @param replaced Set to true when an entry with this name already existed.
++ * @return the new JSON, or the input unchanged when the list is full and the
++ *         name is new. Callers must surface that case instead of pretending.
++ */
++String setHost(const String &json, const char *name, const char *mac, bool &replaced);
++
++/** Remove one entry by name. @return the new JSON; unchanged when not found. */
++String removeHost(const String &json, const char *name);
++
++/**
++ * Look a name up.
++ *
++ * @param uniqueWhenOne When true and `name` is empty, a single saved host is
++ *        returned: that is what makes a bare "/wake" work on a setup with one
++ *        machine. With two or more hosts an empty name matches nothing, so the
++ *        bot asks instead of waking a random machine.
++ * @return true when a MAC was found and copied into `macOut`.
++ */
++bool findHost(const Host *hosts, uint8_t count, const char *name, char *macOut, size_t macSize, bool uniqueWhenOne);
++
++/**
++ * Human-readable list for a Telegram reply.
++ *
++ * @param markDefault Name to prefix with ">" so the owner sees which machine a
++ *        bare /wake would hit.
++ */
++String formatHostList(const Host *hosts, uint8_t count, const char *markDefault);
++
++} // namespace wolhosts
 +
 +#endif // LITE_VERSION
 +#endif

@@ -101,18 +101,26 @@
           </div>
           <div class="ux-settings" aria-label="Wake on LAN">
             <h4>Wake on LAN</h4>
-            <label for="wol-pick">Known device</label>
+            <div id="wol-status" role="status" aria-live="polite">Loading...</div>
+
+            <h4>My machines</h4>
+            <div id="wol-saved-list">No machines saved yet.</div>
+            <label for="wol-name">Name</label>
+            <input id="wol-name" type="text" autocomplete="off" spellcheck="false"
+                   placeholder="desktop" maxlength="20" />
+            <label for="wol-device">This name is for</label>
             <div class="sl-row">
-              <select id="wol-pick"><option value="">Type a MAC below, or refresh the list</option></select>
+              <select id="wol-device"><option value="">Refresh to see devices</option></select>
               <button type="button" class="btn-action" id="wol-refresh">Refresh</button>
             </div>
-            <label for="wol-mac">Target MAC</label>
+            <label for="wol-mac">MAC (filled from the list above)</label>
             <input id="wol-mac" type="text" inputmode="text" autocomplete="off"
                    placeholder="AA:BB:CC:DD:EE:FF" maxlength="17" />
             <div class="sl-row">
-              <button type="button" class="btn-action" id="wol-send">Send magic packet</button>
+              <button type="button" class="btn-action" id="wol-save-host">Save name</button>
+              <button type="button" class="btn-action" id="wol-send">Wake now</button>
             </div>
-            <small>The list shows devices the board has talked to (ARP). Stale entries are normal: a MAC that is listed may already be offline, and a machine that is asleep may not be listed at all. Use the MAC of the card that stays powered - on a laptop that is usually the <b>Wi-Fi</b> adapter, not Ethernet. A magic packet cannot cross a router, so this only reaches the board's own network.</small>
+            <small>Name it once, then just send <code>/wake desktop</code> on Telegram - you never have to know the MAC. Pick the device from the list (the board finds them on its own network) and the MAC fills in. Names use letters, digits, dash and underscore. A machine that is asleep may not appear in the list: wake it once by hand, or paste its MAC if you have it.</small>
 
             <h4>Telegram bot</h4>
             <label for="wol-token">Bot token</label>
@@ -126,7 +134,6 @@
               <button type="button" class="btn-action" id="wol-bot">Start bot</button>
             </div>
             <small>Message the bot from your phone and it replies with your chat id even before you save one; paste that number above. The token is stored on the board and never sent back to the browser, so leaving the field blank keeps the current one. Saving a new token reaches a running bot without a restart.</small>
-            <div id="wol-status" role="status" aria-live="polite">Loading...</div>
           </div>
           <div id="dash-action-status" class="ota-status hidden"></div>
         </div>

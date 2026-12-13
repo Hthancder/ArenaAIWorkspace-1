@@ -637,13 +637,43 @@ Mở trình duyệt → tab Dashboard → khung "Wake on LAN"
 
 | Ô | Việc |
 |---|---|
-| **Known device** + **Refresh** | Liệt kê máy mạch đã thấy trên mạng (ARP). Chọn là MAC tự điền |
-| **Target MAC** | MAC máy cần đánh thức (gõ tay nếu không có trong danh sách) |
-| **Send magic packet** | Gửi packet ngay, mạch báo lại địa chỉ broadcast đã dùng |
+| **This name is for** + **Refresh** | Liệt kê máy mạch đã thấy trên mạng (ARP). Chọn là MAC tự điền |
+| **Name** | Đặt tên cho máy, ví dụ `desktop` |
+| **MAC** | Tự điền khi chọn ở trên. Chỉ gõ tay nếu máy không có trong danh sách |
+| **Save name** | Lưu tên + MAC vào flash |
+| **Wake now** | Gửi packet ngay, mạch báo lại địa chỉ broadcast đã dùng |
+| **My machines** | Danh sách đã đặt tên, kèm nút `set default` và `remove` |
 | **Bot token** | Dán token BotFather |
 | **Your chat id** | Số chat id của bạn |
 | **Save bot settings** | Lưu vào flash |
 | **Start bot / Stop bot** | Bật/tắt bot không cần vào menu |
+
+### Bạn không cần biết MAC
+
+Đây là điểm chính. Quy trình một lần:
+
+```
+1. WiFi → WebUI control → mở IP trên trình duyệt
+2. Wake on LAN → Refresh        (mạch tự tìm máy trên mạng của nó)
+3. Chọn máy trong ô "This name is for"   → MAC tự điền
+4. Gõ tên: desktop  → Save name
+5. Bấm "set default" cho máy hay dùng nhất
+```
+
+Xong. Từ đó trên Telegram chỉ cần:
+
+```
+/wake            ← đánh thức máy mặc định
+/wake desktop    ← đánh thức máy tên desktop
+/hosts           ← xem danh sách tên đã đặt
+```
+
+Tên chỉ dùng **chữ, số, gạch ngang, gạch dưới**, tối đa 20 ký tự. Tên giống MAC
+(ví dụ `aabbccddeeff`) bị từ chối — vì lúc đó bạn muốn dán MAC chứ không phải đặt tên.
+
+> **Máy đang ngủ có thể không hiện trong danh sách.** ARP chỉ biết máy nào mạch đã
+> nói chuyện. Cách xử lý: bật máy lên một lần (hoặc dùng nó trong ngày), rồi
+> Refresh lại. Tên đã lưu thì **không mất** — danh sách nằm trong flash.
 
 Vài điểm cố ý làm như vậy:
 
@@ -673,15 +703,21 @@ WiFi → LAN & HTTP → Telegram WoL
 
 | Lệnh | Việc |
 |---|---|
-| `/wake AA:BB:CC:DD:EE:FF` | gửi magic packet tới MAC đó |
-| `/status` | IP mạch, RSSI, RAM trống, uptime |
+| `/wake` | đánh thức máy mặc định |
+| `/wake <tên>` | đánh thức máy theo tên, ví dụ `/wake desktop` |
+| `/hosts` | danh sách máy đã đặt tên, dấu `>` là máy mặc định |
+| `/status` | IP mạch, RSSI, RAM trống, uptime, số máy đã lưu |
 | `/help` | danh sách lệnh |
 
-Lấy MAC của laptop (card Ethernet):
+`/wake AA:BB:CC:DD:EE:FF` vẫn chấp nhận nếu bạn đã quen, nhưng **không bắt buộc**:
+đặt tên một lần trong WebUI là xong. Lỗi thường gặp:
 
-```powershell
-ipconfig /all    # mục "Ethernet adapter", dòng Physical Address
-```
+| Bạn nhắn | Bot trả lời | Vì sao |
+|---|---|---|
+| `/wake` khi có 3 máy, chưa đặt mặc định | danh sách máy | Bot không đoán bừa |
+| `/wake khongtontai` | `No machine named ...` + danh sách | tên chưa lưu |
+| `chào bạn` (không có dấu `/`) | im lặng | bot chỉ nghe lệnh bắt đầu bằng `/` |
+| người lạ nhắn | `Not authorized. Your chat id: <số>` | không ra lệnh được, chỉ biết id của họ |
 
 ### 10.4 Ba hàng rào an toàn đã có trong code
 

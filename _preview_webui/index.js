@@ -3105,10 +3105,70 @@ async function uxPost(action, value) {
 }
 // Wake on LAN. The board sends the packet; the browser only asks. The bot token
 // is write-only: GET returns tokenLen, never the token itself.
+// Wake on LAN. The point of this panel is that the user never handles a MAC: a
+// machine is picked from what the board has seen, given a name, and from then on
+// Telegram works with the name. The bot token is write-only: GET returns its
+// length, never the value.
+let wolState = { saved: [], default: "" };
+
+function wolName(name) {
+  return (name || "").trim().toLowerCase().slice(0, 20);
+}
+
+function wolRenderSaved() {
+  const box = $("#wol-saved-list");
+  if (!box) return;
+  box.innerHTML = "";
+  if (!wolState.saved.length) {
+    box.textContent = "No machines saved yet. Pick a device below, name it, save.";
+    return;
+  }
+  wolState.saved.forEach((host) => {
+    // Reuse the shared list classes: .sl-item gives the row its flex layout and
+    // .sl-tag the small buttons. Inventing .wol-row left the row unstyled.
+    const row = document.createElement("div");
+    row.className = "sl-item";
+    const isDefault = host.name === wolState.default;
+    const label = document.createElement("span");
+    label.textContent = `${isDefault ? "> " : ""}${host.name}  ${host.mac}`;
+    const makeDefault = document.createElement("button");
+    makeDefault.type = "button";
+    makeDefault.className = isDefault ? "sl-tag ok" : "sl-tag";
+    makeDefault.textContent = isDefault ? "default" : "set default";
+    makeDefault.disabled = isDefault;
+    makeDefault.addEventListener("click", async () => {
+      try {
+        await wolPost("/wol/hosts", { action: "default", name: host.name });
+        await wolLoad();
+        // AFTER wolLoad(): it repaints the status line and would hide this.
+        $("#wol-status").textContent = `Bare /wake now wakes ${host.name}.`;
+      } catch (err) { $("#wol-status").textContent = `Not saved: ${err.message}`; }
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "sl-tag blk";
+    remove.textContent = "remove";
+    remove.addEventListener("click", async () => {
+      try {
+        await wolPost("/wol/hosts", { action: "delete", name: host.name });
+        await wolLoad();
+        $("#wol-status").textContent = `Removed ${host.name}.`;
+      } catch (err) { $("#wol-status").textContent = `Not removed: ${err.message}`; }
+    });
+    const buttons = document.createElement("span");
+    buttons.style.display = "flex";
+    buttons.style.gap = "6px";
+    buttons.append(makeDefault, remove);
+    row.append(label, buttons);
+    box.appendChild(row);
+  });
+}
+
 async function wolLoad() {
   const status = $("#wol-status");
   if (!status) return;
   try {
+    // One request covers both halves: bot state and the saved machine list.
     const data = JSON.parse(await requestGet("/wol/config"));
     const tokenField = $("#wol-token");
     if (tokenField) {
@@ -3120,8 +3180,8 @@ async function wolLoad() {
     if (chat && document.activeElement !== chat) chat.value = data.chatId || "";
     const botButton = $("#wol-bot");
     if (botButton) botButton.textContent = data.running ? "Stop bot" : "Start bot";
-    // Say what is actually true instead of "running"/"stopped" alone: the worker
-    // can be up but unable to reach Telegram, and that is the state users hit.
+    if (data.saved) wolState = { saved: data.saved, default: data.default || "" };
+    wolRenderSaved();
     const where = data.onWifi ? `board ${data.ip}` : "board not on Wi-Fi";
     status.textContent = data.running
       ? `Bot running (${data.state || "starting"}), ${where}.`
@@ -3131,24 +3191,24 @@ async function wolLoad() {
   }
 }
 
-async function wolHosts() {
-  const pick = $("#wol-pick");
+async function wolDevices() {
+  const pick = $("#wol-device");
   if (!pick) return;
   const status = $("#wol-status");
   try {
     const data = JSON.parse(await requestGet("/wol/hosts"));
-    const hosts = data.hosts || [];
+    const devices = data.hosts || [];
     pick.innerHTML = "";
     const blank = document.createElement("option");
     blank.value = "";
-    blank.textContent = hosts.length
-      ? `Pick one of ${hosts.length} known device(s)`
-      : "No devices seen yet - type a MAC below";
+    blank.textContent = devices.length
+      ? `Pick one of ${devices.length} device(s)`
+      : "No devices seen yet - wake the machine by hand once";
     pick.appendChild(blank);
-    hosts.forEach((host) => {
+    devices.forEach((host) => {
       const option = document.createElement("option");
       option.value = host.mac;
-      option.textContent = `${host.mac}  ${host.ip}`;
+      option.textContent = `${host.ip}  ${host.mac}`;
       pick.appendChild(option);
     });
   } catch (error) {
@@ -3214,14 +3274,36 @@ $("#ux-save")?.addEventListener("click", async () => {
 });
 // Wake on LAN controls. Both actions are explicit button presses; nothing is
 // sent on page load, so opening the dashboard cannot wake a machine.
-$("#wol-pick")?.addEventListener("change", () => {
-  const pick = $("#wol-pick"), mac = $("#wol-mac");
-  if (pick && mac && pick.value) mac.value = pick.value;
+$("#wol-device")?.addEventListener("change", () => {
+  const pick = $("#wol-device"), mac = $("#wol-mac"), name = $("#wol-name");
+  if (!pick || !mac) return;
+  if (pick.value) mac.value = pick.value;
+  // Focus the name box after the MAC is filled: the next thing the user must do
+  // is name the machine, and it saves them a tap.
+  if (name && !name.value) name.focus();
 });
 $("#wol-refresh")?.addEventListener("click", async () => {
   const button = $("#wol-refresh");
   button.disabled = true;
-  try { await wolHosts(); } finally { button.disabled = false; }
+  try { await wolDevices(); } finally { button.disabled = false; }
+});
+$("#wol-save-host")?.addEventListener("click", async () => {
+  const status = $("#wol-status"), button = $("#wol-save-host");
+  const name = wolName($("#wol-name")?.value);
+  const mac = ($("#wol-mac")?.value || "").trim();
+  if (!name) { status.textContent = "Give the machine a name first."; return; }
+  if (!mac) { status.textContent = "Pick a device or paste its MAC."; return; }
+  button.disabled = true;
+  status.textContent = "Saving...";
+  try {
+    const data = await wolPost("/wol/hosts", { name, mac });
+    if ($("#wol-name")) $("#wol-name").value = "";
+    await wolLoad();
+    // Set the message AFTER wolLoad(): it repaints the status line with the bot
+    // state, which used to wipe the confirmation the user needs to see.
+    status.textContent = `${data.msg || "Saved"}. On Telegram send /wake ${name}`;
+  } catch (err) { status.textContent = `Not saved: ${err.message}`; }
+  finally { button.disabled = false; }
 });
 $("#wol-bot")?.addEventListener("click", async () => {
   const status = $("#wol-status"), button = $("#wol-bot");

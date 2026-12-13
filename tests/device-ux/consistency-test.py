@@ -166,7 +166,7 @@ check(
 
 # (12) Both write endpoints need the session AND the same-origin header, exactly
 #      like /ux. Without the header any site could post to the board.
-for endpoint in ("/wol/config", "/wol/send", "/wol/bot"):
+for endpoint in ("/wol/config", "/wol/send", "/wol/bot", "/wol/hosts"):
     seg_start = wol_cpp.find('server->on("%s", HTTP_POST' % endpoint)
     seg = wol_cpp[seg_start:seg_start + 900] if seg_start >= 0 else ""
     check(
@@ -211,6 +211,22 @@ check(
     anon_open >= 0 and anon_close > anon_open
     and not (anon_open < wol_src.find("std::vector<WolHost> arpHosts()") < anon_close),
     "arpHosts() has no external linkage; the link step fails",
+)
+
+# (20) Naming a machine must be the only thing the user has to do: the bot may
+#      not fall back to "send me a MAC" in its help text, and a bare /wake must be
+#      handled. Both are checked against the actual strings so the promise cannot
+#      quietly regress into the old workflow.
+wol_bot = read("src/modules/wol/telegram_wol.cpp")
+check(
+    "(20) /wake takes a machine name, not a MAC",
+    "/wake <name>" in wol_bot and "/wake <mac>" not in wol_bot,
+    "help text still asks for a MAC",
+)
+check(
+    "(21) bare /wake is resolved, not rejected",
+    "count == 1" in wol_bot and "wolDefaultHost" in wol_bot,
+    "a bare /wake has no path to a machine",
 )
 
 # (16) A running bot must die with the radio: otherwise it polls "waiting wifi"
