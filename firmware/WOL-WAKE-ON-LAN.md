@@ -512,3 +512,90 @@ qua mạng [24](https://windowsforum.com/news/how-to-set-up-wake-on-lan-in-windo
    không bật được từ xa" — đó là giới hạn phần cứng, không phải giới hạn firmware.
 5. Nếu bạn chấp nhận **để laptop Sleep thay vì Shutdown**, mọi thứ dễ hơn rất
    nhiều và WoL gần như chắc chắn chạy.
+
+---
+
+## 9. Trường hợp cụ thể: Dell Inspiron 7467
+
+Máy này **rất thuận lợi cho WoL** — khác với đa số laptop mỏng hiện nay.
+
+| Yếu tố | Inspiron 7467 | Ý nghĩa |
+|---|---|---|
+| Cổng mạng | **Có RJ-45 Gigabit (10/100/1000)** | WoL cần đúng cái này, không cần dongle |
+| Khe Wi-Fi | M.2, Wi-Fi 5 (802.11ac) + BT 4.2 | Có thể có WoWLAN, nhưng LAN chắc hơn |
+| Thời điểm | 2017, Kaby Lake, HM175 | BIOS kiểu Dell cổ điển, **có** mục Power Management đầy đủ |
+| USB | 1× USB 3.0 **PowerShare**, 2× USB 3.0 | Cổng PowerShare là cổng có điện khi tắt máy |
+| Sạc | 90 W, jack DC tròn | Cắt/cấp lại sạc bằng relay là khả thi |
+
+### Bật WoL trên máy này — 3 bước
+
+**Bước 1 — BIOS (F2 lúc khởi động):**
+
+```
+F2 → Power Management
+     ├── Wake on LAN/WLAN      → LAN Only      (hoặc "LAN or WLAN")
+     └── Deep Sleep Control    → Disabled      ← BẮT BUỘC
+```
+Dell ghi rõ: **Deep Sleep Control = S5/Enabled sẽ tắt hoàn toàn card mạng**, khi đó
+WoL không bao giờ chạy. Đây là lỗi số 1 khiến WoL "không hoạt động" trên Dell
+[2](https://www.dell.com/support/kbdoc/en-hn/000175283/how-to-setup-wake-on-lan-wol-on-your-dell-system).
+
+Nếu BIOS có `USB PowerShare`: bật nó **chỉ khi** bạn muốn cổng USB còn điện —
+nhưng như mục 8.2 đã nói, **nó không giúp bật máy**.
+
+**Bước 2 — Windows (Device Manager):**
+
+```
+Network adapters → card LAN (Realtek/Intel) → Properties
+  Power Management: ☑ Allow this device to wake the computer
+                    ☑ Only allow a magic packet to wake the computer
+  Advanced:         Wake on Magic Packet      = Enabled
+                    Shutdown Wake-On-LAN      = Enabled   (nếu có, thường Realtek)
+                    Energy Efficient Ethernet = Disabled  (nếu có)
+```
+
+**Bước 3 — tắt Fast Startup** (nguyên nhân phổ biến nhất của "ngủ thì bật được,
+tắt thì không"):
+
+```
+Control Panel → Power Options → Choose what the power buttons do
+  → Change settings that are currently unavailable
+  → BỎ chọn "Turn on fast startup (recommended)"
+```
+
+### Kiểm chứng trên máy này
+
+```powershell
+powercfg /a            # có "Standby (S3)" nghĩa là sleep cổ điển -> WoL tốt
+powercfg /devicequery wake_armed    # tên card LAN phải xuất hiện
+ipconfig /all          # ghi lại Physical Address của card Ethernet
+```
+
+Phép thử không cần phần mềm: **tắt máy, nhìn đèn cạnh cổng mạng**. Còn sáng =
+card còn điện = WoL sẽ chạy. Tắt = Deep Sleep đang bật hoặc BIOS không giữ điện.
+
+### Dùng mạch để đánh thức máy này
+
+```
+WiFi → LAN & HTTP → Wake on LAN
+   ├── Pick from LAN scan     ← đọc bảng ARP, chọn máy theo MAC
+   └── Enter MAC manually     ← gõ tay AA:BB:CC:DD:EE:FF
+```
+
+Mạch **không cần cắm vào laptop**. Chỉ cần cùng mạng LAN với laptop (cùng router).
+Chọn `Pick from LAN scan` thì danh sách lấy từ **bảng ARP thật** của mạch — tức
+những máy mạch đã thấy trong mạng.
+
+### Giới hạn phải biết trước
+
+| Tình huống | WoL có đánh thức được? |
+|---|---|
+| Laptop đang **Sleep** (S3), cắm sạc | ✅ gần như chắc chắn — Dell hỗ trợ WoL từ S3/S4/S5 |
+| Laptop **tắt hẳn** (S5) + Fast Startup đã tắt + Deep Sleep = Disabled | ✅ thường được, chính BIOS Dell giữ điện card |
+| Laptop **chạy pin** | ❌ Dell nói rõ: WoL bị tắt khi chạy pin, **phải cắm sạc** |
+| Laptop đang **Hibernate** (S4) | ⚠️ tuỳ driver; thử thực tế |
+| Mạng dùng **Wi-Fi** thay vì cáp | ⚠️ cần WoWLAN; kém tin cậy hơn nhiều |
+
+Điểm cuối quan trọng: **cắm cáp mạng vào laptop** khi muốn WoL. Máy có cổng
+RJ-45 sẵn, đây là lợi thế lớn so với laptop phải dùng dongle USB-C (dongle
+thường mất điện khi máy tắt → WoL chết).
