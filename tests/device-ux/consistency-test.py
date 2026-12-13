@@ -200,6 +200,19 @@ for match in re.finditer(r'server->on\("([^"]+)",\s*HTTP_GET,\s*\[\]\(AsyncWebSe
             "GET handler uses the token value",
         )
 
+# (19) A function declared in a header must be defined OUTSIDE the anonymous
+#      namespace, or it compiles but fails at link time with "undefined
+#      reference" - exactly how wol::arpHosts() broke the release build.
+wol_src = read("src/modules/wol/wol.cpp")
+anon_open = wol_src.find("namespace {\n")
+anon_close = wol_src.find("} // namespace\n", anon_open)
+check(
+    "(19) public WoL helpers are not defined inside the anonymous namespace",
+    anon_open >= 0 and anon_close > anon_open
+    and not (anon_open < wol_src.find("std::vector<WolHost> arpHosts()") < anon_close),
+    "arpHosts() has no external linkage; the link step fails",
+)
+
 # (16) A running bot must die with the radio: otherwise it polls "waiting wifi"
 #      forever with nothing on screen able to stop it.
 wol_common = read("src/core/wifi/wifi_common.cpp")

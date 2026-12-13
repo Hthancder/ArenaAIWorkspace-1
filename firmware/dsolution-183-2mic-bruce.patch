@@ -42847,10 +42847,10 @@ index 0000000..fa424f7
 +#endif
 diff --git a/src/modules/wol/wol.cpp b/src/modules/wol/wol.cpp
 new file mode 100644
-index 0000000..c0011de
+index 0000000..0ad090b
 --- /dev/null
 +++ b/src/modules/wol/wol.cpp
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,233 @@
 +#include "wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -43039,6 +43039,7 @@ index 0000000..c0011de
 +    addOptionToMainMenu();
 +    loopOptions(hostOptions, MENU_TYPE_SUBMENU, "Pick host");
 +}
++} // namespace
 +
 +std::vector<WolHost> arpHosts() {
 +    std::vector<WolHost> found;
@@ -43069,8 +43070,6 @@ index 0000000..c0011de
 +    }
 +    return found;
 +}
-+
-+} // namespace
 +
 +void wolMenu() {
 +    options = {
