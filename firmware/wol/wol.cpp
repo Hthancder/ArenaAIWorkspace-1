@@ -3,6 +3,7 @@
 
 #include "core/display.h"
 #include "core/mykeyboard.h"
+#include "core/utils.h" // addOptionToMainMenu()
 #include "core/wifi/wifi_common.h"
 #include "lwip/etharp.h"
 #include "lwip/netif.h"

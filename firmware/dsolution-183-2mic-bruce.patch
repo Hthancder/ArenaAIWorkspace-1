@@ -41821,15 +41821,16 @@ index 327074a..8cf95db 100644
                      tft.setTextColor(bruceConfig.priColor,bruceConfig.bgColor);
 diff --git a/src/modules/wol/wol.cpp b/src/modules/wol/wol.cpp
 new file mode 100644
-index 0000000..4d9b07c
+index 0000000..bd4f3e6
 --- /dev/null
 +++ b/src/modules/wol/wol.cpp
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,238 @@
 +#include "wol.h"
 +#if !defined(LITE_VERSION)
 +
 +#include "core/display.h"
 +#include "core/mykeyboard.h"
++#include "core/utils.h" // addOptionToMainMenu()
 +#include "core/wifi/wifi_common.h"
 +#include "lwip/etharp.h"
 +#include "lwip/netif.h"
