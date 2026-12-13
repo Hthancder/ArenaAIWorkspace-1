@@ -19894,7 +19894,7 @@ index 0000000..a28c8b5
 +
 +#endif
 diff --git a/src/core/wifi/webInterface.cpp b/src/core/wifi/webInterface.cpp
-index a8679bd..da53804 100644
+index a8679bd..99b89b9 100644
 --- a/src/core/wifi/webInterface.cpp
 +++ b/src/core/wifi/webInterface.cpp
 @@ -1,19 +1,53 @@
@@ -23125,7 +23125,7 @@ index a8679bd..da53804 100644
 +            if(path.isEmpty()){ request->send(400,"application/json","{\"ok\":false,\"msg\":\"Missing path\"}"); return; }
 +            // allow short name -> map to /portal_templates/
 +            if(!path.startsWith("/")) path="/portal_templates/"+path;
-+            bool ok=false; if(LittleFS.exists(path)) ok=LittleFS.remove(path); else if(SD.begin()&&SD.exists(path)) ok=SD.remove(path);
++            bool ok=false; if(LittleFS.exists(path)) ok=LittleFS.remove(path); else if(setupSdCard()&&SD.exists(path)) ok=SD.remove(path);
 +            String _activeChk=EvilPortal::portalTemplateActivePath(); if(_activeChk==path) EvilPortal::portalTemplateSetActive("");
 +            // helper: check active
 +            request->send(ok?200:404,"application/json", ok?"{\"ok\":true,\"msg\":\"Deleted\"}":"{\"ok\":false,\"msg\":\"Not found\"}");
@@ -23133,7 +23133,7 @@ index a8679bd..da53804 100644
 +            String path=request->hasArg("path")?request->arg("path"):request->arg("name"); path.trim();
 +            if(path.isEmpty()){ request->send(400,"application/json","{\"ok\":false,\"msg\":\"Missing path\"}"); return; }
 +            if(!path.startsWith("/")) path="/portal_templates/"+path;
-+            if(!LittleFS.exists(path) && !(SD.begin()&&SD.exists(path))){ request->send(404,"application/json","{\"ok\":false,\"msg\":\"Template not found\"}"); return; }
++            if(!LittleFS.exists(path) && !(setupSdCard()&&SD.exists(path))){ request->send(404,"application/json","{\"ok\":false,\"msg\":\"Template not found\"}"); return; }
 +            EvilPortal::portalTemplateSetActive(path);
 +            request->send(200,"application/json","{\"ok\":true,\"msg\":\"Active: "+jsonEscape(path)+"\",\"active\":\""+jsonEscape(path)+"\"}");
 +        } else if(act=="clearactive"){
@@ -23143,7 +23143,7 @@ index a8679bd..da53804 100644
 +            String path=request->hasArg("path")?request->arg("path"):request->arg("name"); path.trim();
 +            if(!path.startsWith("/")) path="/portal_templates/"+path;
 +            fs::FS *fs=&LittleFS; String usePath=path;
-+            if(!LittleFS.exists(path)){ if(SD.begin()&&SD.exists(path)){ fs=&SD; } else { request->send(404,"application/json","{\"ok\":false,\"msg\":\"Not found\"}"); return; } }
++            if(!LittleFS.exists(path)){ if(setupSdCard()&&SD.exists(path)){ fs=&SD; } else { request->send(404,"application/json","{\"ok\":false,\"msg\":\"Not found\"}"); return; } }
 +            File f=fs->open(usePath, FILE_READ); if(!f){ request->send(500,"application/json","{\"ok\":false,\"msg\":\"Open failed\"}"); return; }
 +            String content=f.readString(); f.close();
 +            // limit
@@ -33640,7 +33640,7 @@ index 353b864..006bee3 100644
  
  #endif
 diff --git a/src/modules/wifi/evil_portal.cpp b/src/modules/wifi/evil_portal.cpp
-index 59ed80e..38b1548 100644
+index 59ed80e..6464fbd 100644
 --- a/src/modules/wifi/evil_portal.cpp
 +++ b/src/modules/wifi/evil_portal.cpp
 @@ -8,12 +8,34 @@
@@ -33980,7 +33980,7 @@ index 59ed80e..38b1548 100644
 +    }
 +}
 +String EvilPortal::portalTemplateListJson(){ portalTemplatesEnsureSeeded(); String r="["; bool first=true; auto addDir=[&](fs::FS &fs, const String &base){ File d=fs.open(base); if(!d||!d.isDirectory()) return; File f=d.openNextFile(); while(f){ String full=String(f.name()); String n=full; int s=n.lastIndexOf("/"); if(s>=0) n=n.substring(s+1); if(!f.isDirectory()){ String low=n; low.toLowerCase(); if(low.endsWith(".html")||low.endsWith(".htm")){ if(!first) r+=","; first=false; // detect AP comment
-+ String ap=""; if(f.size()<200000){ File rf=fs.open(full, FILE_READ); if(rf){ String firstLine=rf.readStringUntil('\n'); rf.close(); int a=firstLine.indexOf("<!-- AP=\""); if(a!=-1){ int b=firstLine.indexOf("\" -->", a); if(b!=-1) ap=firstLine.substring(a+9,b);} } } r+="{\"name\":\""+n+"\",\"path\":\""+full+"\",\"fs\":\""+( &fs==&SD?"SD":"LittleFS")+"\",\"size\":"+String((long)f.size())+",\"ap\":\""+ap+"\"}"; } } f=d.openNextFile(); } }; addDir(LittleFS, "/portal_templates"); addDir(LittleFS, "/"); if(SD.begin()){ addDir(SD, "/portal_templates"); } r+="]"; return r; }
++ String ap=""; if(f.size()<200000){ File rf=fs.open(full, FILE_READ); if(rf){ String firstLine=rf.readStringUntil('\n'); rf.close(); int a=firstLine.indexOf("<!-- AP=\""); if(a!=-1){ int b=firstLine.indexOf("\" -->", a); if(b!=-1) ap=firstLine.substring(a+9,b);} } } r+="{\"name\":\""+n+"\",\"path\":\""+full+"\",\"fs\":\""+( &fs==&SD?"SD":"LittleFS")+"\",\"size\":"+String((long)f.size())+",\"ap\":\""+ap+"\"}"; } } f=d.openNextFile(); } }; addDir(LittleFS, "/portal_templates"); addDir(LittleFS, "/"); if(setupSdCard()){ addDir(SD, "/portal_templates"); } r+="]"; return r; }
  bool EvilPortal::loadCustomHtmlFromPath(const String &path) {
      if (path.isEmpty()) return false;
      if (!getFsStorage(fsHtmlFile) || !fsHtmlFile->exists(path)) return false;

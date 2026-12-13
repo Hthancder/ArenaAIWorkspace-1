@@ -383,6 +383,24 @@ check(
     "configSaveTask can write LittleFS while Update() writes the app image",
 )
 
+# (27) No route may call SD.begin() directly.
+#
+# SD.begin() with no arguments uses the board's default SPI pins. On this board
+# SDCARD_CS/SCK/MISO/MOSI are all -1 (no SD slot), so it attempts a mount that
+# cannot succeed and blocks the AsyncTCP task while the browser waits. The
+# portal/studio routes did this on every page load -- /portal/templates is
+# requested as soon as the dashboard opens -- which is the reported "the board
+# freezes the moment I open the WebUI". setupSdCard() checks the pins first and
+# returns immediately when there is no card.
+for rel in ["src/core/wifi/webInterface.cpp", "src/modules/wifi/evil_portal.cpp"]:
+    txt = read(rel)
+    bare = [
+        (i, line.strip())
+        for i, line in enumerate(txt.splitlines(), 1)
+        if re.search(r"\bSD\.begin\s*\(\s*\)", line.split("//")[0])
+    ]
+    check(f"(27) {rel} must not call SD.begin() directly", not bare, str(bare[:3]))
+
 print("UI/UX consistency checks passed")
 
 if fails:
