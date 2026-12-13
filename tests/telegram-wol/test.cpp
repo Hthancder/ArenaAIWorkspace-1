@@ -1,0 +1,57 @@
+#include "stubs.h"
+#include <cassert>
+#include <iostream>
+#include <string>
+#include <vector>
+// Nguyên mẫu công khai trong bản thật được khai báo ở header; bài test khai báo
+// trực tiếp để tránh phụ thuộc Arduino.
+void parseCommand(const char *text, char *out, size_t outSize);
+bool extractMacArgument(const char *text, char *out, size_t outSize);
+bool isAllowedChat(const char *configuredChatId, int64_t incomingChatId);
+#include "logic.inc"
+
+int main() {
+    char buf[32];
+
+    // 1) Bắt đúng tên lệnh, có và không có @BotName, chữ hoa
+    parseCommand("/wake AA:BB:CC:DD:EE:FF", buf, sizeof(buf));  assert(strcmp(buf,"wake")==0);
+    parseCommand("/wake@MyWolBot AA:BB", buf, sizeof(buf));     assert(strcmp(buf,"wake")==0);
+    parseCommand("/WAKE", buf, sizeof(buf));                     assert(strcmp(buf,"wake")==0);
+    parseCommand("/help", buf, sizeof(buf));                     assert(strcmp(buf,"help")==0);
+    parseCommand("hello", buf, sizeof(buf));                     assert(buf[0]=='\0');
+    parseCommand("", buf, sizeof(buf));                          assert(buf[0]=='\0');
+    parseCommand(nullptr, buf, sizeof(buf));                     assert(buf[0]=='\0');
+    parseCommand("   /status", buf, sizeof(buf));                assert(strcmp(buf,"status")==0);
+    std::cout << "parseCommand: 8 ca OK\n";
+
+    // 2) Tên lệnh quá dài phải bị cắt an toàn, không tràn buffer
+    char tiny[4];
+    parseCommand("/verylongcommandname", tiny, sizeof(tiny));
+    assert(strlen(tiny) == 3);
+    std::cout << "parseCommand: cat an toan (3 ky tu) OK\n";
+
+    // 3) Lấy MAC: đúng lệnh, có @Bot, và không lấy sai khi lệnh không có MAC
+    assert(extractMacArgument("/wake AA:BB:CC:DD:EE:FF", buf, sizeof(buf)));
+    assert(strcmp(buf,"AA:BB:CC:DD:EE:FF")==0);
+    assert(extractMacArgument("/wake@MyWolBot aabbccddeeff", buf, sizeof(buf)));
+    assert(strcmp(buf,"aabbccddeeff")==0);
+    assert(extractMacArgument("/wake   11-22-33-44-55-66   ", buf, sizeof(buf)));
+    assert(strcmp(buf,"11-22-33-44-55-66")==0);
+    assert(!extractMacArgument("/wake", buf, sizeof(buf)));          // thiếu tham số
+    assert(!extractMacArgument("/help", buf, sizeof(buf)));
+    std::cout << "extractMacArgument: 6 ca OK\n";
+
+    // 4) Lọc chat id: chỉ đúng chủ bot. Đây là hàng rào an toàn chính.
+    assert(isAllowedChat("123456789", 123456789));
+    assert(!isAllowedChat("123456789", 123456788));
+    assert(!isAllowedChat("123456789", 0));
+    assert(!isAllowedChat("", 123456789));         // chưa cấu hình => từ chối hết
+    assert(!isAllowedChat(nullptr, 123456789));
+    // id âm (group chat) phải so sánh được
+    assert(isAllowedChat("-1009876543210", -1009876543210LL));
+    assert(!isAllowedChat("-1009876543210", 1009876543210LL));
+    std::cout << "isAllowedChat: 7 ca OK (ke ca group id am)\n";
+
+    std::cout << "ALL TELEGRAM TESTS PASSED\n";
+    return 0;
+}
