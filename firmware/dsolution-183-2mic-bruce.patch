@@ -2758,10 +2758,10 @@ index bda7b42..0bbd995 100644
 +.monitor-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
 +#mon-last { font-size:11px; }
 diff --git a/embedded_resources/web_interface/index.html b/embedded_resources/web_interface/index.html
-index 5290300..0c26997 100644
+index 5290300..00d8f4c 100644
 --- a/embedded_resources/web_interface/index.html
 +++ b/embedded_resources/web_interface/index.html
-@@ -1,700 +1,1284 @@
+@@ -1,700 +1,1290 @@
  <!doctype html>
  <html lang="en">
 -  <head>
@@ -2893,13 +2893,18 @@ index 5290300..0c26997 100644
 +          </div>
 +          <div class="ux-settings" aria-label="Wake on LAN">
 +            <h4>Wake on LAN</h4>
++            <label for="wol-pick">Known device</label>
++            <div class="sl-row">
++              <select id="wol-pick"><option value="">Type a MAC below, or refresh the list</option></select>
++              <button type="button" class="btn-action" id="wol-refresh">Refresh</button>
++            </div>
 +            <label for="wol-mac">Target MAC</label>
 +            <input id="wol-mac" type="text" inputmode="text" autocomplete="off"
 +                   placeholder="AA:BB:CC:DD:EE:FF" maxlength="17" />
 +            <div class="sl-row">
 +              <button type="button" class="btn-action" id="wol-send">Send magic packet</button>
 +            </div>
-+            <small>Use the MAC of the <b>wired</b> adapter (ipconfig /all). A magic packet cannot cross a router, so this only reaches devices on the board's own network.</small>
++            <small>The list shows devices the board has talked to (ARP). Stale entries are normal: a MAC that is listed may already be offline, and a machine that is asleep may not be listed at all. Use the MAC of the card that stays powered - on a laptop that is usually the <b>Wi-Fi</b> adapter, not Ethernet. A magic packet cannot cross a router, so this only reaches the board's own network.</small>
 +
 +            <h4>Telegram bot</h4>
 +            <label for="wol-token">Bot token</label>
@@ -2910,8 +2915,9 @@ index 5290300..0c26997 100644
 +                   placeholder="e.g. 987654321" maxlength="20" />
 +            <div class="sl-row">
 +              <button type="button" class="btn-action" id="wol-save">Save bot settings</button>
++              <button type="button" class="btn-action" id="wol-bot">Start bot</button>
 +            </div>
-+            <small>Send <code>/id</code> to the bot from your phone to learn your chat id; it answers every stranger with their own id and refuses to act for them. The token is stored on the board and never sent back to the browser. Start the bot from the device menu: WiFi -&gt; LAN &amp; HTTP -&gt; Telegram WoL.</small>
++            <small>Message the bot from your phone and it replies with your chat id even before you save one; paste that number above. The token is stored on the board and never sent back to the browser, so leaving the field blank keeps the current one. Saving a new token reaches a running bot without a restart.</small>
 +            <div id="wol-status" role="status" aria-live="polite">Loading...</div>
 +          </div>
 +          <div id="dash-action-status" class="ota-status hidden"></div>
@@ -3915,13 +3921,13 @@ index 5290300..0c26997 100644
 +              <div class="bm-status">
 +                <span id="bm-owner-pill" class="bm-pill">DSolution</span>
 +                <span class="bm-bat">98%</span>
-               </div>
++              </div>
 +              <div class="bm-center">
 +                <div class="bm-fin"></div>
 +                <div id="bm-title" class="bm-title">DSolution</div>
 +                <div id="bm-sub" class="bm-sub">ESP32-S3 SEC LAB</div>
 +                <div class="bm-bar"><i></i></div>
-+              </div>
+               </div>
 +              <div class="bm-foot">v1.14 &bull; <span id="bm-mdns">http://bruce.local</span></div>
              </div>
 -            <div class="p-bot">
@@ -4009,7 +4015,7 @@ index 5290300..0c26997 100644
 +              <div class="field">
 +                <label for="pers-mdns">mDNS Hostname (.local)</label>
 +                <input type="text" id="pers-mdns" maxlength="24" placeholder="bruce" />
-               </div>
++              </div>
 +              <div class="field">
 +                <span>LCD brightness is managed in Dashboard → Quick Controls.</span>
 +                <button type="button" class="btn-action" onclick="switchTab('dashboard')">Open display controls</button>
@@ -4017,7 +4023,7 @@ index 5290300..0c26997 100644
 +              <div class="field">
 +                <label for="pers-apssid">AP Hotspot SSID</label>
 +                <input type="text" id="pers-apssid" maxlength="32" placeholder="BruceNet" />
-+              </div>
+               </div>
 +              <div class="field">
 +                <label for="pers-appwd">AP Password (8+ chars or blank)</label>
 +                <input type="text" id="pers-appwd" maxlength="63" placeholder="brucenet" />
@@ -4027,7 +4033,7 @@ index 5290300..0c26997 100644
 +              <label for="pers-style">Main menu layout &amp; WebUI style</label>
 +              <select id="pers-style"><option value="0">Carousel · rounded</option><option value="1">Grid · technical</option></select>
 +              <small>Same setting as Config → Display &amp; UI → Menu Layout. Custom JSON theme images apply to the device only.</small>
-+            </div>
+             </div>
 +            <div class="color-grid">
 +              <label class="color-box">
 +                <span>Primary</span>
@@ -4041,7 +4047,7 @@ index 5290300..0c26997 100644
 +                <span>Background</span>
 +                <input type="color" id="pers-bg" value="#070d12" />
 +              </label>
-             </div>
++            </div>
 +            <div class="pers-actions">
 +              <button type="button" class="btn-action btn-default" id="btn-save-pers">Apply &amp; Save to Flash</button>
 +              <button type="button" class="btn-action" id="btn-reload-pers">Reset Form</button>
@@ -4164,15 +4170,15 @@ index 5290300..0c26997 100644
 +        <div>
 +          <strong>DSolution 1.83″ SecLab Center</strong>
 +          <small class="muted-sm">NAPT, PMKID/CSA, Portal-NAPT, LAN Audit, Responder+, HTTP Inspector, HID LED Link, BLE Audit &amp; USB Vault — mở nhóm khi cần</small>
++        </div>
++        <div class="seclab-bar-actions">
++          <button type="button" class="btn-action" id="sl-refresh">Refresh Now</button>
++          <button type="button" class="btn-action btn-danger" data-sl-action="stop_all" data-sl-confirm="Stop all stoppable SecLab+ tools? An in-progress pairing audit will finish on its own.">Stop All</button>
          </div>
 -        <div class="dialog-body">
 -          <div class="editor-container">
 -            <div class="line-numbers"></div>
 -            <textarea class="file-content" style="resize: none"></textarea>
-+        <div class="seclab-bar-actions">
-+          <button type="button" class="btn-action" id="sl-refresh">Refresh Now</button>
-+          <button type="button" class="btn-action btn-danger" data-sl-action="stop_all" data-sl-confirm="Stop all stoppable SecLab+ tools? An in-progress pairing audit will finish on its own.">Stop All</button>
-+        </div>
 +      </div>
 +
 +      <!-- Sub-tabs inside SecLab -->
@@ -4216,12 +4222,15 @@ index 5290300..0c26997 100644
 +            <div class="kv-item"><span>Proxy / Redaction</span><b id="sl-plus-network">--</b></div>
 +            <div class="kv-item"><span>Pair Mode / CSA Defaults</span><b id="sl-plus-settings">--</b></div>
 +            <div class="kv-item"><span>Build / OS / LED Timeout</span><b id="sl-plus-active">--</b></div>
-           </div>
++          </div>
 +          <div class="sl-row sl-mt">
 +            <span id="sl-plus-badge" class="sl-badge">READY</span>
 +            <small class="muted-sm">Dừng nhanh: <em>Stop All</em> không hủy pairing audit đang chạy.</small>
-+          </div>
-+        </div>
+           </div>
+         </div>
+-        <div class="dialog-footer">
+-          <button class="btn-action act-save-edit-file" title="CTRL + S">
+-            Save
 +
 +        <div class="sl-row sl-mt">
 +          <button type="button" class="btn-action" onclick="openFileInEditor('LittleFS','/pmkid/all.hc22000')">PMKID Hash</button>
@@ -4229,10 +4238,7 @@ index 5290300..0c26997 100644
 +          <button type="button" class="btn-action" onclick="openFileInEditor('LittleFS','/napt_http_findings.json')">HTTP Findings</button>
 +          <button type="button" class="btn-action" onclick="openFileInEditor('LittleFS','/led_link/exfil.txt')">LED Exfil</button>
 +          <button type="button" class="btn-action" onclick="openFileInEditor('LittleFS','/ble_security_audit.json')">GATT Audit</button>
-         </div>
--        <div class="dialog-footer">
--          <button class="btn-action act-save-edit-file" title="CTRL + S">
--            Save
++        </div>
 +        <strong class="sl-sub sl-mt">Live SecLab+ Feed</strong>
 +        <div id="sl-plus-feed" class="sl-scroll sl-mt"></div>
 +      </div>
@@ -4495,7 +4501,9 @@ index 5290300..0c26997 100644
 +            <svg viewBox="0 0 24 24" fill="none">
 +              <path d="M7 5v14l11-7-11-7Z" fill="currentColor"/>
 +            </svg>
-+          </button>
+           </button>
+-          <button class="btn-action act-run-edit-file" title="ALT + ENTER">
+-            Run
 +          <a class="icon-action act-download" title="Download">
 +            <svg viewBox="0 0 24 24" fill="none">
 +              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -4505,9 +4513,7 @@ index 5290300..0c26997 100644
 +            <svg viewBox="0 0 24 24" fill="none">
 +              <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 +            </svg>
-           </button>
--          <button class="btn-action act-run-edit-file" title="ALT + ENTER">
--            Run
++          </button>
 +          <button class="icon-action act-delete" title="Delete">
 +            <svg viewBox="0 0 24 24" fill="none">
 +              <path d="M3 6h18M8 6V4h8v2m-9 0v14a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M10 11v6m4-6v6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -4536,8 +4542,8 @@ index 5290300..0c26997 100644
 +        <div style="display:flex;gap:6px;align-items:center">
 +          <button type="button" class="btn-action" onclick="openWifiModal()" style="padding:3px 8px;font-size:11px">LAN WiFi</button>
 +          <a class="btn-action" href="/ota" target="_blank" style="padding:3px 8px;font-size:11px">Standalone Page</a>
-+        </div>
-+      </div>
+         </div>
+       </div>
 +      <div class="dialog-body">
 +        <p style="font-size:12px;color:var(--muted);margin-bottom:6px">
 +          Active: <b id="ota-cur-slot" style="color:var(--color)">--</b> &bull;
@@ -4554,8 +4560,8 @@ index 5290300..0c26997 100644
 +        <div id="ota-prog" class="ota-prog hidden">
 +          <div class="ota-bar-bg"><div id="ota-bar-fill" class="ota-bar-fill"></div></div>
 +          <div class="ota-prog-txt"><span id="ota-prog-msg">Uploading...</span><span id="ota-prog-pct">0%</span></div>
-         </div>
-       </div>
++        </div>
++      </div>
 +      <div class="dialog-footer">
 +        <button id="ota-cancel-btn" class="btn-action btn-danger hidden">Cancel</button>
 +        <button id="ota-start-btn" class="btn-action btn-default" disabled>Flash OTA Firmware</button>
@@ -4682,7 +4688,7 @@ index 5290300..0c26997 100644
 +</body>
  </html>
 diff --git a/embedded_resources/web_interface/index.js b/embedded_resources/web_interface/index.js
-index fd61602..ffd2681 100644
+index fd61602..6aa5d86 100644
 --- a/embedded_resources/web_interface/index.js
 +++ b/embedded_resources/web_interface/index.js
 @@ -6,20 +6,17 @@ const T = {
@@ -6874,7 +6880,7 @@ index fd61602..ffd2681 100644
      return;
    }
  
-@@ -1062,662 +1640,1751 @@ $(".container").addEventListener("click", async (e) => {
+@@ -1062,662 +1640,1802 @@ $(".container").addEventListener("click", async (e) => {
    if (actPlay) {
      e.preventDefault();
      let cmd = actPlay.getAttribute("data-cmd");
@@ -8496,7 +8502,7 @@ index fd61602..ffd2681 100644
 +    if ($("#sl-sonar-badge")) {
 +      $("#sl-sonar-badge").textContent = sn.armed ? (sn.alarm ? "ALERT!" : "ARMED") : "IDLE";
 +      $("#sl-sonar-badge").className = "sl-badge " + (sn.alarm ? "alert" : (sn.armed ? "on" : ""));
-+    }
+     }
 +    if ($("#sl-sonar-cfg")) $("#sl-sonar-cfg").textContent = sn.carrierHz ? `${sn.carrierHz} Hz / ${sn.sens || "-"}` : "Not run yet";
 +    if ($("#sl-sonar-act")) $("#sl-sonar-act").textContent = sn.action || "--";
 +    if ($("#sl-sonar-pk")) $("#sl-sonar-pk").textContent = `${sn.peak || 0}%`;
@@ -8562,7 +8568,7 @@ index fd61602..ffd2681 100644
 +      $("#sl-ble-profs").innerHTML = (bg.profiles || []).map((gp) =>
 +        `<div class="sl-item"><span>${slEsc(gp.name)} <small class="muted-sm">${slEsc(gp.addr)}</small></span><button type="button" class="sl-tag" data-sl-open-file="${slEsc(gp.path)}">${gp.services}S/${gp.chars}C</button></div>`
 +      ).join("") || `<div class="sl-item muted-sm">No saved GATT profiles in /ble_gatt</div>`;
-     }
++    }
 +
 +    // SecLab+ 1A-4B control center
 +    const plus = d.plus || {};
@@ -8661,10 +8667,7 @@ index fd61602..ffd2681 100644
 +  await requestGet("/file", { fs: "LittleFS", action: "delete", name: path });
 +  refreshSecLab();
 +}
- 
--  // Validate and fallback to defaults if needed
--  if (!initialDrive) {
--    initialDrive = sdCardAvailable ? "SD" : "LittleFS";
++
 +function slDelegatedAction(containerId, selector, handler) {
 +  const root = $(containerId);
 +  if (!root) return;
@@ -8697,9 +8700,7 @@ index fd61602..ffd2681 100644
 +  if (ssid) {
 +    p.ssid = ssid;
 +    p.pwd = pwd;
-   }
--  if (!initialPath) {
--    initialPath = "/";
++  }
 +  naptPost(p);
 +});
 +$("#sl-napt-stop")?.addEventListener("click", () => naptPost({ action: "stop" }));
@@ -8721,7 +8722,10 @@ index fd61602..ffd2681 100644
 +  inp.value = "";
 +  naptPost({ action: "block", domain: dom });
 +});
-+
+ 
+-  // Validate and fallback to defaults if needed
+-  if (!initialDrive) {
+-    initialDrive = sdCardAvailable ? "SD" : "LittleFS";
 +$("#sl-vault-up")?.addEventListener("change", async function () {
 +  if (!this.files.length) return;
 +  const msg = $("#sl-vault-msg");
@@ -8755,9 +8759,10 @@ index fd61602..ffd2681 100644
 +    this.value = "";
 +    refreshSecLab();
    }
+-  if (!initialPath) {
+-    initialPath = "/";
 +});
- 
--  await fetchFiles(initialDrive, initialPath);
++
 +$("#sl-vault-newtxt")?.addEventListener("click", async () => {
 +  let nm = prompt("Payload filename in /usb_vault (e.g. demo.txt):", "payload.txt");
 +  if (!nm) return;
@@ -8767,6 +8772,67 @@ index fd61602..ffd2681 100644
 +  await requestGet("/file", { fs: "LittleFS", action: "createfile", name: full });
 +  await openFileInEditor("LittleFS", full);
 +  refreshSecLab();
++});
++
++// Canonicalise 16-bit PCM WAV files for the board without decoding or inventing audio.
++// Metadata chunks are safely skipped; long clips are trimmed only after confirmation.
++function prepareUiSound(input, event) {
++  const limits = {select:250, back:250, success:1000, warning:1000, find:1000};
++  if (!Object.prototype.hasOwnProperty.call(limits, event)) throw new Error("Unknown sound event.");
++  const bytes = new Uint8Array(input);
++  if (bytes.length < 12 || bytes.length > 2 * 1024 * 1024) throw new Error("WAV must be between 12 bytes and 2 MB.");
++  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
++  const tag = (p, t) => p + 4 <= bytes.length && [...t].every((c, i) => bytes[p + i] === c.charCodeAt(0));
++  if (!tag(0, "RIFF") || !tag(8, "WAVE")) throw new Error("Select a RIFF WAV file.");
++  const end = v.getUint32(4, true) + 8;
++  if (end > bytes.length || end < 12) throw new Error("WAV is incomplete.");
++  let fmt = null, data = null;
++  for (let p = 12; p + 8 <= end;) {
++    const len = v.getUint32(p + 4, true), start = p + 8;
++    if (len > end - start) throw new Error("WAV chunk is incomplete.");
++    if (tag(p, "fmt ") && !fmt) {
++      if (len < 16) throw new Error("Invalid WAV format.");
++      fmt = {type:v.getUint16(start,true), channels:v.getUint16(start+2,true), rate:v.getUint32(start+4,true),
++        byteRate:v.getUint32(start+8,true), align:v.getUint16(start+12,true), bits:v.getUint16(start+14,true)};
++    } else if (tag(p, "data") && !data) data = {start, len};
++    p = start + len + (len & 1);
+   }
++  if (!fmt || !data || fmt.type !== 1 || ![1,2].includes(fmt.channels) || fmt.rate !== 48000 ||
++      fmt.bits !== 16 || fmt.align !== fmt.channels * 2 || fmt.byteRate !== 48000 * fmt.align ||
++      !data.len || data.len % fmt.align) throw new Error("Use uncompressed PCM, 16-bit, 48 kHz, mono or stereo.");
++  const max = 48000 * fmt.align * limits[event] / 1000;
++  const count = Math.min(data.len, max);
++  const result = new Uint8Array(44 + count), out = new DataView(result.buffer);
++  const put = (p, t) => [...t].forEach((c, i) => { result[p + i] = c.charCodeAt(0); });
++  put(0,"RIFF"); out.setUint32(4, count + 36, true); put(8,"WAVE"); put(12,"fmt ");
++  out.setUint32(16,16,true); out.setUint16(20,1,true); out.setUint16(22,fmt.channels,true);
++  out.setUint32(24,48000,true); out.setUint32(28,fmt.byteRate,true); out.setUint16(32,fmt.align,true);
++  out.setUint16(34,16,true); put(36,"data"); out.setUint32(40,count,true);
++  result.set(bytes.subarray(data.start,data.start+count),44);
++  return {bytes:result, trimmed:data.len > count, maxMs:limits[event]};
++}
+ 
+-  await fetchFiles(initialDrive, initialPath);
++$("#ux-wav-upload")?.addEventListener("click", async () => {
++  const status = $("#ux-wav-status"), button = $("#ux-wav-upload");
++  const file = $("#ux-wav-file").files[0], event = $("#ux-wav-event").value;
++  if (!file) { status.textContent = "Choose a WAV file first."; return; }
++  if (file.size > 2 * 1024 * 1024) { status.textContent = "File exceeds the 2 MB preparation limit."; return; }
++  if (_runningUpload || otaBusy) { status.textContent = "Wait for the current upload or OTA to finish."; return; }
++  button.disabled = true;
++  try {
++    const prepared = prepareUiSound(await file.arrayBuffer(), event);
++    const note = prepared.trimmed ? ` It will be trimmed to ${prepared.maxMs} ms.` : "";
++    if (!confirm(`Upload ${event}.wav to LittleFS? Any existing ${event}.wav will be overwritten.${note}`)) return;
++    if (_runningUpload || otaBusy) throw new Error("Another upload has started. Try again.");
++    _uploadFailures = 0;
++    $(".dialog.upload .dialog-body").innerHTML = "";
++    const normalized = new File([prepared.bytes], `${event}.wav`, {type:"audio/wav"});
++    appendFileToQueue([normalized], "LittleFS", "/ui-sounds");
++    status.textContent = "See upload status. Then enable WAV for this event on the device.";
++    uploadFile();
++  } catch (error) { status.textContent = `Cannot prepare sound: ${error.message}`; }
++  finally { button.disabled = false; }
 +});
  
 -  // If there's an edit file parameter, open the file editor
@@ -8796,74 +8862,6 @@ index fd61602..ffd2681 100644
 -        } else {
 -          $(".act-run-edit-file").classList.remove("hidden");
 -        }
-+// Canonicalise 16-bit PCM WAV files for the board without decoding or inventing audio.
-+// Metadata chunks are safely skipped; long clips are trimmed only after confirmation.
-+function prepareUiSound(input, event) {
-+  const limits = {select:250, back:250, success:1000, warning:1000, find:1000};
-+  if (!Object.prototype.hasOwnProperty.call(limits, event)) throw new Error("Unknown sound event.");
-+  const bytes = new Uint8Array(input);
-+  if (bytes.length < 12 || bytes.length > 2 * 1024 * 1024) throw new Error("WAV must be between 12 bytes and 2 MB.");
-+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-+  const tag = (p, t) => p + 4 <= bytes.length && [...t].every((c, i) => bytes[p + i] === c.charCodeAt(0));
-+  if (!tag(0, "RIFF") || !tag(8, "WAVE")) throw new Error("Select a RIFF WAV file.");
-+  const end = v.getUint32(4, true) + 8;
-+  if (end > bytes.length || end < 12) throw new Error("WAV is incomplete.");
-+  let fmt = null, data = null;
-+  for (let p = 12; p + 8 <= end;) {
-+    const len = v.getUint32(p + 4, true), start = p + 8;
-+    if (len > end - start) throw new Error("WAV chunk is incomplete.");
-+    if (tag(p, "fmt ") && !fmt) {
-+      if (len < 16) throw new Error("Invalid WAV format.");
-+      fmt = {type:v.getUint16(start,true), channels:v.getUint16(start+2,true), rate:v.getUint32(start+4,true),
-+        byteRate:v.getUint32(start+8,true), align:v.getUint16(start+12,true), bits:v.getUint16(start+14,true)};
-+    } else if (tag(p, "data") && !data) data = {start, len};
-+    p = start + len + (len & 1);
-+  }
-+  if (!fmt || !data || fmt.type !== 1 || ![1,2].includes(fmt.channels) || fmt.rate !== 48000 ||
-+      fmt.bits !== 16 || fmt.align !== fmt.channels * 2 || fmt.byteRate !== 48000 * fmt.align ||
-+      !data.len || data.len % fmt.align) throw new Error("Use uncompressed PCM, 16-bit, 48 kHz, mono or stereo.");
-+  const max = 48000 * fmt.align * limits[event] / 1000;
-+  const count = Math.min(data.len, max);
-+  const result = new Uint8Array(44 + count), out = new DataView(result.buffer);
-+  const put = (p, t) => [...t].forEach((c, i) => { result[p + i] = c.charCodeAt(0); });
-+  put(0,"RIFF"); out.setUint32(4, count + 36, true); put(8,"WAVE"); put(12,"fmt ");
-+  out.setUint32(16,16,true); out.setUint16(20,1,true); out.setUint16(22,fmt.channels,true);
-+  out.setUint32(24,48000,true); out.setUint32(28,fmt.byteRate,true); out.setUint16(32,fmt.align,true);
-+  out.setUint16(34,16,true); put(36,"data"); out.setUint32(40,count,true);
-+  result.set(bytes.subarray(data.start,data.start+count),44);
-+  return {bytes:result, trimmed:data.len > count, maxMs:limits[event]};
-+}
- 
--        Dialog.loading.hide();
--        Dialog.show("editor");
--      } catch (error) {
--        console.error("Failed to open file for editing:", error);
--        // Remove edit parameter from URL if file loading fails
--        updateURL(currentDrive, currentPath, null);
--      }
--    }, 100); // Small delay to ensure the file list is loaded first
-+$("#ux-wav-upload")?.addEventListener("click", async () => {
-+  const status = $("#ux-wav-status"), button = $("#ux-wav-upload");
-+  const file = $("#ux-wav-file").files[0], event = $("#ux-wav-event").value;
-+  if (!file) { status.textContent = "Choose a WAV file first."; return; }
-+  if (file.size > 2 * 1024 * 1024) { status.textContent = "File exceeds the 2 MB preparation limit."; return; }
-+  if (_runningUpload || otaBusy) { status.textContent = "Wait for the current upload or OTA to finish."; return; }
-+  button.disabled = true;
-+  try {
-+    const prepared = prepareUiSound(await file.arrayBuffer(), event);
-+    const note = prepared.trimmed ? ` It will be trimmed to ${prepared.maxMs} ms.` : "";
-+    if (!confirm(`Upload ${event}.wav to LittleFS? Any existing ${event}.wav will be overwritten.${note}`)) return;
-+    if (_runningUpload || otaBusy) throw new Error("Another upload has started. Try again.");
-+    _uploadFailures = 0;
-+    $(".dialog.upload .dialog-body").innerHTML = "";
-+    const normalized = new File([prepared.bytes], `${event}.wav`, {type:"audio/wav"});
-+    appendFileToQueue([normalized], "LittleFS", "/ui-sounds");
-+    status.textContent = "See upload status. Then enable WAV for this event on the device.";
-+    uploadFile();
-+  } catch (error) { status.textContent = `Cannot prepare sound: ${error.message}`; }
-+  finally { button.disabled = false; }
-+});
-+
 +// Board controls: all mutations use a custom same-origin header; the endpoint
 +// still checks the authenticated WebUI session. Saving is explicit, not on drag.
 +async function uxPost(action, value) {
@@ -8893,11 +8891,49 @@ index fd61602..ffd2681 100644
 +    }
 +    const chat = $("#wol-chat");
 +    if (chat && document.activeElement !== chat) chat.value = data.chatId || "";
++    const botButton = $("#wol-bot");
++    if (botButton) botButton.textContent = data.running ? "Stop bot" : "Start bot";
++    // Say what is actually true instead of "running"/"stopped" alone: the worker
++    // can be up but unable to reach Telegram, and that is the state users hit.
++    const where = data.onWifi ? `board ${data.ip}` : "board not on Wi-Fi";
 +    status.textContent = data.running
-+      ? `Bot running. Board on ${data.ip || "no network"}.`
-+      : `Bot stopped. Board ${data.onWifi ? "on " + data.ip : "not on Wi-Fi"}.`;
++      ? `Bot running (${data.state || "starting"}), ${where}.`
++      : `Bot stopped, ${where}.`;
 +  } catch (error) {
 +    status.textContent = `Cannot read WoL settings: ${error.message}`;
++  }
++}
+ 
+-        Dialog.loading.hide();
+-        Dialog.show("editor");
+-      } catch (error) {
+-        console.error("Failed to open file for editing:", error);
+-        // Remove edit parameter from URL if file loading fails
+-        updateURL(currentDrive, currentPath, null);
+-      }
+-    }, 100); // Small delay to ensure the file list is loaded first
++async function wolHosts() {
++  const pick = $("#wol-pick");
++  if (!pick) return;
++  const status = $("#wol-status");
++  try {
++    const data = JSON.parse(await requestGet("/wol/hosts"));
++    const hosts = data.hosts || [];
++    pick.innerHTML = "";
++    const blank = document.createElement("option");
++    blank.value = "";
++    blank.textContent = hosts.length
++      ? `Pick one of ${hosts.length} known device(s)`
++      : "No devices seen yet - type a MAC below";
++    pick.appendChild(blank);
++    hosts.forEach((host) => {
++      const option = document.createElement("option");
++      option.value = host.mac;
++      option.textContent = `${host.mac}  ${host.ip}`;
++      pick.appendChild(option);
++    });
++  } catch (error) {
++    if (status) status.textContent = `Cannot list devices: ${error.message}`;
    }
 -})();
 +}
@@ -8960,6 +8996,27 @@ index fd61602..ffd2681 100644
 +});
 +// Wake on LAN controls. Both actions are explicit button presses; nothing is
 +// sent on page load, so opening the dashboard cannot wake a machine.
++$("#wol-pick")?.addEventListener("change", () => {
++  const pick = $("#wol-pick"), mac = $("#wol-mac");
++  if (pick && mac && pick.value) mac.value = pick.value;
++});
++$("#wol-refresh")?.addEventListener("click", async () => {
++  const button = $("#wol-refresh");
++  button.disabled = true;
++  try { await wolHosts(); } finally { button.disabled = false; }
++});
++$("#wol-bot")?.addEventListener("click", async () => {
++  const status = $("#wol-status"), button = $("#wol-bot");
++  const startIt = (button.textContent || "").indexOf("Start") === 0;
++  button.disabled = true;
++  status.textContent = startIt ? "Starting bot..." : "Stopping bot...";
++  try {
++    const data = await wolPost("/wol/bot", {action: startIt ? "start" : "stop"});
++    status.textContent = data.msg || "Done";
++    await wolLoad();
++  } catch (err) { status.textContent = `Bot: ${err.message}`; }
++  finally { button.disabled = false; }
++});
 +$("#wol-send")?.addEventListener("click", async () => {
 +  const status = $("#wol-status"), button = $("#wol-send"), mac = $("#wol-mac");
 +  const value = (mac?.value || "").trim();
@@ -19543,10 +19600,10 @@ index 0000000..a28c8b5
 +
 +#endif
 diff --git a/src/core/wifi/webInterface.cpp b/src/core/wifi/webInterface.cpp
-index a8679bd..e35cf1f 100644
+index a8679bd..83b68c5 100644
 --- a/src/core/wifi/webInterface.cpp
 +++ b/src/core/wifi/webInterface.cpp
-@@ -1,19 +1,51 @@
+@@ -1,19 +1,52 @@
  #include "webInterface.h"
 +#include "web_navigation.h"
 +#include "core/dsolution_ux.h"
@@ -19565,6 +19622,7 @@ index a8679bd..e35cf1f 100644
  #include "core/wifi/wifi_common.h" // using common wifisetup
 +#include "core/wifi/wifi_mac.h"
  #include "esp_task_wdt.h"
++#include <cctype> // isalnum/isdigit validate the bot token and chat id
 +#include "modules/ble/ble_common.h"
 +#if !defined(LITE_VERSION)
 +#include "modules/badusb_ble/badusb_autorun.h"
@@ -19598,7 +19656,7 @@ index a8679bd..e35cf1f 100644
  #include <globals.h>
  
  File uploadFile;
-@@ -22,12 +54,707 @@ FS _webFS = LittleFS;
+@@ -22,12 +55,707 @@ FS _webFS = LittleFS;
  const int default_webserverporthttp = 80;
  
  // WiFi as an Access Point
@@ -20308,7 +20366,7 @@ index a8679bd..e35cf1f 100644
  
  // Generate random token
  String generateToken(int length = 24) {
-@@ -42,36 +769,73 @@ String generateToken(int length = 24) {
+@@ -42,36 +770,73 @@ String generateToken(int length = 24) {
  **  Turn off the WebUI
  **********************************************************************/
  void stopWebUi() {
@@ -20397,7 +20455,7 @@ index a8679bd..e35cf1f 100644
  
      // Disconnect WiFi AP mode if it's the WebUI's AP
      // Check if we're in AP or APSTA mode (used by WebUI)
-@@ -82,30 +846,41 @@ void cleanlyStopWebUiForWiFiFeature() {
+@@ -82,30 +847,41 @@ void cleanlyStopWebUiForWiFiFeature() {
          vTaskDelay(pdMS_TO_TICKS(250));
      }
  
@@ -20456,7 +20514,7 @@ index a8679bd..e35cf1f 100644
  }
  
  /**********************************************************************
-@@ -127,6 +902,7 @@ String humanReadableSize(uint64_t bytes) {
+@@ -127,6 +903,7 @@ String humanReadableSize(uint64_t bytes) {
  String listFiles(FS &fs, const String &folder) {
      // log_i("Listfiles Start");
      String returnText = "pa:" + folder + ":0\n";
@@ -20464,7 +20522,7 @@ index a8679bd..e35cf1f 100644
      // Serial.println("Listing files stored on SD");
  
      _webFS = fs;
-@@ -168,19 +944,26 @@ String listFiles(FS &fs, const String &folder) {
+@@ -168,19 +945,26 @@ String listFiles(FS &fs, const String &folder) {
  ** used by server->on functions to discern whether a user has the correct
  ** httpapitoken OR is authenticated by username and password
  **********************************************************************/
@@ -20503,7 +20561,7 @@ index a8679bd..e35cf1f 100644
      if (onFailureReturnLoginPage) {
          serveWebUIFile(request, "login.html", "text/html", true, login_html, login_html_size);
      } else {
-@@ -220,49 +1003,68 @@ void createDirRecursive(const String &path, FS fs) {
+@@ -220,49 +1004,68 @@ void createDirRecursive(const String &path, FS fs) {
  **  Function: handleUpload
  ** handles uploads to the filserver
  **********************************************************************/
@@ -20611,7 +20669,7 @@ index a8679bd..e35cf1f 100644
      }
  }
  
-@@ -272,43 +1074,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
+@@ -272,43 +1075,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
  **  Function: drawWebUiScreen
  **  Draw information on screen of WebUI.
  **********************************************************************/
@@ -20834,7 +20892,7 @@ index a8679bd..e35cf1f 100644
  
  #if defined(HAS_TOUCH)
      TouchFooter();
-@@ -348,11 +1303,29 @@ void serveWebUIFile(
+@@ -348,11 +1304,29 @@ void serveWebUIFile(
  ) {
      AsyncWebServerResponse *response = nullptr;
      FS *fs = NULL;
@@ -20868,7 +20926,7 @@ index a8679bd..e35cf1f 100644
      if (fs) {
          response = request->beginResponse(*fs, "/BruceWebUI/" + filename, contentType);
      } else {
-@@ -361,6 +1334,7 @@ void serveWebUIFile(
+@@ -361,6 +1335,7 @@ void serveWebUIFile(
                           ";--sec-color:" + color565ToWebHex(bruceConfig.secColor) +
                           ";--background:" + color565ToWebHex(bruceConfig.bgColor) + ";}";
              AsyncWebServerResponse *themeResponse = request->beginResponse(200, "text/css", css);
@@ -20876,7 +20934,7 @@ index a8679bd..e35cf1f 100644
              request->send(themeResponse);
              return;
          }
-@@ -369,6 +1343,7 @@ void serveWebUIFile(
+@@ -369,6 +1344,7 @@ void serveWebUIFile(
              if (!response->addHeader("Content-Encoding", "gzip")) log_e("Failed to add gzip header");
          }
      }
@@ -20884,7 +20942,7 @@ index a8679bd..e35cf1f 100644
      request->send(response);
  }
  
-@@ -379,11 +1354,12 @@ void serveWebUIFile(
+@@ -379,11 +1355,12 @@ void serveWebUIFile(
  static bool startMdnsResponder() {
      RAM_LOG("before MDNS");
  
@@ -20899,7 +20957,7 @@ index a8679bd..e35cf1f 100644
  
      RAM_LOG("after MDNS");
      return true;
-@@ -456,154 +1432,1343 @@ void configureWebServer() {
+@@ -456,154 +1433,1419 @@ void configureWebServer() {
      server->on("/index.js", HTTP_GET, [](AsyncWebServerRequest *request) {
          serveWebUIFile(request, "index.js", "text/javascript", true, index_js, index_js_size);
      });
@@ -22033,20 +22091,28 @@ index a8679bd..e35cf1f 100644
 +    // HTTP: GET reports only whether one is stored and how long it is, so a
 +    // stolen session cannot read it back out.
 +    // ---------------------------------------------------------------------
++    // ---- Wake on LAN ------------------------------------------------------
++    // Three routes so the whole WoL feature can be driven from the browser: read
++    // the state, save the bot credentials, send a packet. The bot token is a
++    // secret: GET reports its length only, never the value.
 +    server->on("/wol/config", HTTP_GET, [](AsyncWebServerRequest *request) {
 +        if (!checkUserWebAuth(request)) return;
 +        String json;
-+        json.reserve(256);
++        json.reserve(320);
 +        json += "{\"ok\":true,\"tokenLen\":";
 +        json += String(bruceConfig.wolBotToken.length());
 +        json += ",\"chatId\":\"";
 +        json += jsonEscape(bruceConfig.wolBotChatId);
 +        json += "\",\"running\":";
 +        json += (wolbot::isRunning() ? "true" : "false");
-+        json += ",\"onWifi\":";
++        json += ",\"state\":\"";
++        json += jsonEscape(String(wolbot::statusText()));
++        json += "\",\"onWifi\":";
 +        json += (WiFi.status() == WL_CONNECTED ? "true" : "false");
 +        json += ",\"ip\":\"";
 +        json += WiFi.localIP().toString();
++        json += "\",\"mac\":\"";
++        json += WiFi.macAddress(); // what a phone needs to wake the board's own net
 +        json += "\"}";
 +        request->send(200, "application/json", json);
 +    });
@@ -22080,7 +22146,12 @@ index a8679bd..e35cf1f 100644
 +                }
 +            }
 +            if (!looksValid) {
-+                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Token does not look like a BotFather token\"}");
++                request->send(
++                    400,
++                    "application/json",
++                    "{\"ok\":false,\"msg\":\"Token does not look like a BotFather token "
++                    "(123456789:AAH...)\"}"
++                );
 +                return;
 +            }
 +            bruceConfig.setWolBotToken(token);
@@ -22101,7 +22172,70 @@ index a8679bd..e35cf1f 100644
 +            bruceConfig.setWolBotChatId(chat);
 +        }
 +
++        // A running bot polled with the old token until it was restarted; now it
++        // picks the new one up on its next loop.
++        wolbot::applyConfig();
 +        request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Saved\"}");
++    });
++
++    // Start/stop from the browser. Starting requires Wi-Fi (the bot dials out),
++    // so this reports why instead of opening a connection menu over the page.
++    server->on("/wol/bot", HTTP_POST, [](AsyncWebServerRequest *request) {
++        if (!checkUserWebAuth(request)) return;
++        if (!request->hasHeader("X-Bruce-UI") || request->getHeader("X-Bruce-UI")->value() != "1") {
++            request->send(403, "application/json", "{\"ok\":false,\"msg\":\"Browser security check failed\"}");
++            return;
++        }
++        String action = request->hasArg("action") ? request->arg("action") : "";
++        if (action == "stop") {
++            // requestStop() only raises a flag. Calling stop() here would park the
++            // AsyncTCP task for up to a second while the worker finishes a poll,
++            // stalling every other request on the page.
++            wolbot::requestStop();
++            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Bot stopping\"}");
++            return;
++        }
++        if (action != "start") {
++            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"action must be start or stop\"}");
++            return;
++        }
++        if (bruceConfig.wolBotToken.length() == 0 || bruceConfig.wolBotChatId.length() == 0) {
++            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Save the token and chat id first\"}");
++            return;
++        }
++        if (WiFi.status() != WL_CONNECTED) {
++            request->send(409, "application/json", "{\"ok\":false,\"msg\":\"Board is not on Wi-Fi\"}");
++            return;
++        }
++        if (!wolbot::start()) {
++            request->send(409, "application/json", "{\"ok\":false,\"msg\":\"Could not start the bot (low RAM?)\"}");
++            return;
++        }
++        request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Bot started\"}");
++    });
++
++    // Hosts recently seen on this network, so the browser can offer a picker
++    // instead of asking the user to read a MAC off the back of a laptop.
++    server->on("/wol/hosts", HTTP_GET, [](AsyncWebServerRequest *request) {
++        if (!checkUserWebAuth(request)) return;
++        if (WiFi.status() != WL_CONNECTED) {
++            request->send(200, "application/json", "{\"ok\":true,\"hosts\":[]}");
++            return;
++        }
++        std::vector<wol::WolHost> hosts = wol::arpHosts();
++        String json;
++        json.reserve(64 + hosts.size() * 48);
++        json += "{\"ok\":true,\"hosts\":[";
++        for (size_t i = 0; i < hosts.size(); i++) {
++            if (i) json += ",";
++            json += "{\"ip\":\"";
++            json += hosts[i].ip.toString();
++            json += "\",\"mac\":\"";
++            json += hosts[i].mac;
++            json += "\"}";
++        }
++        json += "]}";
++        request->send(200, "application/json", json);
 +    });
 +
 +    // Send a magic packet straight from the browser. Useful while testing: the
@@ -22360,7 +22494,7 @@ index a8679bd..e35cf1f 100644
                  FS *fs;
                  if (useSD) {
                      fs = &SD;
-@@ -632,6 +2797,11 @@ void configureWebServer() {
+@@ -632,6 +2874,11 @@ void configureWebServer() {
                  } else {
                      if (strcmp(fileAction.c_str(), "download") == 0) {
                          request->send(*fs, fileName, "application/octet-stream", true);
@@ -22372,7 +22506,7 @@ index a8679bd..e35cf1f 100644
                      } else if (strcmp(fileAction.c_str(), "image") == 0) {
                          String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
                          // https://www.iana.org/assignments/media-types/media-types.xhtml#image
-@@ -700,7 +2870,7 @@ void configureWebServer() {
+@@ -700,7 +2947,7 @@ void configureWebServer() {
  
                  File editFile = fs->open(fileName, FILE_WRITE);
                  if (editFile) {
@@ -22381,7 +22515,7 @@ index a8679bd..e35cf1f 100644
                          request->send(200, "text/plain", "File edited: " + fileName);
                      } else {
                          request->send(500, "text/plain", "Failed to write to file: " + fileName);
-@@ -720,7 +2890,13 @@ void configureWebServer() {
+@@ -720,7 +2967,13 @@ void configureWebServer() {
      server->on(
          "/upload",
          HTTP_POST,
@@ -22396,7 +22530,7 @@ index a8679bd..e35cf1f 100644
          handleUpload
      );
  
-@@ -737,6 +2913,427 @@ void configureWebServer() {
+@@ -737,6 +2990,427 @@ void configureWebServer() {
              }
          }
      });
@@ -22824,7 +22958,7 @@ index a8679bd..e35cf1f 100644
      server->begin();
      Serial.println("Webserver started");
  }
-@@ -745,25 +3342,78 @@ void configureWebServer() {
+@@ -745,25 +3419,78 @@ void configureWebServer() {
  **  Function: startWebUi
  **  Start the WebUI
  **********************************************************************/
@@ -22875,15 +23009,15 @@ index a8679bd..e35cf1f 100644
 +        }
 +        WiFi.softAPdisconnect(true);
 +        vTaskDelay(pdMS_TO_TICKS(80));
-     }
- 
--    // configure web server
++    }
++
 +    if (!bruceConfig.wifi.empty() && wifiConnecttoKnownNet()) {
 +        wifiIP = WiFi.localIP().toString();
 +        if (server) mdnsRunning = startMdnsResponder();
 +        return true;
-+    }
-+
+     }
+ 
+-    // configure web server
 +    return wifiConnectMenu(WIFI_STA);
 +}
 +
@@ -22912,7 +23046,7 @@ index a8679bd..e35cf1f 100644
          new (server) AsyncWebServer(default_webserverporthttp);
  
          configureWebServer();
-@@ -771,24 +3421,213 @@ void startWebUi(bool mode_ap) {
+@@ -771,24 +3498,213 @@ void startWebUi(bool mode_ap) {
          isWebUIActive = true;
      }
      tft.setLogging();
@@ -23011,9 +23145,10 @@ index a8679bd..e35cf1f 100644
 +        } else if (choice == 2 || choice == 3) {
 +            if (stopWebUiFromMenu(choice == 3)) exitWebUiLoop = true;
 +        }
-+    }
+     }
 +}
-+
+ 
+-    bool closeServer = false;
 +/**********************************************************************
 +**  Function: startWebUiHeadless
 +**  Silently connects to saved Wi-Fi (or falls back to AP) and starts the
@@ -23034,7 +23169,10 @@ index a8679bd..e35cf1f 100644
 +            stopBLEStack();
 +            vTaskDelay(pdMS_TO_TICKS(100));
 +        }
-+
+ 
+-    options.clear();
+-    options.emplace_back("Run in background", []() {});
+-    options.emplace_back("Exit", [&closeServer]() { closeServer = true; });
 +        if (!s_webUiCancelRequested && radioHasMemForWifi()) {
 +            ensureWifiPlatform();
 +            if (!bruceConfig.wifi.empty() && !s_webUiCancelRequested) {
@@ -23063,13 +23201,18 @@ index a8679bd..e35cf1f 100644
 +                }
 +                WiFi.scanDelete();
 +            }
-+
+ 
+-    loopOptions(options);
 +            if (s_webUiCancelRequested) {
 +                wifiDisconnect();
 +                s_webUiStarting = false;
 +                return false;
 +            }
-+
+ 
+-    if (closeServer) {
+-        stopWebUi();
+-        vTaskDelay(pdMS_TO_TICKS(100));
+-        if (!keepWifiConnected) { wifiDisconnect(); }
 +            if (WiFi.isConnected()) {
 +                hasNetwork = true;
 +            } else if (allowApFallback && !s_webUiCancelRequested) {
@@ -23083,17 +23226,13 @@ index a8679bd..e35cf1f 100644
 +        if (!isWebUIActive) wifiDisconnect();
 +        s_webUiStarting = false;
 +        return false;
-     }
- 
--    bool closeServer = false;
++    }
++
 +    if (hasNetwork && !server) {
 +        Serial.println("[WebUI] Starting headless background server...");
 +        if (psramFound()) server = (AsyncWebServer *)ps_malloc(sizeof(AsyncWebServer));
 +        else server = (AsyncWebServer *)malloc(sizeof(AsyncWebServer));
- 
--    options.clear();
--    options.emplace_back("Run in background", []() {});
--    options.emplace_back("Exit", [&closeServer]() { closeServer = true; });
++
 +        if (server) {
 +            new (server) AsyncWebServer(default_webserverporthttp);
 +            configureWebServer();
@@ -23104,19 +23243,14 @@ index a8679bd..e35cf1f 100644
 +            Serial.println("[WebUI] Ready at http://" + bruceConfig.mdnsHost + ".local (" + wifiIP + ")");
 +        }
 +    }
- 
--    loopOptions(options);
++
 +    // Cancellation can arrive while configureWebServer is running. Do not leave
 +    // a late-started server behind after the user asked to stop it.
 +    if (s_webUiCancelRequested && isWebUIActive) stopWebUi();
 +    s_webUiStarting = false;
 +    return isWebUIActive;
 +}
- 
--    if (closeServer) {
--        stopWebUi();
--        vTaskDelay(pdMS_TO_TICKS(100));
--        if (!keepWifiConnected) { wifiDisconnect(); }
++
 +static void webUiAutoStartTask(void *pvParameters) {
 +    (void)pvParameters;
 +    for (int i = 0; i < 9 && !s_webUiCancelRequested; i++) {
@@ -23206,10 +23340,10 @@ index 0000000..e5e30ea
 +    return true;
 +}
 diff --git a/src/core/wifi/wifi_common.cpp b/src/core/wifi/wifi_common.cpp
-index 0e32e4d..9040921 100644
+index 0e32e4d..e992baf 100644
 --- a/src/core/wifi/wifi_common.cpp
 +++ b/src/core/wifi/wifi_common.cpp
-@@ -1,11 +1,13 @@
+@@ -1,12 +1,15 @@
  #include "core/wifi/wifi_common.h"
  #include "core/display.h"
 +#include "core/dsolution_ux.h"
@@ -23221,9 +23355,11 @@ index 0e32e4d..9040921 100644
  #include "core/utils.h"
 +#include "core/wifi/webInterface.h"
  #include "core/wifi/wifi_mac.h"
++#include "modules/wol/telegram_wol.h" // the bot must stop when the radio goes away
  #include "esp_wifi.h"
  #include "modules/ble/ble_common.h"
-@@ -85,6 +87,9 @@ bool _wifiConnect(const String &ssid, int encryption, int32_t channel, const uin
+ #include <array>
+@@ -85,6 +88,9 @@ bool _wifiConnect(const String &ssid, int encryption, int32_t channel, const uin
          wifiConnected = true;
          wifiIP = WiFi.localIP().toString();
          bruceConfig.addWifiCredential(ssid, password);
@@ -23233,7 +23369,7 @@ index 0e32e4d..9040921 100644
  
          // Start timezone update in background if not already running
          if (timezoneTaskHandle == NULL) {
-@@ -134,11 +139,12 @@ bool _connectToWifiNetwork(const String &ssid, const String &pwd, int32_t channe
+@@ -134,11 +140,12 @@ bool _connectToWifiNetwork(const String &ssid, const String &pwd, int32_t channe
          i++;
      }
  
@@ -23247,15 +23383,22 @@ index 0e32e4d..9040921 100644
      WiFi.softAPConfig(AP_GATEWAY, AP_GATEWAY, IPAddress(255, 255, 255, 0));
      WiFi.softAP(bruceConfig.wifiAp.ssid, bruceConfig.wifiAp.pwd, 6, 0, 4, false);
      wifiIP = WiFi.softAPIP().toString(); // update global var
-@@ -149,6 +155,7 @@ bool _setupAP() {
+@@ -148,7 +155,14 @@ bool _setupAP() {
+ }
  
  void wifiDisconnect() {
++    // The Telegram bot dials out over Wi-Fi. Without this it would keep polling
++    // "waiting wifi" forever after the radio is gone, with nothing on screen
++    // saying so, and only the WebUI could have stopped it.
++#if !defined(LITE_VERSION)
++    wolbot::requestStop();
++#endif
      wifiTransitioning = true;
 +    WiFi.scanDelete();
  
      wifi_mode_t mode = WiFi.getMode();
      if (mode & WIFI_MODE_AP) {
-@@ -170,7 +177,31 @@ void wifiDisconnect() {
+@@ -170,7 +184,31 @@ void wifiDisconnect() {
      wifiTransitioning = false;
  }
  
@@ -23287,7 +23430,7 @@ index 0e32e4d..9040921 100644
      if (WiFi.isConnected()) return false; // safeguard
  
      if (FORCE_RADIO_TEARDOWN_ON_SWITCH) {
-@@ -187,6 +218,10 @@ bool wifiConnectMenu(wifi_mode_t mode) {
+@@ -187,6 +225,10 @@ bool wifiConnectMenu(wifi_mode_t mode) {
  
      switch (mode) {
          case WIFI_AP: // access point
@@ -23298,7 +23441,7 @@ index 0e32e4d..9040921 100644
              WiFi.mode(WIFI_AP);
              return _setupAP();
              break;
-@@ -335,6 +370,7 @@ void wifiConnectTask(void *pvParameters) {
+@@ -335,6 +377,7 @@ void wifiConnectTask(void *pvParameters) {
              if (WiFi.isConnected()) {
                  wifiConnected = true;
                  wifiIP = WiFi.localIP().toString();
@@ -23306,7 +23449,7 @@ index 0e32e4d..9040921 100644
  
                  // Start timezone update in background if not already running
                  if (timezoneTaskHandle == NULL) {
-@@ -377,19 +413,22 @@ bool wifiConnecttoKnownNet(void) {
+@@ -377,19 +420,22 @@ bool wifiConnecttoKnownNet(void) {
  
      bool result = false;
      int nets;
@@ -23336,7 +23479,7 @@ index 0e32e4d..9040921 100644
          // Maybe it finds a known network and can't connect, then try the next
          // until it gets connected (or not)
          if (result) {
-@@ -397,9 +436,11 @@ bool wifiConnecttoKnownNet(void) {
+@@ -397,9 +443,11 @@ bool wifiConnecttoKnownNet(void) {
              break;
          }
      }
@@ -42084,10 +42227,10 @@ index 327074a..8cf95db 100644
                      tft.setTextColor(bruceConfig.priColor,bruceConfig.bgColor);
 diff --git a/src/modules/wol/telegram_wol.cpp b/src/modules/wol/telegram_wol.cpp
 new file mode 100644
-index 0000000..2d5d296
+index 0000000..86a877d
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.cpp
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,523 @@
 +#include "telegram_wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -42099,6 +42242,7 @@ index 0000000..2d5d296
 +#include "wol.h"
 +#include <ArduinoJson.h>
 +#include <WiFiClientSecure.h>
++#include <freertos/semphr.h> // config lock shared with the WebUI save path
 +#include <globals.h>
 +
 +namespace wolbot {
@@ -42163,7 +42307,26 @@ index 0000000..2d5d296
 +    volatile uint32_t lastError = 0;
 +    volatile int64_t lastMessageId = 0;
 +    char statusText[64] = "idle";
++    /**
++     * Bumped by stop(). stop() waits for the worker to acknowledge and not for
++     * it to finish: a worker parked in a 20 s long-poll would otherwise block
++     * the caller (the HTTP task, when the WebUI stops the bot) for that long.
++     */
++    volatile uint32_t stopEpoch = 0;
++
++    /** Set by applyConfig(); the worker re-reads the token on its next loop. */
++    volatile bool configDirty = false;
++
++    /** Set by the worker right before it exits, so stop() can return early. */
++    volatile bool stopAcked = false;
 +};
++
++/**
++ * Reading a mutable String (bruceConfig.wolBotToken) while another task rewrites
++ * it can hand back a torn pointer. The token is only copied under this lock, and
++ * so is the config write, so a WebUI save cannot corrupt a live read.
++ */
++SemaphoreHandle_t s_configLock = nullptr;
 +
 +BotState s_state;
 +
@@ -42353,12 +42516,39 @@ index 0000000..2d5d296
 +// Worker
 +// ---------------------------------------------------------------------------
 +
++/** Copy the token under the config lock so a concurrent save cannot tear it. */
++String readBotToken() {
++    if (s_configLock == nullptr) s_configLock = xSemaphoreCreateMutex();
++    String copy;
++    if (s_configLock != nullptr && xSemaphoreTake(s_configLock, pdMS_TO_TICKS(200)) == pdTRUE) {
++        copy = bruceConfig.wolBotToken;
++        xSemaphoreGive(s_configLock);
++    } else {
++        copy = bruceConfig.wolBotToken;
++    }
++    return copy;
++}
++
++String readBotChatId() {
++    if (s_configLock == nullptr) s_configLock = xSemaphoreCreateMutex();
++    String copy;
++    if (s_configLock != nullptr && xSemaphoreTake(s_configLock, pdMS_TO_TICKS(200)) == pdTRUE) {
++        copy = bruceConfig.wolBotChatId;
++        xSemaphoreGive(s_configLock);
++    } else {
++        copy = bruceConfig.wolBotChatId;
++    }
++    return copy;
++}
++
 +void botTask(void *param) {
 +    s_state.running = true;
 +    s_state.stopRequested = false;
++    s_state.stopAcked = false;
++    s_state.configDirty = false;
 +
-+    String token = bruceConfig.wolBotToken;
-+    String chatId = bruceConfig.wolBotChatId;
++    String token = readBotToken();
++    String chatId = readBotChatId();
 +    int64_t offset = 0;
 +
 +    // Telegram queues updates while the board is off. Discard them on start so a
@@ -42373,6 +42563,29 @@ index 0000000..2d5d296
 +    snprintf(s_state.statusText, sizeof(s_state.statusText), "polling");
 +
 +    while (!s_state.stopRequested) {
++        // The token and chat id can be changed from the WebUI while the bot runs.
++        // Pick the new values up here instead of asking the user to stop and
++        // start again: a wrong token saved once used to need a full round trip.
++        if (s_state.configDirty) {
++            String freshToken = readBotToken();
++            String freshChat = readBotChatId();
++            if (freshToken != token) {
++                token = freshToken;
++                offset = 0; // a different bot has its own update stream
++                // Drain whatever the previous bot queued so an old /wake does
++                // not fire at the first poll of the new token.
++                String resp;
++                if (token.length() > 0) {
++                    httpsRequest("/bot" + token + "/getUpdates", "offset=-1&timeout=0", resp);
++                    int idx = resp.indexOf("\"update_id\":");
++                    if (idx >= 0) offset = resp.substring(idx + 12).toInt() + 1;
++                }
++            }
++            chatId = freshChat;
++            s_state.configDirty = false;
++            snprintf(s_state.statusText, sizeof(s_state.statusText), "config applied");
++        }
++
 +        if (WiFi.status() != WL_CONNECTED) {
 +            snprintf(s_state.statusText, sizeof(s_state.statusText), "waiting wifi");
 +            vTaskDelay(pdMS_TO_TICKS(5000));
@@ -42425,6 +42638,7 @@ index 0000000..2d5d296
 +        vTaskDelay(pdMS_TO_TICKS(100));
 +    }
 +
++    s_state.stopAcked = true;
 +    s_state.running = false;
 +    s_state.task = nullptr;
 +    vTaskDelete(nullptr);
@@ -42434,12 +42648,49 @@ index 0000000..2d5d296
 +
 +bool isRunning() { return s_state.running; }
 +
++const char *statusText() { return s_state.statusText; }
++
++uint32_t stopEpoch() { return s_state.stopEpoch; }
++
++void applyConfig() {
++    // Touching a flag is all this does: saving the token from the WebUI must not
++    // block the HTTP handler, and the worker re-reads on its own schedule.
++    s_state.configDirty = true;
++}
++
++void requestStop() {
++    // Flag only: safe to call from the HTTP task, which must not block for even
++    // a second or every other page request queues behind it.
++    if (!s_state.running) return;
++    s_state.stopRequested = true;
++    s_state.stopEpoch++;
++}
++
 +void stop() {
 +    if (!s_state.running) return;
 +    s_state.stopRequested = true;
++    s_state.stopEpoch++;
 +    // Do not vTaskDelete from outside: the worker frees its own stack after the
-+    // in-flight HTTPS request returns. Give it room for the poll timeout.
-+    for (int i = 0; i < 300 && s_state.running; i++) vTaskDelay(pdMS_TO_TICKS(100));
++    // in-flight HTTPS request returns. Wait only for it to ACK the request, not
++    // for it to exit, because a worker parked in a 20 s long-poll would block the
++    // caller (the HTTP task, when the WebUI stops the bot) for that whole window.
++    // Callers must invoke this from a task with a sensible stack, never from a
++    // display callback.
++    for (int i = 0; i < 50 && s_state.running && !s_state.stopAcked; i++) vTaskDelay(pdMS_TO_TICKS(20));
++}
++
++bool stopAcked() { return s_state.stopAcked; }
++
++bool start() {
++    if (isRunning()) return true;
++    if (readBotToken().length() == 0 || readBotChatId().length() == 0) return false;
++    if (ESP.getFreeHeap() < kMinFreeHeap) return false;
++    // The radio is the caller's job for the menu path; the WebUI already runs on
++    // STA when it serves a page, so requiring WIFI_STA here would open a menu on
++    // top of the browser.
++    return xTaskCreatePinnedToCore(
++               botTask, "tgWol", kTaskStack, nullptr, kTaskPriority, nullptr, 1
++           ) == pdPASS;
 +}
 +
 +void telegramMenu() {
@@ -42471,9 +42722,7 @@ index 0000000..2d5d296
 +                 }
 +                 if (!wifiConnectMenu(WIFI_STA)) return;
 +
-+                 if (xTaskCreatePinnedToCore(
-+                         botTask, "tgWol", kTaskStack, nullptr, kTaskPriority, nullptr, 1
-+                     ) != pdPASS) {
++                 if (!start()) {
 +                     displayError("Task create failed", true);
 +                     return;
 +                 }
@@ -42507,10 +42756,10 @@ index 0000000..2d5d296
 +#endif // LITE_VERSION
 diff --git a/src/modules/wol/telegram_wol.h b/src/modules/wol/telegram_wol.h
 new file mode 100644
-index 0000000..f073d87
+index 0000000..fa424f7
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,85 @@
 +#ifndef __TELEGRAM_WOL_BOT_H__
 +#define __TELEGRAM_WOL_BOT_H__
 +#if !defined(LITE_VERSION)
@@ -42545,7 +42794,46 @@ index 0000000..f073d87
 +
 +/** MAC parsing and magic packet building are shared with the LAN menu. */
 +bool isRunning();
++
++/** Short one-word worker state for the WebUI ("polling", "ok", "waiting wifi"). */
++const char *statusText();
++
++/**
++ * Start the worker with the stored token and chat id.
++ *
++ * @return false when the token or chat id is missing, RAM is too low, or the
++ *         task could not be created. Does not touch the radio: the caller is
++ *         responsible for being on Wi-Fi. Idempotent while already running.
++ */
++bool start();
++
++/**
++ * Tell a running worker that the token or chat id changed, so it re-reads them
++ * on its next loop instead of polling with the old token until restarted.
++ * Safe to call from the HTTP task: it only sets a flag.
++ */
++void applyConfig();
++
++/**
++ * Ask the worker to stop without waiting. Returns immediately.
++ *
++ * This is the one the HTTP handler uses: blocking the AsyncTCP task for a
++ * second stalls every other request, including the OTA uploads.
++ */
++void requestStop();
++
++/**
++ * Ask the worker to stop and wait briefly for the ACK. Returns as soon as the worker ACKs (<= about 1 s) or
++ * after a short timeout; the worker may still be finishing an in-flight poll,
++ * so isRunning() can be true for a moment afterwards. Never call from an ISR.
++ */
 +void stop();
++
++/** True once the worker has acknowledged a stop and is about to exit. */
++bool stopAcked();
++
++/** Increments on every stop(), so the UI can tell "stopped again" from "still stopped". */
++uint32_t stopEpoch();
 +
 +/**
 + * Menu: configure the token and chat id, start and stop the worker.
@@ -42559,10 +42847,10 @@ index 0000000..f073d87
 +#endif
 diff --git a/src/modules/wol/wol.cpp b/src/modules/wol/wol.cpp
 new file mode 100644
-index 0000000..bd4f3e6
+index 0000000..c0011de
 --- /dev/null
 +++ b/src/modules/wol/wol.cpp
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,234 @@
 +#include "wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -42655,11 +42943,6 @@ index 0000000..bd4f3e6
 +
 +namespace {
 +
-+struct WolHost {
-+    IPAddress ip;
-+    String mac;
-+};
-+
 +String formatMac(const uint8_t mac[6]) {
 +    char buf[18];
 +    snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -42682,35 +42965,6 @@ index 0000000..bd4f3e6
 + * same mechanism netcut.cpp uses for the Wi-Fi interface (etharp_get_entry), so
 + * the entries are ones the stack already resolved.
 + */
-+std::vector<WolHost> arpHosts() {
-+    std::vector<WolHost> found;
-+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-+    if (sta == nullptr) return found;
-+    struct netif *iface = static_cast<struct netif *>(esp_netif_get_netif_impl(sta));
-+    if (iface == nullptr) return found;
-+
-+    for (uint32_t i = 0; i < ARP_TABLE_SIZE; i++) {
-+        ip4_addr_t *ipRet = nullptr;
-+        eth_addr *ethRet = nullptr;
-+        struct netif *entryIf = nullptr;
-+        if (!etharp_get_entry(i, &ipRet, &entryIf, &ethRet)) continue;
-+        if (ipRet == nullptr || ethRet == nullptr) continue;
-+        if (entryIf != iface) continue; // only hosts on the network we joined
-+
-+        bool allZero = true, allFF = true;
-+        for (int b = 0; b < 6; b++) {
-+            if (ethRet->addr[b] != 0x00) allZero = false;
-+            if (ethRet->addr[b] != 0xFF) allFF = false;
-+        }
-+        if (allZero || allFF) continue; // empty slot or broadcast
-+
-+        WolHost host;
-+        host.ip = IPAddress(ipRet->addr);
-+        host.mac = formatMac(ethRet->addr);
-+        found.push_back(host);
-+    }
-+    return found;
-+}
 +
 +/** Nudge the stack so hosts appear in the ARP table, then read it. */
 +std::vector<WolHost> scanHosts() {
@@ -42786,6 +43040,36 @@ index 0000000..bd4f3e6
 +    loopOptions(hostOptions, MENU_TYPE_SUBMENU, "Pick host");
 +}
 +
++std::vector<WolHost> arpHosts() {
++    std::vector<WolHost> found;
++    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
++    if (sta == nullptr) return found;
++    struct netif *iface = static_cast<struct netif *>(esp_netif_get_netif_impl(sta));
++    if (iface == nullptr) return found;
++
++    for (uint32_t i = 0; i < (uint32_t)ARP_TABLE_SIZE; i++) {
++        ip4_addr_t *ipRet = nullptr;
++        eth_addr *ethRet = nullptr;
++        struct netif *entryIf = nullptr;
++        if (!etharp_get_entry(i, &ipRet, &entryIf, &ethRet)) continue;
++        if (ipRet == nullptr || ethRet == nullptr) continue;
++        if (entryIf != iface) continue; // only hosts on the network we joined
++
++        bool allZero = true, allFF = true;
++        for (int b = 0; b < 6; b++) {
++            if (ethRet->addr[b] != 0x00) allZero = false;
++            if (ethRet->addr[b] != 0xFF) allFF = false;
++        }
++        if (allZero || allFF) continue; // empty slot or broadcast
++
++        WolHost host;
++        host.ip = IPAddress(ipRet->addr);
++        host.mac = formatMac(ethRet->addr);
++        found.push_back(host);
++    }
++    return found;
++}
++
 +} // namespace
 +
 +void wolMenu() {
@@ -42803,16 +43087,17 @@ index 0000000..bd4f3e6
 +#endif // LITE_VERSION
 diff --git a/src/modules/wol/wol.h b/src/modules/wol/wol.h
 new file mode 100644
-index 0000000..a88a4e1
+index 0000000..0e5cbac
 --- /dev/null
 +++ b/src/modules/wol/wol.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,72 @@
 +#ifndef __WIFI_WOL_H__
 +#define __WIFI_WOL_H__
 +#if !defined(LITE_VERSION)
 +
 +#include <Arduino.h>
 +#include <WiFi.h>
++#include <vector>
 +
 +/**
 + * Wake-on-LAN for hosts reachable from this board.
@@ -42855,6 +43140,21 @@ index 0000000..a88a4e1
 +
 +/** Broadcast address for the current STA connection (ip | ~mask). */
 +IPAddress currentBroadcast();
++
++/** One machine seen in the ARP table of the network this board joined. */
++struct WolHost {
++    IPAddress ip;
++    String mac;
++};
++
++/**
++ * Read the ARP table without touching the display or delaying.
++ *
++ * Used by the WebUI to offer a picker of hosts already seen, and by the menu
++ * after a scan. Returns an empty vector when the board is not on a STA link.
++ * Entries can be stale: ARP knows everyone we talked to, not who is awake.
++ */
++std::vector<WolHost> arpHosts();
 +
 +/** Menu: pick a host, send the packet, report the result. */
 +void wolMenu();

@@ -101,13 +101,18 @@
           </div>
           <div class="ux-settings" aria-label="Wake on LAN">
             <h4>Wake on LAN</h4>
+            <label for="wol-pick">Known device</label>
+            <div class="sl-row">
+              <select id="wol-pick"><option value="">Type a MAC below, or refresh the list</option></select>
+              <button type="button" class="btn-action" id="wol-refresh">Refresh</button>
+            </div>
             <label for="wol-mac">Target MAC</label>
             <input id="wol-mac" type="text" inputmode="text" autocomplete="off"
                    placeholder="AA:BB:CC:DD:EE:FF" maxlength="17" />
             <div class="sl-row">
               <button type="button" class="btn-action" id="wol-send">Send magic packet</button>
             </div>
-            <small>Use the MAC of the <b>wired</b> adapter (ipconfig /all). A magic packet cannot cross a router, so this only reaches devices on the board's own network.</small>
+            <small>The list shows devices the board has talked to (ARP). Stale entries are normal: a MAC that is listed may already be offline, and a machine that is asleep may not be listed at all. Use the MAC of the card that stays powered - on a laptop that is usually the <b>Wi-Fi</b> adapter, not Ethernet. A magic packet cannot cross a router, so this only reaches the board's own network.</small>
 
             <h4>Telegram bot</h4>
             <label for="wol-token">Bot token</label>
@@ -118,8 +123,9 @@
                    placeholder="e.g. 987654321" maxlength="20" />
             <div class="sl-row">
               <button type="button" class="btn-action" id="wol-save">Save bot settings</button>
+              <button type="button" class="btn-action" id="wol-bot">Start bot</button>
             </div>
-            <small>Send <code>/id</code> to the bot from your phone to learn your chat id; it answers every stranger with their own id and refuses to act for them. The token is stored on the board and never sent back to the browser. Start the bot from the device menu: WiFi -&gt; LAN &amp; HTTP -&gt; Telegram WoL.</small>
+            <small>Message the bot from your phone and it replies with your chat id even before you save one; paste that number above. The token is stored on the board and never sent back to the browser, so leaving the field blank keeps the current one. Saving a new token reaches a running bot without a restart.</small>
             <div id="wol-status" role="status" aria-live="polite">Loading...</div>
           </div>
           <div id="dash-action-status" class="ota-status hidden"></div>

@@ -12,6 +12,8 @@ g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-fram
   -I"$root/tests/device-ux/stubs" -I"$src/src" \
   "$src/src/core/menu_items/QuickMenu.cpp" "$root/tests/device-ux/quick-test.cpp" -o "$tmp/quick-test"
 "$tmp/quick-test"
+node "$root/tests/device-ux/wol-webui-test.js" "$src/embedded_resources/web_interface/index.js" "$src/embedded_resources/web_interface/index.html"
+node "$root/tests/device-ux/wol-webui-test.js" "$root/_preview_webui/index.js" "$root/_preview_webui/index.html"
 node "$root/tests/device-ux/web-test.js" "$src/embedded_resources/web_interface/index.js" "$src/embedded_resources/web_interface/index.html"
 python3 "$root/tests/device-ux/firmware-safety-test.py" "$src"
 python3 "$root/tests/device-ux/capture-race-test.py" "$src"

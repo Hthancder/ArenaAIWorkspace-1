@@ -11,12 +11,25 @@ src_path = pathlib.Path(sys.argv[1]) / "src/modules/wol/wol.cpp"
 src = src_path.read_text()
 
 START = "bool parseMac("
-END = "namespace {\n\nstruct WolHost"
+# The extracted slice must stop before the code that needs ESP-IDF (ARP table,
+# display). It used to key on the "struct WolHost" declaration, but that struct
+# now lives in the header so the WebUI can share it; key on the next real marker
+# instead and fail loudly if neither is present.
+_END_CANDIDATES = ("namespace {\n\nString formatMac(", "namespace {\n\nstruct WolHost")
 try:
     a = src.index(START)
-    b = src.index(END, a)
 except ValueError as exc:  # pragma: no cover
     sys.exit(f"prepare.py: cannot locate the WoL logic in wol.cpp ({exc})")
+
+b = -1
+for marker in _END_CANDIDATES:
+    try:
+        b = src.index(marker, a)
+        break
+    except ValueError:
+        continue
+if b < 0:  # pragma: no cover
+    sys.exit("prepare.py: cannot find the end of the pure WoL section in wol.cpp")
 
 logic = src[a:b]
 for required in ("buildMagicPacket", "currentBroadcast", "sendMagicPacket"):

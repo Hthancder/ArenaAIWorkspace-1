@@ -3118,11 +3118,41 @@ async function wolLoad() {
     }
     const chat = $("#wol-chat");
     if (chat && document.activeElement !== chat) chat.value = data.chatId || "";
+    const botButton = $("#wol-bot");
+    if (botButton) botButton.textContent = data.running ? "Stop bot" : "Start bot";
+    // Say what is actually true instead of "running"/"stopped" alone: the worker
+    // can be up but unable to reach Telegram, and that is the state users hit.
+    const where = data.onWifi ? `board ${data.ip}` : "board not on Wi-Fi";
     status.textContent = data.running
-      ? `Bot running. Board on ${data.ip || "no network"}.`
-      : `Bot stopped. Board ${data.onWifi ? "on " + data.ip : "not on Wi-Fi"}.`;
+      ? `Bot running (${data.state || "starting"}), ${where}.`
+      : `Bot stopped, ${where}.`;
   } catch (error) {
     status.textContent = `Cannot read WoL settings: ${error.message}`;
+  }
+}
+
+async function wolHosts() {
+  const pick = $("#wol-pick");
+  if (!pick) return;
+  const status = $("#wol-status");
+  try {
+    const data = JSON.parse(await requestGet("/wol/hosts"));
+    const hosts = data.hosts || [];
+    pick.innerHTML = "";
+    const blank = document.createElement("option");
+    blank.value = "";
+    blank.textContent = hosts.length
+      ? `Pick one of ${hosts.length} known device(s)`
+      : "No devices seen yet - type a MAC below";
+    pick.appendChild(blank);
+    hosts.forEach((host) => {
+      const option = document.createElement("option");
+      option.value = host.mac;
+      option.textContent = `${host.mac}  ${host.ip}`;
+      pick.appendChild(option);
+    });
+  } catch (error) {
+    if (status) status.textContent = `Cannot list devices: ${error.message}`;
   }
 }
 
@@ -3184,6 +3214,27 @@ $("#ux-save")?.addEventListener("click", async () => {
 });
 // Wake on LAN controls. Both actions are explicit button presses; nothing is
 // sent on page load, so opening the dashboard cannot wake a machine.
+$("#wol-pick")?.addEventListener("change", () => {
+  const pick = $("#wol-pick"), mac = $("#wol-mac");
+  if (pick && mac && pick.value) mac.value = pick.value;
+});
+$("#wol-refresh")?.addEventListener("click", async () => {
+  const button = $("#wol-refresh");
+  button.disabled = true;
+  try { await wolHosts(); } finally { button.disabled = false; }
+});
+$("#wol-bot")?.addEventListener("click", async () => {
+  const status = $("#wol-status"), button = $("#wol-bot");
+  const startIt = (button.textContent || "").indexOf("Start") === 0;
+  button.disabled = true;
+  status.textContent = startIt ? "Starting bot..." : "Stopping bot...";
+  try {
+    const data = await wolPost("/wol/bot", {action: startIt ? "start" : "stop"});
+    status.textContent = data.msg || "Done";
+    await wolLoad();
+  } catch (err) { status.textContent = `Bot: ${err.message}`; }
+  finally { button.disabled = false; }
+});
 $("#wol-send")?.addEventListener("click", async () => {
   const status = $("#wol-status"), button = $("#wol-send"), mac = $("#wol-mac");
   const value = (mac?.value || "").trim();

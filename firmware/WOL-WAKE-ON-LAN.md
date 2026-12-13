@@ -625,7 +625,39 @@ Mạch **gọi ra ngoài**, nên không cần IP công khai, không cần mở c
    `1234567890:AAH...` (giữ bí mật).
 2. Tìm **@userinfobot** → `/start` → nhận **chat id** của bạn (dạng `987654321`).
 
-### 10.2 Cấu hình trên mạch
+### 10.2 Cấu hình — làm trên WebUI, không phải bấm nút
+
+Token BotFather dài 46 ký tự. Gõ nó bằng 3 nút trên mạch là cực hình, nên toàn bộ
+phần cấu hình nằm trong **WebUI**:
+
+```
+WiFi → WebUI control   (mạch báo IP, ví dụ 192.168.4.1)
+Mở trình duyệt → tab Dashboard → khung "Wake on LAN"
+```
+
+| Ô | Việc |
+|---|---|
+| **Known device** + **Refresh** | Liệt kê máy mạch đã thấy trên mạng (ARP). Chọn là MAC tự điền |
+| **Target MAC** | MAC máy cần đánh thức (gõ tay nếu không có trong danh sách) |
+| **Send magic packet** | Gửi packet ngay, mạch báo lại địa chỉ broadcast đã dùng |
+| **Bot token** | Dán token BotFather |
+| **Your chat id** | Số chat id của bạn |
+| **Save bot settings** | Lưu vào flash |
+| **Start bot / Stop bot** | Bật/tắt bot không cần vào menu |
+
+Vài điểm cố ý làm như vậy:
+
+- **Token không bao giờ được gửi ngược về trình duyệt.** Ô token chỉ hiện
+  `stored (46 chars) - leave blank to keep`. Để trống rồi bấm Save nghĩa là
+  "giữ nguyên", không phải "xoá" — vì trình duyệt không có token để gửi lại.
+- **Lưu token mới khi bot đang chạy thì bot tự dùng token mới** ở vòng poll kế
+  tiếp. Không cần bấm Stop rồi Start.
+- **Mở trang không gửi packet nào.** Chỉ nút Send mới gửi, nên vào xem Dashboard
+  không làm máy bạn tự bật.
+- **Tắt Wi-Fi là bot tự dừng.** Trước đây bot quay vòng "waiting wifi" mãi mà
+  không có gì trên màn hình nói nó còn chạy.
+
+Vẫn có đường dự phòng bằng nút bấm khi không có trình duyệt:
 
 ```
 WiFi → LAN & HTTP → Telegram WoL
@@ -634,9 +666,7 @@ WiFi → LAN & HTTP → Telegram WoL
    └── Start bot              ← chạy task nền
 ```
 
-- Token **không hiện lại** trên màn hình, chỉ hiện số ký tự — tránh lộ khi bạn
-  chụp màn hình chia sẻ.
-- Bấm `Start bot` sẽ tự vào mạng Wi-Fi nếu chưa vào.
+- Cả hai đường đều **không hiện lại token**, chỉ hiện số ký tự.
 - Menu hiện `Telegram WoL [ON]` khi bot đang chạy.
 
 ### 10.3 Lệnh bot nghe

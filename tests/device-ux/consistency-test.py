@@ -166,7 +166,7 @@ check(
 
 # (12) Both write endpoints need the session AND the same-origin header, exactly
 #      like /ux. Without the header any site could post to the board.
-for endpoint in ("/wol/config", "/wol/send"):
+for endpoint in ("/wol/config", "/wol/send", "/wol/bot"):
     seg_start = wol_cpp.find('server->on("%s", HTTP_POST' % endpoint)
     seg = wol_cpp[seg_start:seg_start + 900] if seg_start >= 0 else ""
     check(
@@ -182,6 +182,54 @@ check(
     "(13) /wol/config POST must refuse during OTA",
     "isOtaInProgress()" in cfg_post[:1200],
     "no isOtaInProgress() guard",
+)
+
+# (15) The token must not leak through any GET handler, not just /wol/config.
+#      A future helper that dumps the whole config would fail here.
+for match in re.finditer(r'server->on\("([^"]+)",\s*HTTP_GET,\s*\[\]\(AsyncWebServerRequest \*request\)\s*\{', wol_cpp):
+    route = match.group(1)
+    if "wol" not in route:
+        continue
+    body_start = match.end()
+    body_end = wol_cpp.find("\n    });", body_start)
+    body = wol_cpp[body_start:body_end]
+    for hit in re.finditer(r"wolBotToken(\s*\.\s*length\s*\(\))?", body):
+        check(
+            "(15) %s must not return the bot token" % route,
+            hit.group(1) is not None,
+            "GET handler uses the token value",
+        )
+
+# (16) A running bot must die with the radio: otherwise it polls "waiting wifi"
+#      forever with nothing on screen able to stop it.
+wol_common = read("src/core/wifi/wifi_common.cpp")
+disconnect = wol_common[wol_common.find("void wifiDisconnect()"):]
+disconnect = disconnect[:disconnect.find("\n}\n")]
+check(
+    "(16) wifiDisconnect() must stop the Telegram bot",
+    "wolbot::requestStop()" in disconnect,
+    "the bot keeps polling after the radio is turned off",
+)
+
+# (17) The HTTP handler must not call the blocking variant: stop() waits up to a
+#      second for the worker, which would stall every other page request.
+wol_web = read("src/core/wifi/webInterface.cpp")
+bot_route = wol_web[wol_web.find('server->on("/wol/bot", HTTP_POST'):]
+bot_route = bot_route[:bot_route.find("\n    });")]
+check(
+    "(17) /wol/bot must use requestStop(), not the blocking stop()",
+    "wolbot::requestStop()" in bot_route and "wolbot::stop()" not in bot_route,
+    "the handler blocks the AsyncTCP task while the worker finishes a poll",
+)
+
+# (18) Saving a token must reach a running worker. Without applyConfig() the bot
+#      kept polling with the old token until the user restarted it by hand.
+config_route = wol_web[wol_web.find('server->on("/wol/config", HTTP_POST'):]
+config_route = config_route[:config_route.find("\n    });")]
+check(
+    "(18) saving the bot config must notify a running worker",
+    "wolbot::applyConfig()" in config_route,
+    "a new token only takes effect after a manual restart",
 )
 
 # (14) Opening the dashboard must never wake a machine: /wol/send may only be

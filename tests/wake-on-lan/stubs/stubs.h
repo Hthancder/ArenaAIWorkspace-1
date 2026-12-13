@@ -26,3 +26,9 @@ struct IPAddress {
     bool operator==(const IPAddress &o) const { return memcmp(b, o.b, 4) == 0; }
     std::string toString() const { char t[20]; snprintf(t,sizeof(t),"%u.%u.%u.%u",b[0],b[1],b[2],b[3]); return t; }
 };
+
+// Arduino String concatenation surface, needed to syntax-check the full .cpp
+inline String operator+(const String &a, const String &b) { return String(a.s + b.s); }
+inline String operator+(const char *a, const String &b) { return String(std::string(a) + b.s); }
+inline String operator+(const String &a, const char *b) { return String(a.s + b); }
+inline String operator+(int a, const String &b) { return String(std::to_string(a) + b.s); }
