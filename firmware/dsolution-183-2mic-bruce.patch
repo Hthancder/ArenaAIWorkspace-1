@@ -19894,7 +19894,7 @@ index 0000000..a28c8b5
 +
 +#endif
 diff --git a/src/core/wifi/webInterface.cpp b/src/core/wifi/webInterface.cpp
-index a8679bd..99b89b9 100644
+index a8679bd..76e3296 100644
 --- a/src/core/wifi/webInterface.cpp
 +++ b/src/core/wifi/webInterface.cpp
 @@ -1,19 +1,53 @@
@@ -21337,7 +21337,7 @@ index a8679bd..99b89b9 100644
              }
          }
          AsyncWebServerResponse *response = request->beginResponse(302);
-@@ -456,147 +1501,1584 @@ void configureWebServer() {
+@@ -456,147 +1501,1589 @@ void configureWebServer() {
      server->on("/index.js", HTTP_GET, [](AsyncWebServerRequest *request) {
          serveWebUIFile(request, "index.js", "text/javascript", true, index_js, index_js_size);
      });
@@ -22644,8 +22644,13 @@ index a8679bd..99b89b9 100644
 +            request->send(409, "application/json", "{\"ok\":false,\"msg\":\"Board is not on Wi-Fi\"}");
 +            return;
 +        }
-+        if (!wolbot::start()) {
-+            request->send(409, "application/json", "{\"ok\":false,\"msg\":\"Could not start the bot (low RAM?)\"}");
++        // Report the actual refusal reason. The old message guessed "low RAM?" for
++        // every failure, including a missing token or a FreeRTOS task failure,
++        // which sent the user looking in the wrong place.
++        if (wolbot::startDetailed() != wolbot::kStartOk) {
++            String msg = wolbot::startErrorDetail();
++            msg.replace("\"", "'");
++            request->send(409, "application/json", "{\"ok\":false,\"msg\":\"" + msg + "\"}");
 +            return;
 +        }
 +        request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Bot started\"}");
@@ -23035,7 +23040,7 @@ index a8679bd..99b89b9 100644
              if (request->hasArg("name") && request->hasArg("action")) {
                  String fileName = request->arg("name").c_str();
                  String fileAction = request->arg("action").c_str();
-@@ -632,6 +3114,11 @@ void configureWebServer() {
+@@ -632,6 +3119,11 @@ void configureWebServer() {
                  } else {
                      if (strcmp(fileAction.c_str(), "download") == 0) {
                          request->send(*fs, fileName, "application/octet-stream", true);
@@ -23047,7 +23052,7 @@ index a8679bd..99b89b9 100644
                      } else if (strcmp(fileAction.c_str(), "image") == 0) {
                          String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
                          // https://www.iana.org/assignments/media-types/media-types.xhtml#image
-@@ -700,7 +3187,7 @@ void configureWebServer() {
+@@ -700,7 +3192,7 @@ void configureWebServer() {
  
                  File editFile = fs->open(fileName, FILE_WRITE);
                  if (editFile) {
@@ -23056,7 +23061,7 @@ index a8679bd..99b89b9 100644
                          request->send(200, "text/plain", "File edited: " + fileName);
                      } else {
                          request->send(500, "text/plain", "Failed to write to file: " + fileName);
-@@ -720,7 +3207,13 @@ void configureWebServer() {
+@@ -720,7 +3212,13 @@ void configureWebServer() {
      server->on(
          "/upload",
          HTTP_POST,
@@ -23071,7 +23076,7 @@ index a8679bd..99b89b9 100644
          handleUpload
      );
  
-@@ -730,13 +3223,436 @@ void configureWebServer() {
+@@ -730,13 +3228,436 @@ void configureWebServer() {
              if (request->hasArg("usr") && request->hasArg("pwd")) {
                  const char *usr = request->arg("usr").c_str();
                  const char *pwd = request->arg("pwd").c_str();
@@ -23512,7 +23517,7 @@ index a8679bd..99b89b9 100644
      server->begin();
      Serial.println("Webserver started");
  }
-@@ -745,25 +3661,78 @@ void configureWebServer() {
+@@ -745,25 +3666,78 @@ void configureWebServer() {
  **  Function: startWebUi
  **  Start the WebUI
  **********************************************************************/
@@ -23600,7 +23605,7 @@ index a8679bd..99b89b9 100644
          new (server) AsyncWebServer(default_webserverporthttp);
  
          configureWebServer();
-@@ -771,24 +3740,213 @@ void startWebUi(bool mode_ap) {
+@@ -771,24 +3745,213 @@ void startWebUi(bool mode_ap) {
          isWebUIActive = true;
      }
      tft.setLogging();
@@ -42784,10 +42789,10 @@ index 327074a..8cf95db 100644
                      tft.setTextColor(bruceConfig.priColor,bruceConfig.bgColor);
 diff --git a/src/modules/wol/telegram_wol.cpp b/src/modules/wol/telegram_wol.cpp
 new file mode 100644
-index 0000000..bea1ca6
+index 0000000..5b6e346
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.cpp
-@@ -0,0 +1,636 @@
+@@ -0,0 +1,678 @@
 +#include "telegram_wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -42801,6 +42806,7 @@ index 0000000..bea1ca6
 +#include <ArduinoJson.h>
 +#include <WiFiClientSecure.h>
 +#include <cctype> // isalnum for urlEncode
++#include <esp_heap_caps.h> // MALLOC_CAP_INTERNAL: FreeRTOS takes task stacks from internal RAM, not PSRAM
 +#include <freertos/semphr.h> // config lock shared with the WebUI save path
 +#include <globals.h>
 +
@@ -42880,6 +42886,9 @@ index 0000000..bea1ca6
 +
 +    /** Set by the worker right before it exits, so stop() can return early. */
 +    volatile bool stopAcked = false;
++
++    /** Why the last start() refused. Read by startErrorText(). */
++    StartResult lastStartResult = kStartOk;
 +
 +    /**
 +     * Parsed machine list. Static rather than a local: it is 312 bytes, and the
@@ -43328,16 +43337,56 @@ index 0000000..bea1ca6
 +
 +bool stopAcked() { return s_state.stopAcked; }
 +
-+bool start() {
-+    if (isRunning()) return true;
-+    if (readBotToken().length() == 0 || readBotChatId().length() == 0) return false;
-+    if (ESP.getFreeHeap() < kMinFreeHeap) return false;
++bool hasCredentials() { return readBotToken().length() > 0 && readBotChatId().length() > 0; }
++
++uint32_t internalFreeHeap() { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
++
++StartResult precheck(bool credentialsPresent, uint32_t internalHeapFree) {
++    if (!credentialsPresent) return kStartNoCredentials;
++    if (internalHeapFree < kMinInternalHeap) return kStartLowRam;
++    return kStartOk;
++}
++
++StartResult startDetailed() {
++    if (isRunning()) return s_state.lastStartResult = kStartOk;
++    const StartResult pre = precheck(hasCredentials(), internalFreeHeap());
++    if (pre != kStartOk) return s_state.lastStartResult = pre;
 +    // The radio is the caller's job for the menu path; the WebUI already runs on
 +    // STA when it serves a page, so requiring WIFI_STA here would open a menu on
 +    // top of the browser.
-+    return xTaskCreatePinnedToCore(
-+               botTask, "tgWol", kTaskStack, nullptr, kTaskPriority, nullptr, 1
-+           ) == pdPASS;
++    if (xTaskCreatePinnedToCore(botTask, "tgWol", kTaskStack, nullptr, kTaskPriority, nullptr, 1) != pdPASS) {
++        return s_state.lastStartResult = kStartTaskFailed;
++    }
++    return s_state.lastStartResult = kStartOk;
++}
++
++bool start() { return startDetailed() == kStartOk; }
++
++String startErrorDetail() {
++    String msg = startErrorText();
++    if (s_state.lastStartResult == kStartLowRam) {
++        // Numbers, not adjectives: the user can compare them with the Dashboard
++        // and see how far off the board is.
++        char buf[96];
++        snprintf(
++            buf,
++            sizeof(buf),
++            " (internal RAM free %u KB, need %u KB)",
++            (unsigned)(internalFreeHeap() / 1024),
++            (unsigned)(kMinInternalHeap / 1024)
++        );
++        msg += buf;
++    }
++    return msg;
++}
++
++const char *startErrorText() {
++    switch (s_state.lastStartResult) {
++        case kStartNoCredentials: return "Save the bot token and chat id first";
++        case kStartLowRam: return "Not enough free internal RAM; close the WebUI or stop the mirror";
++        case kStartTaskFailed: return "FreeRTOS refused the bot task (stack exhausted)";
++        default: return "Bot started";
++    }
 +}
 +
 +void telegramMenu() {
@@ -43373,14 +43422,12 @@ index 0000000..bea1ca6
 +                     displayError("Set token and chat id", true);
 +                     return;
 +                 }
-+                 if (ESP.getFreeHeap() < kMinFreeHeap) {
-+                     displayError("Not enough RAM", true);
-+                     return;
-+                 }
 +                 if (!wifiConnectMenu(WIFI_STA)) return;
 +
-+                 if (!start()) {
-+                     displayError("Task create failed", true);
++                 // One check, in startDetailed(), so the menu and the WebUI cannot
++                 // disagree about why the bot would not start.
++                 if (startDetailed() != kStartOk) {
++                     displayError(startErrorText(), true);
 +                     return;
 +                 }
 +                 rebuild = true;
@@ -43426,10 +43473,10 @@ index 0000000..bea1ca6
 +#endif // LITE_VERSION
 diff --git a/src/modules/wol/telegram_wol.h b/src/modules/wol/telegram_wol.h
 new file mode 100644
-index 0000000..fa424f7
+index 0000000..01afc90
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.h
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,112 @@
 +#ifndef __TELEGRAM_WOL_BOT_H__
 +#define __TELEGRAM_WOL_BOT_H__
 +#if !defined(LITE_VERSION)
@@ -43459,8 +43506,33 @@ index 0000000..fa424f7
 +/** Task priority. Lower than the UI task: the bot must never starve the screen. */
 +constexpr uint8_t kTaskPriority = 1;
 +
-+/** Refuse to start below this much free heap; a TLS session would fail anyway. */
-+constexpr uint32_t kMinFreeHeap = 80000;
++/**
++ * Refuse to start below this much free internal RAM.
++ *
++ * Deliberately INTERNAL, not ESP.getFreeHeap(): FreeRTOS allocates a task stack
++ * from MALLOC_CAP_INTERNAL, never from PSRAM. On a board with PSRAM the total
++ * heap can read healthy while there is no room left for a 10 KB stack, so a
++ * guard on the total passes and xTaskCreate then fails. The margin also leaves
++ * room for the TLS working buffers, which are internal too.
++ */
++constexpr uint32_t kMinInternalHeap = 48000;
++
++/** Why start() refused, so callers can say something true instead of "low RAM?". */
++enum StartResult : uint8_t {
++    kStartOk = 0,
++    kStartNoCredentials, ///< token or chat id is empty
++    kStartLowRam,        ///< internal heap below kMinInternalHeap
++    kStartTaskFailed,    ///< FreeRTOS refused the task (stack or handle)
++};
++
++/** Last refusal reason, short enough for the 284x240 screen. */
++const char *startErrorText();
++
++/** Free internal RAM, the pool FreeRTOS takes task stacks from. */
++uint32_t internalFreeHeap();
++
++/** startErrorText() plus the measured numbers, for the WebUI. */
++String startErrorDetail();
 +
 +/** MAC parsing and magic packet building are shared with the LAN menu. */
 +bool isRunning();
@@ -43476,6 +43548,8 @@ index 0000000..fa424f7
 + *         responsible for being on Wi-Fi. Idempotent while already running.
 + */
 +bool start();
++/** Same, but reports why it failed. */
++StartResult startDetailed();
 +
 +/**
 + * Tell a running worker that the token or chat id changed, so it re-reads them

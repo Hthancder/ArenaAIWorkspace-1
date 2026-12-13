@@ -68,6 +68,46 @@ Không mất chức năng nào: mọi bước kiểm tra hợp lệ (`validate..
 | (24) | `isValidWebUISession()` lại sửa vector |
 | (25) | Route gọi **bất kỳ** setter nào tự ghi flash (đây là lỗi hay tái phát nhất) |
 | (26) | Task lưu không chờ OTA xong |
+| (27) | Gọi `SD.begin()` trần (treo mạch khi không có thẻ SD) |
+| (28) | Cổng chặn RAM của bot đo `ESP.getFreeHeap()` (đã gồm PSRAM) thay vì RAM nội bộ |
+| (29) | `/wol/bot` báo lý do chung chung ("low RAM?") thay vì lý do thật |
+
+## Bot Telegram không start được ("low RAM?")
+
+**Triệu chứng:** bấm Start bot trên WebUI → `Could not start the bot (low RAM?)`.
+
+**Gốc rễ:** câu "low RAM?" là **phỏng đoán**, không phải kết luận của mạch. Hàm
+`wolbot::start()` trả `false` ở **ba** trường hợp khác nhau: thiếu token / thiếu
+RAM / `xTaskCreate` thất bại, nhưng handler chỉ in một câu chung. Thêm nữa cổng
+chặn RAM đo sai đại lượng:
+
+- `xTaskCreatePinnedToCore` cấp stack từ **RAM nội bộ** (`MALLOC_CAP_INTERNAL`).
+  FreeRTOS **không** lấy stack trong PSRAM.
+- Cổng cũ so `ESP.getFreeHeap() < 80000`, mà `getFreeHeap()` **đã gồm 8 MB PSRAM**.
+  Trên board này con số đó gần như luôn lớn ⇒ cổng cũ **không bao giờ** chặn được
+  trường hợp thiếu RAM nội bộ thật, và cũng không giải thích được lỗi.
+
+**Sửa:**
+
+- Đo đúng đại lượng: `heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)`,
+  ngưỡng `kMinInternalHeap = 48000` (10 240 B stack + ~38 KB cho TLS).
+- `startDetailed()` trả `enum StartResult` (`kStartOk`, `kStartNoCredentials`,
+  `kStartLowRam`, `kStartTaskFailed`); `startErrorText()` và `startErrorDetail()`
+  biến nó thành câu tiếng người. WebUI **và** menu dùng cùng một nguồn.
+- Khi thiếu RAM, thông báo kèm **số liệu**: `(internal RAM free 31 KB, need 46 KB)`.
+- `precheck(credentials, internalFree)` là hàm thuần ⇒ test được trên máy tính,
+  không cần phần cứng (`tests/telegram-wol`).
+
+**Cách đọc kết quả:** nếu vẫn không start, câu báo lỗi giờ nói rõ:
+
+| Thông báo | Nghĩa | Làm gì |
+|---|---|---|
+| `Save the bot token and chat id first` | chưa lưu token/chat id | nhập ở tab Dashboard → Telegram |
+| `Not enough free internal RAM … (x KB, need 46 KB)` | thiếu RAM nội bộ thật | đóng tab WebUI khác, tắt Screen mirror, rồi Start lại |
+| `FreeRTOS refused the bot task (stack exhausted)` | cấp stack thất bại | khởi động lại mạch rồi Start lại |
+
+Số `DMA_FREE` trên Dashboard **chính là** RAM nội bộ còn trống — so trực tiếp với
+con số trong thông báo.
 
 - Toàn bộ 18 bộ test: **OK**.
 - Patch `firmware/dsolution-183-2mic-bruce.patch` apply sạch lên upstream `main`.

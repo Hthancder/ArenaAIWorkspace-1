@@ -31,5 +31,32 @@ if "Go Daddy Root Certificate Authority - G2" not in full:
 if 'R"CERT(' not in full:
     sys.exit("prepare.py: the CA is not embedded as a raw string literal")
 
+# The start-up gate decides whether the bot may run and, when it may not, which
+# reason the user is shown. It is pure arithmetic on two inputs, so it is tested
+# on the host instead of on hardware that may or may not be short of RAM.
+gate_start = src.index("StartResult precheck(")
+gate_end = src.index("StartResult startDetailed(", gate_start)
+precheck = src[gate_start:gate_end]
+for required in ("kStartNoCredentials", "kStartLowRam", "kMinInternalHeap"):
+    if required not in precheck:
+        sys.exit(f"prepare.py: precheck() is missing {required}")
+
+# startDetailed() must actually go through precheck(); otherwise the tested code
+# and the shipped code can drift apart.
+start_from = src.index("StartResult startDetailed(")
+start_body = src[start_from:src.index("\n}\n", start_from)]
+if "precheck(" not in start_body:
+    sys.exit("prepare.py: startDetailed() no longer calls precheck()")
+
+# The test mirrors the enum and the threshold because the header pulls in
+# Arduino. Prove the mirror still matches the real header, or the test would
+# happily pass while the firmware refused for a different threshold.
+header = (pathlib.Path(sys.argv[1]) / "src/modules/wol/telegram_wol.h").read_text()
+if "kMinInternalHeap = 48000;" not in header:
+    sys.exit("prepare.py: kMinInternalHeap changed; update the mirror in test.cpp")
+if "kStartTaskFailed," not in header or "kStartLowRam," not in header:
+    sys.exit("prepare.py: StartResult changed; update the mirror in test.cpp")
+
+logic += "\n" + precheck
 pathlib.Path("logic.inc").write_text(logic)
 print(f"extracted command parsing ({len(logic)} B)")

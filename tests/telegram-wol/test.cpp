@@ -8,6 +8,11 @@
 void parseCommand(const char *text, char *out, size_t outSize);
 bool extractMacArgument(const char *text, char *out, size_t outSize);
 bool isAllowedChat(const char *configuredChatId, int64_t incomingChatId);
+// The refusal reasons live in telegram_wol.h, which pulls in Arduino. Mirror the
+// enum and the threshold here, and let prepare.py prove they match the header.
+enum StartResult : uint8_t { kStartOk = 0, kStartNoCredentials, kStartLowRam, kStartTaskFailed };
+constexpr uint32_t kMinInternalHeap = 48000;
+StartResult precheck(bool credentialsPresent, uint32_t internalHeapFree);
 #include "logic.inc"
 
 int main() {
@@ -51,6 +56,16 @@ int main() {
     assert(isAllowedChat("-1009876543210", -1009876543210LL));
     assert(!isAllowedChat("-1009876543210", 1009876543210LL));
     std::cout << "isAllowedChat: 7 ca OK (ke ca group id am)\n";
+
+    // 5) Ly do tu choi phai dung. Truoc day moi truong hop deu bao "low RAM?",
+    //    ke ca khi thieu token -- nguoi dung di tim sai cho.
+    assert(precheck(false, 1000000) == kStartNoCredentials); // thieu token/chat id
+    assert(precheck(true, kMinInternalHeap - 1) == kStartLowRam);
+    assert(precheck(true, kMinInternalHeap) == kStartOk);    // dung nguong la du
+    assert(precheck(true, 400000) == kStartOk);
+    // PSRAM khong duoc tinh: du "tong heap" lon nhung noi bo thieu van phai chan.
+    assert(precheck(true, 10000) == kStartLowRam);
+    std::cout << "precheck: 5 ca OK (ly do tu choi dung)\n";
 
     std::cout << "ALL TELEGRAM TESTS PASSED\n";
     return 0;

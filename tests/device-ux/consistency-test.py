@@ -401,6 +401,35 @@ for rel in ["src/core/wifi/webInterface.cpp", "src/modules/wifi/evil_portal.cpp"
     ]
     check(f"(27) {rel} must not call SD.begin() directly", not bare, str(bare[:3]))
 
+# (28) The bot's RAM guard must measure internal RAM, not total heap.
+#
+# xTaskCreate takes a task stack from MALLOC_CAP_INTERNAL. On this board heap
+# total includes 8 MB of PSRAM, so ESP.getFreeHeap() looked healthy while there
+# was no room for the 10 KB stack, and start() failed with a message that
+# guessed "low RAM?" for every cause.
+bot_src = read("src/modules/wol/telegram_wol.cpp")
+check(
+    "(28) bot start guard must use internal RAM",
+    "heap_caps_get_free_size(MALLOC_CAP_INTERNAL" in bot_src,
+    "ESP.getFreeHeap() includes PSRAM, which FreeRTOS will not use for a stack",
+)
+check(
+    "(28b) bot start must not gate on total free heap",
+    "getFreeHeap() < kMinFreeHeap" not in bot_src,
+    "a total-heap guard passes on PSRAM while the task allocation still fails",
+)
+
+# (29) A refused start must say which check refused. One guessed message for four
+#      different causes sends the user to the wrong place.
+web_route = web_src[web_src.find('server->on("/wol/bot"'):]
+web_route = web_route[:web_route.find("\n    });")]
+check(
+    "(29) /wol/bot must report the real refusal reason",
+    ("startErrorDetail()" in web_route or "startErrorText()" in web_route)
+    and not any("low RAM?" in line.split("//")[0] for line in web_route.splitlines()),
+    "the route still guesses instead of reporting the cause",
+)
+
 print("UI/UX consistency checks passed")
 
 if fails:
