@@ -320,6 +320,14 @@ sudo tcpdump -i eth0 -n -X "udp dst port 9" | head -40
 20. [ESP32 + MQTT + WoL: QoS 1, không retain](https://harshith.in/blog/waking-the-lab-esp32-mqtt-wol/)
 21. [Chuỗi chứng chỉ hiện tại của telegram.org](https://www.certpost.ai/status/telegram-certificate)
 22. [PR: bỏ setInsecure, pin root CA Telegram](https://github.com/Seazer-x/ESP32-CAM-Video-Telegram/pull/1)
+23. [HP: laptop ngắt điện USB khi tắt hẳn, không bật được bằng USB](https://h30434.www3.hp.com/t5/Notebook-Hardware-and-Upgrade-Questions/Help-extending-the-power-button/td-p/9591424)
+24. [WoL trên Windows 11: Sleep vs Shutdown, Modern Standby, đèn cổng LAN](https://windowsforum.com/news/how-to-set-up-wake-on-lan-in-windows-11-sleep-shutdown-and-remote-wake.453713/)
+25. [Lenovo: bật máy khi cắm sạc (Power on with AC attached)](https://toolrom.com/how-to-turn-on-a-lenovo-laptop-without-power-button/)
+26. [HP EliteBook: "Power on when AC detected"](https://h30434.www3.hp.com/t5/Business-Notebooks/EliteBook-wake-power-up-on-Thunderbolt-connection/td-p/8935372)
+27. [HP 15s: không có mục power-on-AC](https://h30434.www3.hp.com/t5/Notebook-Boot-and-Lockup/Turn-on-laptop-pc-when-ac-plugged/td-p/9385216)
+28. [Lenovo IdeaPad: không có power-on-AC](https://forums.lenovo.com/t5/Lenovo-IdeaPad-1xx-3xx-5xx-7xx-Edge-LaVie-Z-Flex-Laptops/Power-ON-when-AC-power-connected-IDEAPAD-Slim-5/m-p/5361587)
+29. [arduino-esp32 #10831: USB-HID không suspend nên remote wakeup thất bại](https://github.com/espressif/arduino-esp32/issues/10831)
+30. [ESP-IDF: tinyusb_remote_wakeup + TINYUSB_EVENT_SUSPENDED](https://docs.espressif.com/projects/esp-usb/en/latest/esp32s3/usb_device.html)
 
 ---
 
@@ -394,3 +402,113 @@ chạy thì bạn đã khỏi cần bật nó rồi.
 - Muốn **chắc chắn 100% bật được kể cả mainboard không hỗ trợ WoL**: làm **B (chạm
   PWR_SW)** — đây chính là "gửi tín hiệu" mà bạn nghĩ tới, chỉ khác là tín hiệu
   đi qua 2 sợi dây vào trong thùng máy, không qua cáp USB.
+
+---
+
+## 8. Laptop: WoL từ xa, và chuyện "cấp nguồn USB dù máy tắt"
+
+### 8.1 Cắm mạch vào laptop có giúp WoL không? — **Không.**
+
+Magic packet phải **tới được card mạng của laptop**. Cắm mạch vào cổng USB chỉ
+nối mạch vào **bus USB**, không đưa được frame Ethernet vào card Wi-Fi/LAN của
+laptop. Hai đường khác nhau, không thay thế nhau.
+
+> Điều quan trọng: **WoL không cần cắm mạch vào laptop.** Mạch chỉ cần **cùng
+> mạng LAN** với laptop và biết MAC của laptop. Cắm ở đâu không quan trọng —
+> cắm sạc riêng, để trên bàn, gần router đều được.
+
+### 8.2 "Cấp nguồn cho USB dù máy tắt" — đúng, nhưng **không đủ**
+
+Đây là chỗ dễ hiểu nhầm nhất, cần nói rõ ràng:
+
+| Có được gì | Không có được gì |
+|---|---|
+| 5V vẫn có trên cổng USB (thường chỉ 1 cổng vàng, có biểu tượng pin/đèn) | **USB host không hoạt động** |
+| Mạch ESP32 vẫn **sống** (không bị ngắt điện) | **Không có hệ điều hành** để nhận thiết bị |
+| Sạc được điện thoại | **Không có ai "bấm"** gì cả |
+
+Ba thứ đó tách rời. Cổng "Always On USB" chỉ giữ **điện**, không giữ **bộ điều
+khiển USB**. Vì vậy bàn phím USB cũng **không** đánh thức được laptop đang tắt
+hẳn — và mạch của bạn cũng vậy.
+
+HP nói thẳng điều này trong tài liệu hỗ trợ: *"Most HP laptops cut power to USB
+ports when fully shut down... a USB power button cannot turn the system on unless
+the laptop supports it at the firmware level (most do not)"* [23](https://h30434.www3.hp.com/t5/Notebook-Hardware-and-Upgrade-Questions/Help-extending-the-power-button/td-p/9591424).
+
+### 8.3 Laptop khác desktop ở ba điểm
+
+| | Desktop | Laptop |
+|---|---|---|
+| Card mạng | Ethernet onboard, thường **có WoL** | Thường chỉ **Wi-Fi** → cần **Wake on WLAN (WoWLAN)**, ít model có |
+| Trạng thái ngủ | S3 hoặc S4 | Phần lớn laptop mới dùng **Modern Standby (S0ix)** — cơ chế wake khác hẳn |
+| Nguồn | Luôn cắm điện | **Chạy pin thường không cho wake** — phải cắm sạc |
+
+Ba điểm này giải thích vì sao "WoL trên laptop" hay thất vọng: đa số laptop chỉ
+thức được **từ Sleep, khi đang cắm sạc**, và nhiều máy chỉ thức khi cắm **dock
+LAN có hỗ trợ wake** [24](https://windowsforum.com/news/how-to-set-up-wake-on-lan-in-windows-11-sleep-shutdown-and-remote-wake.453713/).
+
+### 8.4 Ba đường thật cho laptop, xếp theo độ chắc chắn
+
+| # | Cách | Tắt hẳn (S5) | Sleep (S3/S0ix) | Cần gì | Độ chắc |
+|---|---|---|---|---|---|
+| **L1** | **Relay/ổ cắm thông minh cắt–cấp sạc** + BIOS *"Power on when AC attached"* | ✅ nếu BIOS có | ✅ | Mạch điều khiển relay; BIOS phải có mục đó | ⭐⭐⭐ cao nhất nếu BIOS hỗ trợ |
+| **L2** | **Wake on WLAN/WoL** từ Sleep, cắm sạc | ❌ hiếm khi | ✅ | Card Wi-Fi/LAN hỗ trợ, driver arm được, `powercfg /devicequery wake_armed` có tên card | ⭐⭐ |
+| **L3** | **Mạch giả bàn phím USB** (HID) | ❌ không thể | ⚠️ được nếu cổng USB còn điện | `USB.usbAttributes(...REMOTE_WAKEUP)` + `tud_remote_wakeup()` | ⭐ thấp, nhiều bẫy |
+
+#### Về L1 — đây là cách chắc nhất cho laptop
+
+ESP32 đóng/cắt **nguồn sạc** của laptop (qua relay hoặc ổ cắm Wi-Fi), rồi cấp lại.
+Nếu BIOS có *"Power on when AC attached"* (ThinkPad hay có: `Config → Power →
+Power on with AC attached`), laptop **tự bật** — không cần WoL, không cần mạng
+[25](https://toolrom.com/how-to-turn-on-a-lenovo-laptop-without-power-button/).
+
+Thực tế từng hãng:
+- **ThinkPad / EliteBook / ProBook**: thường **có** mục này [26](https://h30434.www3.hp.com/t5/Business-Notebooks/EliteBook-wake-power-up-on-Thunderbolt-connection/td-p/8935372).
+- **HP 15s / IdeaPad / laptop phổ thông**: **không có** [27](https://h30434.www3.hp.com/t5/Notebook-Boot-and-Lockup/Turn-on-laptop-pc-when-ac-plugged/td-p/9385216) [28](https://forums.lenovo.com/t5/Lenovo-IdeaPad-1xx-3xx-5xx-7xx-Edge-LaVie-Z-Flex-Laptops/Power-ON-when-AC-power-connected-IDEAPAD-Slim-5/m-p/5361587).
+
+Lưu ý: cắt sạc thì laptop **chạy pin**, không tắt — muốn "tắt" phải bảo laptop
+shutdown trước (hoặc để nó tự sleep rồi hết pin). Đây là hạn chế thật của L1.
+
+#### Về L3 — bẫy đã biết, đừng mất thời gian
+
+Có một lỗi có thật, đang mở trên repo arduino-esp32: ESP32-S3 với USB-HID
+**không chuyển sang trạng thái suspend** khi PC ngủ, nên `tud_remote_wakeup()`
+không bao giờ chạy được — dù đã khai `TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP`
+[29](https://github.com/espressif/arduino-esp32/issues/10831). Muốn làm được phải
+dùng ESP-IDF `tinyusb_remote_wakeup()` và xử lý đúng sự kiện
+`TINYUSB_EVENT_SUSPENDED` [30](https://docs.espressif.com/projects/esp-usb/en/latest/esp32s3/usb_device.html).
+
+### 8.5 Cách tự kiểm trên laptop (làm trước khi tin firmware)
+
+Mở **PowerShell** (quyền Admin):
+
+```powershell
+# 1. Laptop đang ngủ kiểu gì?
+powercfg /a
+#    Có "Standby (S3)"        -> sleep cổ điển, WoL khả thi
+#    Có "S0 Low Power Idle"   -> Modern Standby, WoL phụ thuộc hãng + phải cắm sạc
+
+# 2. Card mạng có được phép đánh thức không?  (tên card PHẢI xuất hiện)
+powercfg /devicequery wake_armed
+powercfg /devicequery wake_programmable
+
+# 3. Xem MAC của card mạng (dùng cho magic packet)
+ipconfig /all
+```
+
+Nếu `wake_armed` **không** có tên card mạng, thì chưa cách nào qua mạng đánh thức
+được máy — sửa driver/BIOS trước, đừng đổ lỗi cho mạch.
+
+Kiểm tra "máy tắt còn điện cho card mạng không": **tắt máy, nhìn đèn cổng LAN**.
+Đèn còn sáng = card còn điện = còn hy vọng WoL. Đèn tắt = không bao giờ thức được
+qua mạng [24](https://windowsforum.com/news/how-to-set-up-wake-on-lan-in-windows-11-sleep-shutdown-and-remote-wake.453713/).
+
+### 8.6 Kết luận cho trường hợp của bạn
+
+1. **Cắm mạch vào laptop không giúp WoL** — mạch chỉ cần cùng mạng LAN.
+2. **Cổng USB còn điện khi tắt máy không giúp bật máy** — thiếu USB host và HĐH.
+3. Máy có "Power on when AC attached" → dùng **relay cắt/cấp sạc** là chắc nhất.
+4. Máy không có mục đó → **WoL từ Sleep (cắm sạc)**, và chấp nhận "tắt hẳn thì
+   không bật được từ xa" — đó là giới hạn phần cứng, không phải giới hạn firmware.
+5. Nếu bạn chấp nhận **để laptop Sleep thay vì Shutdown**, mọi thứ dễ hơn rất
+   nhiều và WoL gần như chắc chắn chạy.
