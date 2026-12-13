@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <vector>
 
 /**
  * Wake-on-LAN for hosts reachable from this board.
@@ -46,6 +47,24 @@ bool sendMagicPacket(const uint8_t mac[6], uint8_t repeat = 3, uint16_t port = k
 
 /** Broadcast address for the current STA connection (ip | ~mask). */
 IPAddress currentBroadcast();
+
+/** Render six octets as the canonical "AA:BB:CC:DD:EE:FF". */
+String formatMac(const uint8_t mac[6]);
+
+/** One machine seen in the ARP table of the network this board joined. */
+struct WolHost {
+    IPAddress ip;
+    String mac;
+};
+
+/**
+ * Read the ARP table without touching the display or delaying.
+ *
+ * Used by the WebUI to offer a picker of hosts already seen, and by the menu
+ * after a scan. Returns an empty vector when the board is not on a STA link.
+ * Entries can be stale: ARP knows everyone we talked to, not who is awake.
+ */
+std::vector<WolHost> arpHosts();
 
 /** Menu: pick a host, send the packet, report the result. */
 void wolMenu();

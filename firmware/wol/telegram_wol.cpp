@@ -7,8 +7,11 @@
 #include "core/utils.h"
 #include "core/wifi/wifi_common.h"
 #include "wol.h"
+#include "wol_hosts.h"
 #include <ArduinoJson.h>
 #include <WiFiClientSecure.h>
+#include <cctype> // isalnum for urlEncode
+#include <freertos/semphr.h> // config lock shared with the WebUI save path
 #include <globals.h>
 
 namespace wolbot {
@@ -61,10 +64,12 @@ LPAvTK33sefOT6jEm0pUBsV/fdUID+Ic/n4XuKxe9tQWskMJDE32p2u0mYRlynqI
 /** What the bot answers to. Kept short so replies fit the 284 px panel. */
 constexpr const char *kHelpText =
     "Commands:\n"
-    "/wake <mac>  send magic packet\n"
-    "/hosts       list known MACs\n"
-    "/status      board health\n"
-    "/help        this list";
+    "/wake <name>  wake a machine\n"
+    "/hosts        list your machines\n"
+    "/status       board health\n"
+    "/help         this list\n"
+    "\n"
+    "Names are set in the WebUI, so you never type a MAC.";
 
 struct BotState {
     TaskHandle_t task = nullptr;
@@ -73,7 +78,33 @@ struct BotState {
     volatile uint32_t lastError = 0;
     volatile int64_t lastMessageId = 0;
     char statusText[64] = "idle";
+    /**
+     * Bumped by stop(). stop() waits for the worker to acknowledge and not for
+     * it to finish: a worker parked in a 20 s long-poll would otherwise block
+     * the caller (the HTTP task, when the WebUI stops the bot) for that long.
+     */
+    volatile uint32_t stopEpoch = 0;
+
+    /** Set by applyConfig(); the worker re-reads the token on its next loop. */
+    volatile bool configDirty = false;
+
+    /** Set by the worker right before it exits, so stop() can return early. */
+    volatile bool stopAcked = false;
+
+    /**
+     * Parsed machine list. Static rather than a local: it is 312 bytes, and the
+     * worker's task stack also has to hold a TLS handshake (~8 KB). Only the bot
+     * task touches this, so no lock is needed.
+     */
+    wolhosts::Host hosts[wolhosts::kMaxHosts];
 };
+
+/**
+ * Reading a mutable String (bruceConfig.wolBotToken) while another task rewrites
+ * it can hand back a torn pointer. The token is only copied under this lock, and
+ * so is the config write, so a WebUI save cannot corrupt a live read.
+ */
+SemaphoreHandle_t s_configLock = nullptr;
 
 BotState s_state;
 
@@ -207,47 +238,126 @@ void sendMessage(const String &token, int64_t chatId, const String &text) {
     httpsRequest("/bot" + token + "/sendMessage", body, resp);
 }
 
+/**
+ * Pull the single argument after the command, if any.
+ * "/wake desktop" -> "desktop"; "/wake" -> ""; "/wake@Bot x" -> "x".
+ */
+void commandArgument(const char *text, char *out, size_t outSize) {
+    if (out == nullptr || outSize == 0) return;
+    out[0] = '\0';
+    if (text == nullptr) return;
+    const char *p = text;
+    bool skippedCommand = false;
+    while (*p) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        const char *start = p;
+        while (*p && *p != ' ') p++;
+        if (!skippedCommand) {
+            skippedCommand = true;
+            continue;
+        }
+        size_t len = (size_t)(p - start);
+        if (len >= outSize) len = outSize - 1;
+        memcpy(out, start, len);
+        out[len] = '\0';
+        return;
+    }
+}
+
+/** Parse the saved list into the worker's static buffer. */
+uint8_t loadHosts() {
+    return wolhosts::parseHosts(bruceConfig.wolHosts.c_str(), s_state.hosts, wolhosts::kMaxHosts);
+}
+
+void wakeByMac(const String &token, int64_t chatId, const char *macText, const char *label) {
+    uint8_t mac[6];
+    if (!wol::parseMac(macText, mac)) {
+        sendMessage(token, chatId, String("Saved MAC looks broken: ") + macText);
+        return;
+    }
+    if (WiFi.status() != WL_CONNECTED) {
+        sendMessage(token, chatId, "Board is not on Wi-Fi");
+        return;
+    }
+    if (wol::sendMagicPacket(mac)) {
+        s_state.lastError = 0;
+        sendMessage(token, chatId, String("Magic packet sent to ") + label);
+    } else {
+        s_state.lastError = millis();
+        sendMessage(token, chatId, "Send failed (no broadcast address?)");
+    }
+}
+
 void handleCommand(const String &token, int64_t chatId, const String &text) {
     char cmd[24];
     parseCommand(text.c_str(), cmd, sizeof(cmd));
 
     if (strcmp(cmd, "wake") == 0) {
-        char macText[20];
-        if (!extractMacArgument(text.c_str(), macText, sizeof(macText))) {
-            sendMessage(token, chatId, "Usage: /wake AA:BB:CC:DD:EE:FF");
-            return;
-        }
-        uint8_t mac[6];
-        if (!wol::parseMac(macText, mac)) {
-            sendMessage(token, chatId, String("Bad MAC: ") + macText);
-            return;
-        }
-        if (WiFi.status() != WL_CONNECTED) {
-            sendMessage(token, chatId, "Board is not on Wi-Fi");
-            return;
-        }
-        bool ok = wol::sendMagicPacket(mac);
-        if (ok) {
-            s_state.lastError = 0;
-            sendMessage(token, chatId, String("Magic packet sent to ") + macText);
-        } else {
-            s_state.lastError = millis();
-            sendMessage(token, chatId, "Send failed (no broadcast address?)");
-        }
-        return;
-    }
+        char arg[wolhosts::kMaxNameLen + 1];
+        commandArgument(text.c_str(), arg, sizeof(arg));
 
-    if (strcmp(cmd, "status") == 0) {
-        String msg = "Board: " + WiFi.localIP().toString() + "\n";
-        msg += "RSSI: " + String(WiFi.RSSI()) + " dBm\n";
-        msg += "Free heap: " + String(ESP.getFreeHeap() / 1024) + " KB\n";
-        msg += "Uptime: " + String(millis() / 60000) + " min";
-        sendMessage(token, chatId, msg);
+        // A MAC is still accepted so an old habit keeps working, but it is no
+        // longer required and the help text no longer advertises it.
+        if (arg[0] != '\0' && strchr(arg, ':') != nullptr) {
+            uint8_t probe[6];
+            if (wol::parseMac(arg, probe)) {
+                wakeByMac(token, chatId, arg, arg);
+                return;
+            }
+        }
+
+        char name[wolhosts::kMaxNameLen + 1];
+        wolhosts::normalizeName(arg, name, sizeof(name));
+        uint8_t count = loadHosts();
+        wolhosts::Host *hosts = s_state.hosts;
+
+        // A bare "/wake" means "the machine I use": the marked default, or the
+        // only one saved. With several saved and no default, refuse and list
+        // them rather than pick one at random.
+        if (name[0] == '\0') {
+            const char *def = bruceConfig.wolDefaultHost.c_str();
+            if (def[0] != '\0') {
+                snprintf(name, sizeof(name), "%s", def);
+            } else if (count == 1) {
+                // Exactly one machine saved: a bare "/wake" needs no name and no
+                // default. Without this the lookup below received an empty name
+                // and reported "no machine named ".
+                snprintf(name, sizeof(name), "%s", hosts[0].name);
+            } else {
+                sendMessage(token, chatId, wolhosts::formatHostList(hosts, count, ""));
+                return;
+            }
+        }
+
+        char macText[18];
+        if (!wolhosts::findHost(hosts, count, name, macText, sizeof(macText), true)) {
+            String reply = String("No machine named ") + name + ".\n";
+            reply += wolhosts::formatHostList(hosts, count, bruceConfig.wolDefaultHost.c_str());
+            sendMessage(token, chatId, reply);
+            return;
+        }
+        wakeByMac(token, chatId, macText, name);
         return;
     }
 
     if (strcmp(cmd, "hosts") == 0) {
-        sendMessage(token, chatId, "Use /wake <mac>. Known MACs are in the LAN scan menu.");
+        uint8_t count = loadHosts();
+        wolhosts::Host *hosts = s_state.hosts;
+        sendMessage(token, chatId, wolhosts::formatHostList(hosts, count, bruceConfig.wolDefaultHost.c_str()));
+        return;
+    }
+
+    if (strcmp(cmd, "status") == 0) {
+        // int8_t/uint8_t must be widened: String(int8_t) is the *character*
+        // constructor, so a direct insert produced an empty RSSI line.
+        String msg = "Board: " + WiFi.localIP().toString() + "\n";
+        msg += "RSSI: " + String((int)WiFi.RSSI()) + " dBm\n";
+        msg += "Free heap: " + String((int)(ESP.getFreeHeap() / 1024)) + " KB\n";
+        msg += "Uptime: " + String((long)(millis() / 60000)) + " min\n";
+        uint8_t count = loadHosts();
+        msg += "Machines saved: " + String((int)count);
+        sendMessage(token, chatId, msg);
         return;
     }
 
@@ -263,12 +373,39 @@ void handleCommand(const String &token, int64_t chatId, const String &text) {
 // Worker
 // ---------------------------------------------------------------------------
 
+/** Copy the token under the config lock so a concurrent save cannot tear it. */
+String readBotToken() {
+    if (s_configLock == nullptr) s_configLock = xSemaphoreCreateMutex();
+    String copy;
+    if (s_configLock != nullptr && xSemaphoreTake(s_configLock, pdMS_TO_TICKS(200)) == pdTRUE) {
+        copy = bruceConfig.wolBotToken;
+        xSemaphoreGive(s_configLock);
+    } else {
+        copy = bruceConfig.wolBotToken;
+    }
+    return copy;
+}
+
+String readBotChatId() {
+    if (s_configLock == nullptr) s_configLock = xSemaphoreCreateMutex();
+    String copy;
+    if (s_configLock != nullptr && xSemaphoreTake(s_configLock, pdMS_TO_TICKS(200)) == pdTRUE) {
+        copy = bruceConfig.wolBotChatId;
+        xSemaphoreGive(s_configLock);
+    } else {
+        copy = bruceConfig.wolBotChatId;
+    }
+    return copy;
+}
+
 void botTask(void *param) {
     s_state.running = true;
     s_state.stopRequested = false;
+    s_state.stopAcked = false;
+    s_state.configDirty = false;
 
-    String token = bruceConfig.wolBotToken;
-    String chatId = bruceConfig.wolBotChatId;
+    String token = readBotToken();
+    String chatId = readBotChatId();
     int64_t offset = 0;
 
     // Telegram queues updates while the board is off. Discard them on start so a
@@ -283,6 +420,29 @@ void botTask(void *param) {
     snprintf(s_state.statusText, sizeof(s_state.statusText), "polling");
 
     while (!s_state.stopRequested) {
+        // The token and chat id can be changed from the WebUI while the bot runs.
+        // Pick the new values up here instead of asking the user to stop and
+        // start again: a wrong token saved once used to need a full round trip.
+        if (s_state.configDirty) {
+            String freshToken = readBotToken();
+            String freshChat = readBotChatId();
+            if (freshToken != token) {
+                token = freshToken;
+                offset = 0; // a different bot has its own update stream
+                // Drain whatever the previous bot queued so an old /wake does
+                // not fire at the first poll of the new token.
+                String resp;
+                if (token.length() > 0) {
+                    httpsRequest("/bot" + token + "/getUpdates", "offset=-1&timeout=0", resp);
+                    int idx = resp.indexOf("\"update_id\":");
+                    if (idx >= 0) offset = resp.substring(idx + 12).toInt() + 1;
+                }
+            }
+            chatId = freshChat;
+            s_state.configDirty = false;
+            snprintf(s_state.statusText, sizeof(s_state.statusText), "config applied");
+        }
+
         if (WiFi.status() != WL_CONNECTED) {
             snprintf(s_state.statusText, sizeof(s_state.statusText), "waiting wifi");
             vTaskDelay(pdMS_TO_TICKS(5000));
@@ -335,6 +495,7 @@ void botTask(void *param) {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 
+    s_state.stopAcked = true;
     s_state.running = false;
     s_state.task = nullptr;
     vTaskDelete(nullptr);
@@ -344,12 +505,49 @@ void botTask(void *param) {
 
 bool isRunning() { return s_state.running; }
 
+const char *statusText() { return s_state.statusText; }
+
+uint32_t stopEpoch() { return s_state.stopEpoch; }
+
+void applyConfig() {
+    // Touching a flag is all this does: saving the token from the WebUI must not
+    // block the HTTP handler, and the worker re-reads on its own schedule.
+    s_state.configDirty = true;
+}
+
+void requestStop() {
+    // Flag only: safe to call from the HTTP task, which must not block for even
+    // a second or every other page request queues behind it.
+    if (!s_state.running) return;
+    s_state.stopRequested = true;
+    s_state.stopEpoch++;
+}
+
 void stop() {
     if (!s_state.running) return;
     s_state.stopRequested = true;
+    s_state.stopEpoch++;
     // Do not vTaskDelete from outside: the worker frees its own stack after the
-    // in-flight HTTPS request returns. Give it room for the poll timeout.
-    for (int i = 0; i < 300 && s_state.running; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    // in-flight HTTPS request returns. Wait only for it to ACK the request, not
+    // for it to exit, because a worker parked in a 20 s long-poll would block the
+    // caller (the HTTP task, when the WebUI stops the bot) for that whole window.
+    // Callers must invoke this from a task with a sensible stack, never from a
+    // display callback.
+    for (int i = 0; i < 50 && s_state.running && !s_state.stopAcked; i++) vTaskDelay(pdMS_TO_TICKS(20));
+}
+
+bool stopAcked() { return s_state.stopAcked; }
+
+bool start() {
+    if (isRunning()) return true;
+    if (readBotToken().length() == 0 || readBotChatId().length() == 0) return false;
+    if (ESP.getFreeHeap() < kMinFreeHeap) return false;
+    // The radio is the caller's job for the menu path; the WebUI already runs on
+    // STA when it serves a page, so requiring WIFI_STA here would open a menu on
+    // top of the browser.
+    return xTaskCreatePinnedToCore(
+               botTask, "tgWol", kTaskStack, nullptr, kTaskPriority, nullptr, 1
+           ) == pdPASS;
 }
 
 void telegramMenu() {
@@ -362,6 +560,16 @@ void telegramMenu() {
         String chatLabel = bruceConfig.wolBotChatId.length() == 0
                                ? String("Chat id: not set")
                                : String("Chat id: ") + bruceConfig.wolBotChatId;
+        // A bare "/wake" needs a default. Show it here, because this menu is the
+        // only place on the device that mentions it - the WebUI sets it.
+        uint8_t savedCount = loadHosts();
+        String machineLabel;
+        if (savedCount == 0) {
+            machineLabel = "Machines: none (set in WebUI)";
+        } else {
+            machineLabel = String("Machines: ") + String((int)savedCount);
+            machineLabel += bruceConfig.wolDefaultHost.length() ? " (default " + bruceConfig.wolDefaultHost + ")" : "";
+        }
 
         options = {
             {isRunning() ? "Stop bot" : "Start bot",
@@ -381,9 +589,7 @@ void telegramMenu() {
                  }
                  if (!wifiConnectMenu(WIFI_STA)) return;
 
-                 if (xTaskCreatePinnedToCore(
-                         botTask, "tgWol", kTaskStack, nullptr, kTaskPriority, nullptr, 1
-                     ) != pdPASS) {
+                 if (!start()) {
                      displayError("Task create failed", true);
                      return;
                  }
@@ -400,6 +606,19 @@ void telegramMenu() {
                  if (typed.length() == 0 || typed == "\x1B") return;
                  bruceConfig.setWolBotChatId(typed);
                  rebuild = true;
+             }},
+            {machineLabel, []() {
+                 // Read-only, and deliberately short: the panel is 284 px wide and
+                 // the reason this text exists at all is to say where to edit.
+                 // Typing a 46-char token or a name with three buttons is exactly
+                 // what the WebUI panel is for.
+                 loadHosts();
+                 String msg = "Set in WebUI:\nDashboard > Wake on LAN";
+                 for (uint8_t i = 0; i < wolhosts::kMaxHosts && s_state.hosts[i].name[0]; i++) {
+                     msg += "\n";
+                     msg += s_state.hosts[i].name;
+                 }
+                 displayInfo(msg, true);
              }},
             {"Back", [&rebuild]() {
                  rebuild = false;

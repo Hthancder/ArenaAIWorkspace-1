@@ -32,7 +32,46 @@ constexpr uint32_t kMinFreeHeap = 80000;
 
 /** MAC parsing and magic packet building are shared with the LAN menu. */
 bool isRunning();
+
+/** Short one-word worker state for the WebUI ("polling", "ok", "waiting wifi"). */
+const char *statusText();
+
+/**
+ * Start the worker with the stored token and chat id.
+ *
+ * @return false when the token or chat id is missing, RAM is too low, or the
+ *         task could not be created. Does not touch the radio: the caller is
+ *         responsible for being on Wi-Fi. Idempotent while already running.
+ */
+bool start();
+
+/**
+ * Tell a running worker that the token or chat id changed, so it re-reads them
+ * on its next loop instead of polling with the old token until restarted.
+ * Safe to call from the HTTP task: it only sets a flag.
+ */
+void applyConfig();
+
+/**
+ * Ask the worker to stop without waiting. Returns immediately.
+ *
+ * This is the one the HTTP handler uses: blocking the AsyncTCP task for a
+ * second stalls every other request, including the OTA uploads.
+ */
+void requestStop();
+
+/**
+ * Ask the worker to stop and wait briefly for the ACK. Returns as soon as the worker ACKs (<= about 1 s) or
+ * after a short timeout; the worker may still be finishing an in-flight poll,
+ * so isRunning() can be true for a moment afterwards. Never call from an ISR.
+ */
 void stop();
+
+/** True once the worker has acknowledged a stop and is about to exit. */
+bool stopAcked();
+
+/** Increments on every stop(), so the UI can tell "stopped again" from "still stopped". */
+uint32_t stopEpoch();
 
 /**
  * Menu: configure the token and chat id, start and stop the worker.

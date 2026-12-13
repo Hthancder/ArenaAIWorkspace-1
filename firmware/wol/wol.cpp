@@ -90,17 +90,6 @@ bool sendMagicPacket(const uint8_t mac[6], uint8_t repeat, uint16_t port) {
 
 namespace {
 
-struct WolHost {
-    IPAddress ip;
-    String mac;
-};
-
-String formatMac(const uint8_t mac[6]) {
-    char buf[18];
-    snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-    return String(buf);
-}
-
 bool ensureStaConnected() {
     // A magic packet is useless from AP mode: the radio has to be joined to the
     // same network as the target. wifiConnectMenu() returns false on Esc.
@@ -117,35 +106,6 @@ bool ensureStaConnected() {
  * same mechanism netcut.cpp uses for the Wi-Fi interface (etharp_get_entry), so
  * the entries are ones the stack already resolved.
  */
-std::vector<WolHost> arpHosts() {
-    std::vector<WolHost> found;
-    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-    if (sta == nullptr) return found;
-    struct netif *iface = static_cast<struct netif *>(esp_netif_get_netif_impl(sta));
-    if (iface == nullptr) return found;
-
-    for (uint32_t i = 0; i < ARP_TABLE_SIZE; i++) {
-        ip4_addr_t *ipRet = nullptr;
-        eth_addr *ethRet = nullptr;
-        struct netif *entryIf = nullptr;
-        if (!etharp_get_entry(i, &ipRet, &entryIf, &ethRet)) continue;
-        if (ipRet == nullptr || ethRet == nullptr) continue;
-        if (entryIf != iface) continue; // only hosts on the network we joined
-
-        bool allZero = true, allFF = true;
-        for (int b = 0; b < 6; b++) {
-            if (ethRet->addr[b] != 0x00) allZero = false;
-            if (ethRet->addr[b] != 0xFF) allFF = false;
-        }
-        if (allZero || allFF) continue; // empty slot or broadcast
-
-        WolHost host;
-        host.ip = IPAddress(ipRet->addr);
-        host.mac = formatMac(ethRet->addr);
-        found.push_back(host);
-    }
-    return found;
-}
 
 /** Nudge the stack so hosts appear in the ARP table, then read it. */
 std::vector<WolHost> scanHosts() {
@@ -220,8 +180,43 @@ void pickFromScan() {
     addOptionToMainMenu();
     loopOptions(hostOptions, MENU_TYPE_SUBMENU, "Pick host");
 }
-
 } // namespace
+
+String formatMac(const uint8_t mac[6]) {
+    char buf[18];
+    snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    return String(buf);
+}
+
+std::vector<WolHost> arpHosts() {
+    std::vector<WolHost> found;
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (sta == nullptr) return found;
+    struct netif *iface = static_cast<struct netif *>(esp_netif_get_netif_impl(sta));
+    if (iface == nullptr) return found;
+
+    for (uint32_t i = 0; i < (uint32_t)ARP_TABLE_SIZE; i++) {
+        ip4_addr_t *ipRet = nullptr;
+        eth_addr *ethRet = nullptr;
+        struct netif *entryIf = nullptr;
+        if (!etharp_get_entry(i, &ipRet, &entryIf, &ethRet)) continue;
+        if (ipRet == nullptr || ethRet == nullptr) continue;
+        if (entryIf != iface) continue; // only hosts on the network we joined
+
+        bool allZero = true, allFF = true;
+        for (int b = 0; b < 6; b++) {
+            if (ethRet->addr[b] != 0x00) allZero = false;
+            if (ethRet->addr[b] != 0xFF) allFF = false;
+        }
+        if (allZero || allFF) continue; // empty slot or broadcast
+
+        WolHost host;
+        host.ip = IPAddress(ipRet->addr);
+        host.mac = formatMac(ethRet->addr);
+        found.push_back(host);
+    }
+    return found;
+}
 
 void wolMenu() {
     options = {
