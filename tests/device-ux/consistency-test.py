@@ -372,6 +372,17 @@ check(
     f"each of these rewrites the whole config inside the handler: {sorted(set(offenders))}",
 )
 
+# (26) The saver must not write the config while a firmware image is being
+#      written. LittleFS and Update() share the same flash; an overlapped write
+#      is how an OTA ends in a reboot that cannot mount the filesystem.
+save_task = web_src[web_src.find("static void configSaveTask"):]
+save_task = save_task[:save_task.find("\n}\n")] if save_task else ""
+check(
+    "(26) the config saver must wait for an OTA to finish",
+    "isOtaInProgress()" in save_task,
+    "configSaveTask can write LittleFS while Update() writes the app image",
+)
+
 print("UI/UX consistency checks passed")
 
 if fails:

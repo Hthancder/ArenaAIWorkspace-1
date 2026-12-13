@@ -19894,7 +19894,7 @@ index 0000000..a28c8b5
 +
 +#endif
 diff --git a/src/core/wifi/webInterface.cpp b/src/core/wifi/webInterface.cpp
-index a8679bd..bce9b73 100644
+index a8679bd..da53804 100644
 --- a/src/core/wifi/webInterface.cpp
 +++ b/src/core/wifi/webInterface.cpp
 @@ -1,19 +1,53 @@
@@ -19951,7 +19951,7 @@ index a8679bd..bce9b73 100644
  #include <globals.h>
  
  File uploadFile;
-@@ -22,12 +56,756 @@ FS _webFS = LittleFS;
+@@ -22,12 +56,766 @@ FS _webFS = LittleFS;
  const int default_webserverporthttp = 80;
  
  // WiFi as an Access Point
@@ -20118,6 +20118,8 @@ index a8679bd..bce9b73 100644
 +static TaskHandle_t s_configSaveTask = nullptr;
 +static volatile bool s_configSavePending = false;
 +
++bool isOtaInProgress(); // defined below; the saver must not write flash during OTA
++
 +static void configSaveTask(void *pvParameters) {
 +    (void)pvParameters;
 +    for (;;) {
@@ -20125,6 +20127,14 @@ index a8679bd..bce9b73 100644
 +        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 +        // Let the rest of the burst arrive before touching flash.
 +        vTaskDelay(pdMS_TO_TICKS(150));
++        if (!s_configSavePending) continue;
++        // Never write LittleFS while a firmware image is being written. Both
++        // touch the same flash; overlapped writes are how an OTA ends with a
++        // reboot that cannot mount the filesystem. Wait the transfer out, then
++        // save, because the RESTART always follows the commit.
++        if (isOtaInProgress()) {
++            while (isOtaInProgress()) vTaskDelay(pdMS_TO_TICKS(500));
++        }
 +        if (!s_configSavePending) continue;
 +        s_configSavePending = false;
 +        bruceConfig.persistConfig();
@@ -20710,7 +20720,7 @@ index a8679bd..bce9b73 100644
  
  // Generate random token
  String generateToken(int length = 24) {
-@@ -42,36 +820,73 @@ String generateToken(int length = 24) {
+@@ -42,36 +830,73 @@ String generateToken(int length = 24) {
  **  Turn off the WebUI
  **********************************************************************/
  void stopWebUi() {
@@ -20799,7 +20809,7 @@ index a8679bd..bce9b73 100644
  
      // Disconnect WiFi AP mode if it's the WebUI's AP
      // Check if we're in AP or APSTA mode (used by WebUI)
-@@ -82,30 +897,41 @@ void cleanlyStopWebUiForWiFiFeature() {
+@@ -82,30 +907,41 @@ void cleanlyStopWebUiForWiFiFeature() {
          vTaskDelay(pdMS_TO_TICKS(250));
      }
  
@@ -20858,7 +20868,7 @@ index a8679bd..bce9b73 100644
  }
  
  /**********************************************************************
-@@ -127,6 +953,7 @@ String humanReadableSize(uint64_t bytes) {
+@@ -127,6 +963,7 @@ String humanReadableSize(uint64_t bytes) {
  String listFiles(FS &fs, const String &folder) {
      // log_i("Listfiles Start");
      String returnText = "pa:" + folder + ":0\n";
@@ -20866,7 +20876,7 @@ index a8679bd..bce9b73 100644
      // Serial.println("Listing files stored on SD");
  
      _webFS = fs;
-@@ -168,19 +995,26 @@ String listFiles(FS &fs, const String &folder) {
+@@ -168,19 +1005,26 @@ String listFiles(FS &fs, const String &folder) {
  ** used by server->on functions to discern whether a user has the correct
  ** httpapitoken OR is authenticated by username and password
  **********************************************************************/
@@ -20905,7 +20915,7 @@ index a8679bd..bce9b73 100644
      if (onFailureReturnLoginPage) {
          serveWebUIFile(request, "login.html", "text/html", true, login_html, login_html_size);
      } else {
-@@ -220,49 +1054,68 @@ void createDirRecursive(const String &path, FS fs) {
+@@ -220,49 +1064,68 @@ void createDirRecursive(const String &path, FS fs) {
  **  Function: handleUpload
  ** handles uploads to the filserver
  **********************************************************************/
@@ -21013,7 +21023,7 @@ index a8679bd..bce9b73 100644
      }
  }
  
-@@ -272,43 +1125,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
+@@ -272,43 +1135,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
  **  Function: drawWebUiScreen
  **  Draw information on screen of WebUI.
  **********************************************************************/
@@ -21084,11 +21094,8 @@ index a8679bd..bce9b73 100644
 +    int fillW = ((barW - 4) * (int)pct) / 100;
 +    if (fillW > 0) {
 +        tft.fillRoundRect(barX + 2, barY + 2, fillW, barH - 4, 2, bruceConfig.priColor);
-     }
- 
--    tft.setCursor(padX, currentY);
--    if (mdnsRunning) tft.print("Url: http://bruce.local");
--    currentY += LH * FP + 6;
++    }
++
 +    char progLine[44];
 +    unsigned long kbDone = (unsigned long)(written / 1024);
 +    unsigned long kbTotal = (unsigned long)(total / 1024);
@@ -21098,18 +21105,18 @@ index a8679bd..bce9b73 100644
 +        snprintf(progLine, sizeof(progLine), "%u%%  (%lu / %lu KB)", pct, kbDone, kbTotal);
 +    } else {
 +        snprintf(progLine, sizeof(progLine), "%lu KB written", kbDone);
-+    }
+     }
 +    tft.setTextSize(1);
 +    tft.setTextColor(TFT_WHITE, cardBg);
 +    tft.drawCentreString(progLine, tftWidth / 2, boxY + 68, 1);
-+
+ 
+-    tft.setCursor(padX, currentY);
+-    if (mdnsRunning) tft.print("Url: http://bruce.local");
+-    currentY += LH * FP + 6;
 +    tft.setTextColor(bruceConfig.secColor, cardBg);
 +    tft.drawCentreString("Do not power off device", tftWidth / 2, boxY + 84, 1);
 +}
- 
--    tft.setCursor(padX, currentY);
--    tft.print("IP:  " + txt);
--    currentY += LH * FP + 6;
++
 +#if defined(DSOLUTION_183_2MIC)
 +bool otaUiConsumeRedraw() {
 +    if (!uxIsMenuTask()) return false;
@@ -21117,7 +21124,10 @@ index a8679bd..bce9b73 100644
 +    s_otaUiNeedsRedraw = false;
 +    return redraw;
 +}
-+
+ 
+-    tft.setCursor(padX, currentY);
+-    tft.print("IP:  " + txt);
+-    currentY += LH * FP + 6;
 +// The OTA screen is drawn by the UI owner task. This function is reached from
 +// check(), which a menu calls 6-9 times per loop iteration, and the InputHandler
 +// task calls it too -- so it MUST NOT WAIT AT ALL.
@@ -21236,7 +21246,7 @@ index a8679bd..bce9b73 100644
  
  #if defined(HAS_TOUCH)
      TouchFooter();
-@@ -348,11 +1354,29 @@ void serveWebUIFile(
+@@ -348,11 +1364,29 @@ void serveWebUIFile(
  ) {
      AsyncWebServerResponse *response = nullptr;
      FS *fs = NULL;
@@ -21270,7 +21280,7 @@ index a8679bd..bce9b73 100644
      if (fs) {
          response = request->beginResponse(*fs, "/BruceWebUI/" + filename, contentType);
      } else {
-@@ -361,6 +1385,7 @@ void serveWebUIFile(
+@@ -361,6 +1395,7 @@ void serveWebUIFile(
                           ";--sec-color:" + color565ToWebHex(bruceConfig.secColor) +
                           ";--background:" + color565ToWebHex(bruceConfig.bgColor) + ";}";
              AsyncWebServerResponse *themeResponse = request->beginResponse(200, "text/css", css);
@@ -21278,7 +21288,7 @@ index a8679bd..bce9b73 100644
              request->send(themeResponse);
              return;
          }
-@@ -369,6 +1394,7 @@ void serveWebUIFile(
+@@ -369,6 +1404,7 @@ void serveWebUIFile(
              if (!response->addHeader("Content-Encoding", "gzip")) log_e("Failed to add gzip header");
          }
      }
@@ -21286,7 +21296,7 @@ index a8679bd..bce9b73 100644
      request->send(response);
  }
  
-@@ -379,11 +1405,12 @@ void serveWebUIFile(
+@@ -379,11 +1415,12 @@ void serveWebUIFile(
  static bool startMdnsResponder() {
      RAM_LOG("before MDNS");
  
@@ -21301,7 +21311,7 @@ index a8679bd..bce9b73 100644
  
      RAM_LOG("after MDNS");
      return true;
-@@ -417,7 +1444,14 @@ void configureWebServer() {
+@@ -417,7 +1454,14 @@ void configureWebServer() {
                  response->addHeader("Location", "/");
                  response->addHeader("Set-Cookie", "BRUCESESSION=" + token + "; Path=/; HttpOnly");
                  request->send(response);
@@ -21317,7 +21327,7 @@ index a8679bd..bce9b73 100644
                  return;
              }
          }
-@@ -437,7 +1471,8 @@ void configureWebServer() {
+@@ -437,7 +1481,8 @@ void configureWebServer() {
                  int end = c.indexOf(';', start);
                  if (end == -1) end = c.length();
                  String token = c.substring(start, end);
@@ -21327,7 +21337,7 @@ index a8679bd..bce9b73 100644
              }
          }
          AsyncWebServerResponse *response = request->beginResponse(302);
-@@ -456,148 +1491,1585 @@ void configureWebServer() {
+@@ -456,147 +1501,1584 @@ void configureWebServer() {
      server->on("/index.js", HTTP_GET, [](AsyncWebServerRequest *request) {
          serveWebUIFile(request, "index.js", "text/javascript", true, index_js, index_js_size);
      });
@@ -21539,11 +21549,11 @@ index a8679bd..bce9b73 100644
 +            if (name.isEmpty() || content.isEmpty()) {
 +                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Name and content required\"}");
 +                return;
-+            }
+             }
 +            bool updated=false;
 +            for (auto &e : bruceConfig.qrCodes) {
 +                if (e.menuName.equalsIgnoreCase(name)) { e.content = content; updated=true; break; }
-             }
++            }
 +            // RAM only; addQrCodeEntry() would rewrite the whole config here.
 +            if (!updated) bruceConfig.qrCodes.push_back({name, content});
 +            webUiRequestConfigSave();
@@ -21650,7 +21660,7 @@ index a8679bd..bce9b73 100644
 +            long ms = 0;
 +            if (request->hasArg("confirmMs") && !parseBounded("confirmMs", 1000, 10000, ms)) {
 +                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"confirmMs must be 1000..10000\"}"); return;
-+            }
+             }
 +            bruceConfig.badUsbAutoRun.confirmWindow = cw;
 +            // Same rule as setBadUsbAutoRunConfirm(): only a non-zero value
 +            // replaces the stored countdown.
@@ -21677,7 +21687,7 @@ index a8679bd..bce9b73 100644
 +            if (xTaskCreate(badUsbAutoRunTestTask, "badUsbAutoTest", 6144, nullptr, 1, nullptr) != pdPASS) {
 +                request->send(503, "application/json", "{\"ok\":false,\"msg\":\"Unable to schedule test\"}");
 +                return;
-             }
++            }
 +            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Test run triggered — watch device screen\"}");
 +#else
 +            request->send(501, "application/json", "{\"ok\":false,\"msg\":\"USB HID unavailable\"}");
@@ -21802,8 +21812,8 @@ index a8679bd..bce9b73 100644
 +                bruceConfig.bright = (uint8_t)br;
 +                bruceConfig.validateBrightValue();
 +                setBrightness((uint8_t)br, false);
-             }
-         }
++            }
++        }
 +#if !defined(HAS_RTC)
 +        if (request->hasArg("epoch")) {
 +            long long ep = atoll(request->arg("epoch").c_str());
@@ -21812,8 +21822,8 @@ index a8679bd..bce9b73 100644
 +                clock_set = true;
 +                struct timeval tv = {.tv_sec = (time_t)ep, .tv_usec = 0};
 +                settimeofday(&tv, nullptr);
-+            }
-+        }
+             }
+         }
 +#endif
 +        if (bruceConfig.mdnsHost != prevMdns && mdnsRunning) {
 +            MDNS.end();
@@ -21851,7 +21861,6 @@ index a8679bd..bce9b73 100644
 -    // Download, create folder and delete
 -    server->on("/file", HTTP_GET, [](AsyncWebServerRequest *request) {
 -        if (checkUserWebAuth(request)) {
--            if (request->hasArg("name") && request->hasArg("action")) {
 +    // Wi-Fi Status & LAN Wi-Fi Setup (allows switching from AP to 192.168.x.x LAN from browser)
 +    server->on("/wifistatus", HTTP_GET, [](AsyncWebServerRequest *request) {
 +        if (!checkUserWebAuth(request)) return;
@@ -23023,11 +23032,10 @@ index a8679bd..bce9b73 100644
 +    // Download, create folder and delete
 +    server->on("/file", HTTP_GET, [](AsyncWebServerRequest *request) {
 +        if (checkUserWebAuth(request)) {
-+            if (request->hasArg("name") && request->hasArg("action")) {
+             if (request->hasArg("name") && request->hasArg("action")) {
                  String fileName = request->arg("name").c_str();
                  String fileAction = request->arg("action").c_str();
-                 String fileSys = request->arg("fs").c_str();
-@@ -632,6 +3104,11 @@ void configureWebServer() {
+@@ -632,6 +3114,11 @@ void configureWebServer() {
                  } else {
                      if (strcmp(fileAction.c_str(), "download") == 0) {
                          request->send(*fs, fileName, "application/octet-stream", true);
@@ -23039,7 +23047,7 @@ index a8679bd..bce9b73 100644
                      } else if (strcmp(fileAction.c_str(), "image") == 0) {
                          String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
                          // https://www.iana.org/assignments/media-types/media-types.xhtml#image
-@@ -700,7 +3177,7 @@ void configureWebServer() {
+@@ -700,7 +3187,7 @@ void configureWebServer() {
  
                  File editFile = fs->open(fileName, FILE_WRITE);
                  if (editFile) {
@@ -23048,7 +23056,7 @@ index a8679bd..bce9b73 100644
                          request->send(200, "text/plain", "File edited: " + fileName);
                      } else {
                          request->send(500, "text/plain", "Failed to write to file: " + fileName);
-@@ -720,7 +3197,13 @@ void configureWebServer() {
+@@ -720,7 +3207,13 @@ void configureWebServer() {
      server->on(
          "/upload",
          HTTP_POST,
@@ -23063,7 +23071,7 @@ index a8679bd..bce9b73 100644
          handleUpload
      );
  
-@@ -730,13 +3213,436 @@ void configureWebServer() {
+@@ -730,13 +3223,436 @@ void configureWebServer() {
              if (request->hasArg("usr") && request->hasArg("pwd")) {
                  const char *usr = request->arg("usr").c_str();
                  const char *pwd = request->arg("pwd").c_str();
@@ -23077,9 +23085,9 @@ index a8679bd..bce9b73 100644
 +                bruceConfig.webUI.pwd = pwd;
 +                request->send(200, "text/plain", "User: " + String(usr) + " configured.");
 +                webUiRequestConfigSave();
-+            }
-+        }
-+    });
+             }
+         }
+     });
 +
 +
 +    // Evil Portal Templates — WebUI CRUD for /portal_templates/*.html
@@ -23226,7 +23234,7 @@ index a8679bd..bce9b73 100644
 +                } else {
 +                    request->send(409, "application/json", "{\"ok\":false,\"msg\":\"" + jsonEscape(err) + "\"}");
 +                }
-             }
++            }
 +        } else if (act == "stop") {
 +            naptStop(false);
 +            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"NAPT Router stopped\"}");
@@ -23264,9 +23272,9 @@ index a8679bd..bce9b73 100644
 +                          jsonEscape(msg) + "\"}");
 +        } else {
 +            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid action\"}");
-         }
++        }
 +#endif
-     });
++    });
 +
 +    // 2B/2C: WPAD PAC. Kept unauthenticated and AP-only so captive clients can
 +    // discover the cleartext HTTP proxy. When the inspector is OFF the PAC
@@ -23504,7 +23512,7 @@ index a8679bd..bce9b73 100644
      server->begin();
      Serial.println("Webserver started");
  }
-@@ -745,25 +3651,78 @@ void configureWebServer() {
+@@ -745,25 +3661,78 @@ void configureWebServer() {
  **  Function: startWebUi
  **  Start the WebUI
  **********************************************************************/
@@ -23546,9 +23554,8 @@ index a8679bd..bce9b73 100644
 +        wifiIP = WiFi.localIP().toString();
 +        if (server && !mdnsRunning) mdnsRunning = startMdnsResponder();
 +        return true;
-     }
- 
--    // configure web server
++    }
++
 +    if (WiFi.getMode() & WIFI_MODE_AP) {
 +        if (mdnsRunning) {
 +            MDNS.end();
@@ -23562,8 +23569,9 @@ index a8679bd..bce9b73 100644
 +        wifiIP = WiFi.localIP().toString();
 +        if (server) mdnsRunning = startMdnsResponder();
 +        return true;
-+    }
-+
+     }
+ 
+-    // configure web server
 +    return wifiConnectMenu(WIFI_STA);
 +}
 +
@@ -23592,7 +23600,7 @@ index a8679bd..bce9b73 100644
          new (server) AsyncWebServer(default_webserverporthttp);
  
          configureWebServer();
-@@ -771,24 +3730,213 @@ void startWebUi(bool mode_ap) {
+@@ -771,24 +3740,213 @@ void startWebUi(bool mode_ap) {
          isWebUIActive = true;
      }
      tft.setLogging();
