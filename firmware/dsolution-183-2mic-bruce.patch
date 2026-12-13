@@ -11904,18 +11904,33 @@ index d8ec5e0..d1c5953 100644
  	; elecrow-28B
  	; elecrow-35B
 diff --git a/src/core/config.cpp b/src/core/config.cpp
-index e7ceca1..8f6e85a 100644
+index e7ceca1..34901b8 100644
 --- a/src/core/config.cpp
 +++ b/src/core/config.cpp
-@@ -2,6 +2,7 @@
+@@ -2,6 +2,22 @@
  #include "mifare_keys_manager.h"
  #include "sd_functions.h"
  #include <algorithm>
 +#include <freertos/semphr.h> // saveFile() is reachable from two tasks
++
++/**
++ * Lock for the session list.
++ *
++ * webUISessions is written by the HTTP task (login, logout) and read by toJson()
++ * while a save is in progress. It cannot share the save mutex: the login path
++ * would then hold up a save and vice versa. toJson() walks a copy taken under
++ * this lock, so it never iterates a vector that is being modified.
++ *
++ * Defined here because toJson() needs it; saveFile() lives further down.
++ */
++static SemaphoreHandle_t configSessionsMutex() {
++    static SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
++    return mutex;
++}
  
  JsonDocument BruceConfig::toJson() const {
      JsonDocument jsonDoc;
-@@ -14,6 +15,8 @@ JsonDocument BruceConfig::toJson() const {
+@@ -14,6 +30,8 @@ JsonDocument BruceConfig::toJson() const {
      setting["themeOnSd"] = theme.fs;
  
      setting["dimmerSet"] = dimmerSet;
@@ -11924,7 +11939,7 @@ index e7ceca1..8f6e85a 100644
      setting["bright"] = bright;
      setting["automaticTimeUpdateViaNTP"] = automaticTimeUpdateViaNTP;
      setting["tmz"] = tmz;
-@@ -22,8 +25,12 @@ JsonDocument BruceConfig::toJson() const {
+@@ -22,8 +40,12 @@ JsonDocument BruceConfig::toJson() const {
      setting["soundEnabled"] = soundEnabled;
      setting["soundVolume"] = soundVolume;
      setting["wifiAtStartup"] = wifiAtStartup;
@@ -11937,7 +11952,7 @@ index e7ceca1..8f6e85a 100644
  
  #ifdef HAS_RGB_LED
      setting["ledBright"] = ledBright;
-@@ -38,13 +45,31 @@ JsonDocument BruceConfig::toJson() const {
+@@ -38,13 +60,31 @@ JsonDocument BruceConfig::toJson() const {
      _webUI["user"] = webUI.user;
      _webUI["pwd"] = webUI.pwd;
      JsonObject _webUISessions = setting["webUISessions"].to<JsonObject>();
@@ -11970,7 +11985,7 @@ index e7ceca1..8f6e85a 100644
  
      JsonArray _evilWifiNames = setting["evilWifiNames"].to<JsonArray>();
      for (auto key : evilWifiNames) _evilWifiNames.add(key);
-@@ -74,6 +99,38 @@ JsonDocument BruceConfig::toJson() const {
+@@ -74,6 +114,38 @@ JsonDocument BruceConfig::toJson() const {
      setting["badUSBBLEKeyDelay"] = badUSBBLEKeyDelay;
      setting["badUSBBLEShowOutput"] = badUSBBLEShowOutput;
  
@@ -12009,7 +12024,7 @@ index e7ceca1..8f6e85a 100644
      JsonArray dm = setting["disabledMenus"].to<JsonArray>();
      for (int i = 0; i < disabledMenus.size(); i++) { dm.add(disabledMenus[i]); }
  
-@@ -160,6 +217,16 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -160,6 +232,16 @@ void BruceConfig::fromFile(bool checkFS) {
          count++;
          log_e("Fail");
      }
@@ -12026,7 +12041,7 @@ index e7ceca1..8f6e85a 100644
      if (!setting["bright"].isNull()) {
          bright = setting["bright"].as<int>();
      } else {
-@@ -208,6 +275,11 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -208,6 +290,11 @@ void BruceConfig::fromFile(bool checkFS) {
          count++;
          log_e("Fail");
      }
@@ -12038,7 +12053,7 @@ index e7ceca1..8f6e85a 100644
      if (!setting["instantBoot"].isNull()) {
          instantBoot = setting["instantBoot"].as<int>();
      } else {
-@@ -219,6 +291,21 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -219,6 +306,21 @@ void BruceConfig::fromFile(bool checkFS) {
      } else {
          keyboardLang = "QWERTY";
      }
@@ -12060,7 +12075,7 @@ index e7ceca1..8f6e85a 100644
  
  #ifdef HAS_RGB_LED
      if (!setting["ledBright"].isNull()) {
-@@ -300,6 +387,12 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -300,6 +402,12 @@ void BruceConfig::fromFile(bool checkFS) {
          count++;
          log_e("TerminalLog not found, using default");
      }
@@ -12073,7 +12088,7 @@ index e7ceca1..8f6e85a 100644
  
      // Wifi List
      if (!setting["wifi"].isNull()) {
-@@ -415,6 +508,46 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -415,6 +523,46 @@ void BruceConfig::fromFile(bool checkFS) {
          log_e("Fail");
      }
  
@@ -12120,7 +12135,7 @@ index e7ceca1..8f6e85a 100644
      if (!setting["disabledMenus"].isNull()) {
          disabledMenus.clear();
          JsonArray dm = setting["disabledMenus"].as<JsonArray>();
-@@ -443,7 +576,57 @@ void BruceConfig::fromFile(bool checkFS) {
+@@ -443,7 +591,44 @@ void BruceConfig::fromFile(bool checkFS) {
      log_i("Using config from file");
  }
  
@@ -12156,19 +12171,6 @@ index e7ceca1..8f6e85a 100644
 +    if (mutex != nullptr) xSemaphoreGive(mutex);
 +}
 +
-+/**
-+ * Separate lock for the session list.
-+ *
-+ * webUISessions is written by the HTTP task (login, logout) and read by toJson()
-+ * while a save is in progress. It cannot share the save mutex: the login path
-+ * would then hold up a save and vice versa. A copy is taken under this lock so
-+ * the JSON walk never iterates a vector that is being modified.
-+ */
-+static SemaphoreHandle_t configSessionsMutex() {
-+    static SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
-+    return mutex;
-+}
-+
  void BruceConfig::saveFile() {
 +    // Wait rather than skip: a skipped save means the user's change is lost and
 +    // the next boot reverts it, which is worse than a short delay. The wait is
@@ -12178,7 +12180,7 @@ index e7ceca1..8f6e85a 100644
      FS *fs = &LittleFS;
      JsonDocument jsonDoc = toJson();
  
-@@ -452,17 +635,22 @@ void BruceConfig::saveFile() {
+@@ -452,17 +637,22 @@ void BruceConfig::saveFile() {
      if (!file) {
          log_e("Failed to open config file");
          file.close();
@@ -12203,7 +12205,7 @@ index e7ceca1..8f6e85a 100644
  }
  
  void BruceConfig::factoryReset() {
-@@ -474,11 +662,16 @@ void BruceConfig::factoryReset() {
+@@ -474,11 +664,16 @@ void BruceConfig::factoryReset() {
  
  void BruceConfig::validateConfig() {
      validateDimmerValue();
@@ -12220,7 +12222,7 @@ index e7ceca1..8f6e85a 100644
  #ifdef HAS_RGB_LED
      validateLedBrightValue();
      validateLedColorValue();
-@@ -493,6 +686,7 @@ void BruceConfig::validateConfig() {
+@@ -493,6 +688,7 @@ void BruceConfig::validateConfig() {
      validateMainMenuStyle();
      validateBadUSBBLEKeyboardLayout();
      validateBadUSBBLEKeyDelay();
@@ -12228,7 +12230,7 @@ index e7ceca1..8f6e85a 100644
      validateEvilEndpointCreds();
      validateEvilEndpointSsid();
      validateEvilPasswordMode();
-@@ -511,8 +705,29 @@ void BruceConfig::setDimmer(int value) {
+@@ -511,8 +707,29 @@ void BruceConfig::setDimmer(int value) {
  }
  
  void BruceConfig::validateDimmerValue() {
@@ -12260,7 +12262,7 @@ index e7ceca1..8f6e85a 100644
  }
  
  void BruceConfig::setBright(uint8_t value) {
-@@ -580,6 +795,58 @@ void BruceConfig::validateWifiAtStartupValue() {
+@@ -580,6 +797,58 @@ void BruceConfig::validateWifiAtStartupValue() {
      if (wifiAtStartup > 1) wifiAtStartup = 1;
  }
  
@@ -12319,7 +12321,7 @@ index e7ceca1..8f6e85a 100644
  #ifdef HAS_RGB_LED
  void BruceConfig::setLedBright(int value) {
      ledBright = value;
-@@ -663,6 +930,34 @@ void BruceConfig::setTerminalLog(bool value) {
+@@ -663,6 +932,34 @@ void BruceConfig::setTerminalLog(bool value) {
      saveFile();
  }
  
@@ -12354,7 +12356,7 @@ index e7ceca1..8f6e85a 100644
  void BruceConfig::addWifiCredential(const String &ssid, const String &pwd) {
      wifi[ssid] = pwd;
      saveFile();
-@@ -801,7 +1096,7 @@ void BruceConfig::setMainMenuStyle(int value) {
+@@ -801,7 +1098,7 @@ void BruceConfig::setMainMenuStyle(int value) {
  
  void BruceConfig::validateMainMenuStyle() {
      if (mainMenuStyle < MAIN_MENU_CAROUSEL || mainMenuStyle > MAIN_MENU_GRID)
@@ -12363,7 +12365,7 @@ index e7ceca1..8f6e85a 100644
  }
  
  void BruceConfig::setBadUSBBLEKeyboardLayout(int value) {
-@@ -829,6 +1124,44 @@ void BruceConfig::setBadUSBBLEShowOutput(bool value) {
+@@ -829,6 +1126,44 @@ void BruceConfig::setBadUSBBLEShowOutput(bool value) {
      badUSBBLEShowOutput = value;
      saveFile();
  }
@@ -12408,7 +12410,7 @@ index e7ceca1..8f6e85a 100644
  void BruceConfig::ensureMifareKeysLoaded() {
      if (!_mifareKeysLoaded) {
          MifareKeysManager::ensureLoaded(mifareKeys);
-@@ -881,19 +1214,38 @@ void BruceConfig::removeQrCodeEntry(const String &menuName) {
+@@ -881,19 +1216,37 @@ void BruceConfig::removeQrCodeEntry(const String &menuName) {
  }
  
  void BruceConfig::addWebUISession(const String &token) {
@@ -12439,7 +12441,6 @@ index e7ceca1..8f6e85a 100644
 +    if (locked) xSemaphoreGive(m);
 +}
 +
-+
 +void BruceConfig::persistConfig() { saveFile(); }
 +
 +void BruceConfig::removeWebUISession(const String &token) {
@@ -12449,7 +12450,7 @@ index e7ceca1..8f6e85a 100644
      saveFile();
  }
  
-@@ -904,18 +1256,17 @@ bool BruceConfig::isValidWebUISession(const String &token) {
+@@ -904,18 +1257,17 @@ bool BruceConfig::isValidWebUISession(const String &token) {
          return false; // Token not found
      }
  
