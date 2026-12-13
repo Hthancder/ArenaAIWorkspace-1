@@ -328,6 +328,8 @@ sudo tcpdump -i eth0 -n -X "udp dst port 9" | head -40
 28. [Lenovo IdeaPad: không có power-on-AC](https://forums.lenovo.com/t5/Lenovo-IdeaPad-1xx-3xx-5xx-7xx-Edge-LaVie-Z-Flex-Laptops/Power-ON-when-AC-power-connected-IDEAPAD-Slim-5/m-p/5361587)
 29. [arduino-esp32 #10831: USB-HID không suspend nên remote wakeup thất bại](https://github.com/espressif/arduino-esp32/issues/10831)
 30. [ESP-IDF: tinyusb_remote_wakeup + TINYUSB_EVENT_SUSPENDED](https://docs.espressif.com/projects/esp-usb/en/latest/esp32s3/usb_device.html)
+31. [Intel: Advanced Wireless Adapter Settings — Wake on Magic Packet cho 7260/7265](https://www.intel.com/content/www/us/en/support/articles/000005585/wireless/legacy-intel-wireless-products.html)
+32. [Intel WiFi Adapter Information Guide (PDF) — bảng thuộc tính WoWLAN](https://fcc.report/FCC-ID/bejnt14t90n/4467789.pdf)
 
 ---
 
@@ -723,3 +725,121 @@ broadcast: kiểm `/status`.
 - RAM dùng cho TLS: task 10 KB stack; code từ chối chạy nếu còn dưới 80 KB RAM
   trống, để không chết giữa lúc bắt tay TLS.
 - Task chạy ưu tiên 1 (thấp hơn UI) nên màn hình không bị đơ.
+
+---
+
+## 11. Card Intel Dual Band Wireless-AC 7265 — tin tốt
+
+Card này **có hỗ trợ Wake on Wireless LAN (WoWLAN)**, và Intel tài liệu hoá đúng
+mục cần bật cho dòng 7260/7265: **"Wake on Magic Packet"** trong tab Advanced của
+driver, kèm các mục offload riêng cho WoWLAN [31](https://www.intel.com/content/www/us/en/support/articles/000005585/wireless/legacy-intel-wireless-products.html) [32](https://fcc.report/FCC-ID/bejnt14t90n/4467789.pdf).
+
+Nghĩa là: **có đường để đánh thức laptop qua Wi-Fi**, không cần cắm cáp.
+
+### Bật trên Windows (Driver)
+
+```
+Device Manager → Network adapters → Intel(R) Dual Band Wireless-AC 7265 → Properties
+```
+
+**Tab Advanced** — đây là chỗ quyết định:
+
+| Mục | Đặt thành | Ghi chú |
+|---|---|---|
+| **Wake on Magic Packet** | **Enabled** | Bắt buộc. Intel ghi mặc định đã Enabled, nhưng phải kiểm |
+| **Wake on Pattern Match** | **Disabled** | Bật thì máy tự tỉnh vì traffic lặt vặt (ARP, TCP SYN) — hao pin |
+| **ARP offload for WoWLAN** | **Enabled** | Card tự trả lời ARP khi ngủ, để máy ngủ sâu hơn |
+| **NS offload for WoWLAN** | **Enabled** | Tương tự cho IPv6 |
+| **GTK rekeying for WoWLAN** | **Enabled** | Giữ khoá Wi-Fi khi ngủ; tắt đi thì mất kết nối sau khi AP đổi khoá |
+| **Sleep on WoWLAN Disconnect** | **Disabled** | Bật thì mất kết nối là máy ngủ, khó đánh thức |
+| **U-APSD support** | **Disabled** (nếu gặp lỗi) | Một số mạng làm WoWLAN không ổn định |
+
+**Tab Power Management** — bắt buộc:
+
+```
+☑ Allow the computer to turn off this device to save power   ← phải BẬT
+☑ Allow this device to wake the computer
+☑ Only allow a magic packet to wake the computer
+```
+
+> **Cạm bẫy với card Intel:** nếu **"Allow the computer to turn off this device to
+> save power"** bị **TẮT**, thì các ô wake bên dưới bị **mờ đi** và card có thể bị
+> cắt điện khi ngủ — WoWLAN không chạy. Phải bật nó thì các ô wake mới dùng được.
+
+### Bật trên MẠNG
+
+WoWLAN cần card **vẫn kết nối AP** khi laptop ngủ:
+
+1. **Chỉ dùng băng 2,4 GHz** cho chắc (7265 hỗ trợ cả 5 GHz, nhưng 2,4 GHz xuyên
+   tường tốt hơn — laptop ngủ ở phòng khác vẫn giữ được liên kết).
+2. **Tắt "ngắt Wi-Fi khi ngủ"** của Windows: `Power Options → Change plan settings
+   → Change advanced power settings → Wireless Adapter Settings → Power Saving
+   Mode → On battery/Plugged in: Maximum Performance`.
+3. Router: **tắt** các tính năng đá client khi "idle" (một số router gọi là
+   *Inactivity timeout*, *Idle disconnect*) — bị đá là mất đường đánh thức.
+
+### Kiểm chứng trên máy này
+
+```powershell
+# 1. Card có trong danh sách được phép đánh thức?
+powercfg /devicequery wake_armed
+#    PHẢI thấy: Intel(R) Dual Band Wireless-AC 7265
+
+# 2. Trình điều khiển có phơi ra tính năng WoWLAN?
+Get-NetAdapterAdvancedProperty -Name "Wi-Fi" |
+  Where-Object RegistryKeyword -match 'Wake|WoWLAN|Offload' |
+  Format-Table DisplayName, DisplayValue, RegistryKeyword
+
+# 3. Sau khi thử đánh thức, xem ai đánh thức
+powercfg /lastwake
+```
+
+Nếu `wake_armed` **không** có card: driver đang là bản chung của Windows. Cài
+**Intel PROSet/Wireless Driver** từ trang hỗ trợ của Dell cho đúng model 7467 —
+driver chung của Windows Update thường **không** phơi ra các mục WoWLAN.
+
+### Giới hạn vẫn còn, nói thẳng
+
+| Tình huống | AC 7265 |
+|---|---|
+| **Sleep (S3)** + cắm sạc + Wi-Fi 2,4 GHz | ⚠️ **khả năng cao** nhưng phải thử thật — đây là điểm mạnh nhất của card này |
+| **Modern Standby (S0ix)** | ⚠️ tuỳ máy; Dell 2017 thường dùng S3 nên không gặp |
+| **Tắt hẳn (S5)** | ❌ Không. Card Wi-Fi mất điện hoàn toàn |
+| **Chạy pin** | ❌ Windows/Dell không giữ wake trên pin |
+| **Đã ngắt kết nối Wi-Fi** | ❌ Phải đang kết nối AP |
+
+Máy 2017 như Inspiron 7467 thường **dùng S3 thật** (kiểm bằng `powercfg /a`):
+nếu thấy dòng `Standby (S3)` là tin tốt, vì WoWLAN được thiết kế cho đúng trạng
+thái đó.
+
+### Quy trình thử, 5 phút
+
+```
+1. Cắm sạc laptop
+2. Bật đủ 6 mục Advanced + 3 ô Power Management ở trên
+3. powercfg /devicequery wake_armed  → phải thấy AC 7265
+4. Cho laptop Sleep (Start → Power → Sleep), KHÔNG Shutdown
+5. Đợi 1 phút (cho card vào trạng thái ngủ)
+6. Điện thoại tắt Wi-Fi, dùng 4G → Telegram → /wake <MAC Wi-Fi>
+7. Thử 3 lần, ghi lại kết quả
+```
+
+Lấy **MAC của card Wi-Fi** (không phải card LAN):
+
+```powershell
+Get-NetAdapter | Where-Object {$_.Name -like "*Wi-Fi*"} | Format-Table Name, MacAddress
+```
+
+> Quan trọng: nếu bạn muốn đánh thức qua Wi-Fi thì magic packet phải nhắm **MAC
+> của card Wi-Fi (AC 7265)**, không phải MAC card Ethernet. Hai card khác nhau.
+
+### Nếu thử 3 lần không được
+
+Xếp theo khả năng:
+
+1. **Driver chung của Windows** → cài Intel PROSet từ trang Dell.
+2. **Windows ngắt Wi-Fi khi ngủ** → đặt Wireless Adapter Power Saving = Maximum
+   Performance.
+3. **Router đá client idle** → tắt inactivity timeout.
+4. **Máy vào Modern Standby thay vì S3** (`powercfg /a` xem) → khó hơn, phụ thuộc firmware.
+5. **Vẫn không được** → dùng dây LAN (cổng có sẵn) hoặc để laptop Sleep + relay sạc.
