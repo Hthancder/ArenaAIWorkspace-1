@@ -320,3 +320,77 @@ sudo tcpdump -i eth0 -n -X "udp dst port 9" | head -40
 20. [ESP32 + MQTT + WoL: QoS 1, không retain](https://harshith.in/blog/waking-the-lab-esp32-mqtt-wol/)
 21. [Chuỗi chứng chỉ hiện tại của telegram.org](https://www.certpost.ai/status/telegram-certificate)
 22. [PR: bỏ setInsecure, pin root CA Telegram](https://github.com/Seazer-x/ESP32-CAM-Video-Telegram/pull/1)
+
+---
+
+## 7. "Cắm mạch vào máy tính, bấm là máy bật" — có đúng không?
+
+Có **một nửa** đúng, và chỗ đúng rất quan trọng nên tách bạch ra.
+
+### Cái bạn đang nghĩ tới: chạm 2 chân nút nguồn (PWR_SW)
+
+Nút nguồn trên thùng máy **không phải công tắc điện**. Nó chỉ nối tắt **2 chân
+`PWR_SW`** trên mainboard; mainboard thấy chập mạch thì bật nguồn. Nghĩa là:
+
+> Chỉ cần **chập 2 dây đó 0,3–0,5 giây** là máy bật — giống hệt người bấm nút.
+
+Đây đúng là "gửi tín hiệu là được" — tín hiệu chỉ là **một lần chập mạch**. Mạch
+ESP32 làm được việc này rất tốt, bằng **relay** hoặc **optocoupler** (cách ly
+điện, an toàn hơn). Cách này **không cần WoL, không cần BIOS, không cần mạng**,
+chạy được cả khi mainboard đời cũ.
+
+**Nhưng** nó cần: mở nắp thùng máy, tìm header `PWR_SW` (thường góc dưới phải
+mainboard), rút dây nút nguồn ra và chia song song, đi dây 2 sợi từ mạch vào
+trong máy. Không phải "cắm cáp" mà là **đấu dây vào trong thùng máy**.
+
+### Cắm cáp USB từ mạch vào PC rồi bấm: **không bật được**
+
+Ba lý do vật lý, không cách nào lách bằng phần mềm:
+
+| # | Lý do | Giải thích |
+|---|---|---|
+| 1 | **PC tắt thì cổng USB mất điện** | Trừ khi BIOS bật "USB standby power" và tắt ErP. Mất điện ⇒ ESP32 **chết luôn**, không ai bấm |
+| 2 | **Hai đầu USB không đối xứng** | Cổng USB trên PC là **host**; ESP32-S3 đóng vai **device**. PC tắt = không có host ⇒ không ai nhận tín hiệu. ESP32 **không thể** là host trên board này (native USB GPIO19/20 chỉ chạy device) |
+| 3 | **Cáp này để nạp firmware** | Là đường USB-Serial-JTAG để flash và xem log — không phải đường điều khiển nguồn |
+
+Nói ngắn: **USB chỉ nói chuyện được với một cái máy đang chạy.** Nếu máy đang
+chạy thì bạn đã khỏi cần bật nó rồi.
+
+### Bốn cách thật, xếp theo công sức
+
+| Cách | Máy đang TẮT hẳn | Máy đang NGỦ (sleep) | Cần làm gì | Đánh giá |
+|---|---|---|---|---|
+| **A. Wake-on-LAN** (mục 1–4) | ✅ nếu BIOS/NIC cho phép | ✅ chắc chắn | Bật BIOS + Windows, không mở máy | **Nên làm trước** — không đụng phần cứng |
+| **B. Chạm `PWR_SW`** | ✅ **luôn luôn**, như bấm tay | ✅ | Mở nắp, đấu 2 dây + relay/optocoupler | Mạnh nhất, chắc nhất; cần độ chế |
+| **C. Giả làm bàn phím USB** | ❌ (USB mất điện) | ⚠️ nếu BIOS bật "USB wake S3" | Cắm cáp, Bruce đã có **BadUSB** (dùng `USB.begin()` + HID) | Chỉ dùng cho sleep |
+| **D. Mạch tự làm USB host** | ❌ | ❌ | Không khả thi | Bỏ |
+
+### Board của bạn có sẵn gì cho việc này
+
+Đã đọc `firmware/BOARD-SPEC.md`:
+
+- **USB native trên GPIO19/20 — chỉ device**, không có host. Nên cách C làm được
+  (Bruce có `src/modules/badusb_ble/badusb_autorun.cpp` dùng `USB.begin()` để
+  giả bàn phím), cách D không làm được.
+- **Không có header chân mở rộng** trong spec: GPIO đã dùng hết cho màn hình
+  (9/10/14/8/18/13), audio (5/6/7/11/12/15/16), 3 nút (0/39/40), LED 48, pin 17,
+  sạc 47, power latch 21. Làm cách B sẽ phải **hàn vào chân trống** hoặc dùng
+  board phụ.
+
+### Cảnh báo an toàn cho cách B
+
+1. Dùng **relay hoặc optocoupler**, đừng nối thẳng dây của ESP32 vào mainboard.
+2. Đấu **song song** với nút nguồn hiện có, đừng cắt bỏ nút.
+3. Chập **0,3–0,5 s** rồi nhả. Giữ lâu hơn ~4 s là mainboard hiểu thành **tắt
+   nguồn cưỡng bức** — đúng lúc bạn không muốn.
+4. Kiểm tra chân `PWR_SW` bằng **đồng hồ vạn năng** trước; đừng đoán theo màu dây.
+   Header này thường in nhãn trên mainboard (`PWR_SW`, `PWR_BTN`, `POWER`).
+5. Nếu máy đang bật mà bạn chập nhầm vào `RESET_SW` thì máy **khởi động lại**, không
+   sao; nhưng chập nhầm `+5VSB` thì hỏng — nên đo trước.
+
+### Chốt lại
+
+- Muốn **không phải mở máy**: làm **A (WoL)**.
+- Muốn **chắc chắn 100% bật được kể cả mainboard không hỗ trợ WoL**: làm **B (chạm
+  PWR_SW)** — đây chính là "gửi tín hiệu" mà bạn nghĩ tới, chỉ khác là tín hiệu
+  đi qua 2 sợi dây vào trong thùng máy, không qua cáp USB.
