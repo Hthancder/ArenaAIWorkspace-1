@@ -152,11 +152,14 @@ jobs:
           restore-keys: pio-${{ runner.os }}-
 
       - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Refresh cached SCons package
         run: |
-          pip install --upgrade platformio
-          # The pioarduino custom-sdkconfig path rebuilds Arduino IDF libraries;
-          # keep the SCons Fortran tool module used by that clean rebuild available.
-          pip install 'SCons==4.8.1'
+          # PlatformIO invokes the tool-scons bundled by its Espressif platform;
+          # a pip-installed SCons does not affect that package. Discard any cached
+          # tool-scons so PlatformIO reinstalls the version declared by the platform.
+          rm -rf "$HOME/.platformio/packages/tool-scons"
 
       - name: Build dsolution-183-2mic
         working-directory: /tmp/Bruce
