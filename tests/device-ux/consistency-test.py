@@ -458,6 +458,32 @@ check(
 )
 
 # (32) A 304 from getUpdates is the normal "nothing new" answer, not a failure.
+# (36) A failed TLS connect must name the layer that failed. "connect failed"
+#      covered a wrong clock, a failed DNS lookup, a blocked port and a rejected
+#      certificate -- four faults with opposite fixes.
+# The helper must actually be what reports the failure: keeping it defined while
+# handing the user a fixed string is the exact regression this guards against.
+_connect_branch = bot_src_check[
+    bot_src_check.find("if (!client.connect(kHost, 443)) {"):
+]
+_connect_branch = _connect_branch[:_connect_branch.find("\n    }\n") + 6]
+check(
+    "(36) TLS failure must be diagnosed by layer, not lumped together",
+    "diagnoseConnectFailure(kHost)" in _connect_branch
+    and "clock wrong" in bot_src_check
+    and "DNS failed" in bot_src_check
+    and "TCP 443 refused" in bot_src_check,
+    "the user is told 'connect failed' without learning which layer refused",
+)
+
+# (37) This board has no RTC and nothing else runs NTP, so a cold boot starts with
+#      a clock that fails every certificate. The bot must fix it, not just report.
+check(
+    "(37) bot must sync the clock before trusting a TLS failure",
+    "bool syncClock()" in bot_src_check and "syncClock();" in bot_src_check,
+    "without NTP every handshake fails after a power-off and looks like bad Wi-Fi",
+)
+
 check(
     "(32) bot must treat HTTP 304 as idle, not as a poll failure",
     "status == 304" in bot_src_check and "notModified" in bot_src_check,
@@ -510,6 +536,17 @@ check(
     "(35) public API must not be redefined in an anonymous namespace",
     not _clashes,
     "declared in the header and defined with internal linkage: " + ", ".join(sorted(set(_clashes))),
+)
+
+# (38) The link test must perform a real request. Reading the counters the bot
+#      left behind reported a stale verdict -- and "UNCLEAR" -- which is worse than
+#      no test at all, because it looks like an answer.
+_test_task = _web_src[_web_src.find("void wolTransportTestTask(void *pv) {"):]
+_test_task = _test_task[:_test_task.find("\n}\n")]
+check(
+    "(38) link test must make a real request, not re-read old counters",
+    "wolbot::testTransport()" in _test_task and "wolbot::statusReport()" not in _test_task,
+    "the test reported stale bot counters instead of attempting a connection",
 )
 
 print("UI/UX consistency checks passed")

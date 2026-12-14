@@ -19919,7 +19919,7 @@ index 0000000..a28c8b5
 +
 +#endif
 diff --git a/src/core/wifi/webInterface.cpp b/src/core/wifi/webInterface.cpp
-index a8679bd..f01f279 100644
+index a8679bd..2985fd3 100644
 --- a/src/core/wifi/webInterface.cpp
 +++ b/src/core/wifi/webInterface.cpp
 @@ -1,19 +1,53 @@
@@ -19976,7 +19976,7 @@ index a8679bd..f01f279 100644
  #include <globals.h>
  
  File uploadFile;
-@@ -22,12 +56,803 @@ FS _webFS = LittleFS;
+@@ -22,12 +56,801 @@ FS _webFS = LittleFS;
  const int default_webserverporthttp = 80;
  
  // WiFi as an Access Point
@@ -20354,20 +20354,18 @@ index a8679bd..f01f279 100644
 +// unused-function would reject a helper that region never calls.
 +void wolTransportTestTask(void *pv) {
 +    (void)pv;
-+    // Brings up TLS, calls getMe, and records the outcome in the module's own
-+    // counters. The reply text says which of the three failures it was.
-+    String report = wolbot::statusReport();
-+    const char *state = wolbot::statusText();
-+    if (state != nullptr && (strcmp(state, "connect failed") == 0 || strcmp(state, "greeting failed") == 0)) {
-+        snprintf(s_wolTestResult, sizeof(s_wolTestResult), "FAILED: %s", wolbot::transportError());
-+    } else if (report.indexOf("Last HTTP: 401") >= 0 || report.indexOf("Last HTTP: 404") >= 0) {
-+        snprintf(s_wolTestResult, sizeof(s_wolTestResult), "REJECTED: the token was refused (HTTP 401/404)");
-+    } else if (report.indexOf("Last HTTP: 200") >= 0) {
++    // Performs a real getMe round trip. The previous version only re-read the
++    // counters the bot had left behind, so it reported a stale verdict and
++    // "UNCLEAR" whenever the bot had moved on.
++    const bool ok = wolbot::testTransport();
++    if (ok) {
 +        snprintf(s_wolTestResult, sizeof(s_wolTestResult), "OK: Telegram reachable, token accepted");
 +    } else {
-+        snprintf(
-+            s_wolTestResult, sizeof(s_wolTestResult), "UNCLEAR: %s", wolbot::transportError()
-+        );
++        const char *why = wolbot::transportError();
++        // Name the class of failure first: the text is long and the page is small.
++        const char *kind = "FAILED";
++        if (why != nullptr && strncmp(why, "Telegram refused", 16) == 0) kind = "REJECTED";
++        snprintf(s_wolTestResult, sizeof(s_wolTestResult), "%s: %s", kind, why ? why : "no reason recorded");
 +    }
 +    s_wolTestDone = true;
 +    vTaskDelete(nullptr);
@@ -20782,7 +20780,7 @@ index a8679bd..f01f279 100644
  
  // Generate random token
  String generateToken(int length = 24) {
-@@ -42,36 +867,73 @@ String generateToken(int length = 24) {
+@@ -42,36 +865,73 @@ String generateToken(int length = 24) {
  **  Turn off the WebUI
  **********************************************************************/
  void stopWebUi() {
@@ -20871,7 +20869,7 @@ index a8679bd..f01f279 100644
  
      // Disconnect WiFi AP mode if it's the WebUI's AP
      // Check if we're in AP or APSTA mode (used by WebUI)
-@@ -82,30 +944,41 @@ void cleanlyStopWebUiForWiFiFeature() {
+@@ -82,30 +942,41 @@ void cleanlyStopWebUiForWiFiFeature() {
          vTaskDelay(pdMS_TO_TICKS(250));
      }
  
@@ -20930,7 +20928,7 @@ index a8679bd..f01f279 100644
  }
  
  /**********************************************************************
-@@ -127,6 +1000,7 @@ String humanReadableSize(uint64_t bytes) {
+@@ -127,6 +998,7 @@ String humanReadableSize(uint64_t bytes) {
  String listFiles(FS &fs, const String &folder) {
      // log_i("Listfiles Start");
      String returnText = "pa:" + folder + ":0\n";
@@ -20938,7 +20936,7 @@ index a8679bd..f01f279 100644
      // Serial.println("Listing files stored on SD");
  
      _webFS = fs;
-@@ -168,19 +1042,26 @@ String listFiles(FS &fs, const String &folder) {
+@@ -168,19 +1040,26 @@ String listFiles(FS &fs, const String &folder) {
  ** used by server->on functions to discern whether a user has the correct
  ** httpapitoken OR is authenticated by username and password
  **********************************************************************/
@@ -20977,7 +20975,7 @@ index a8679bd..f01f279 100644
      if (onFailureReturnLoginPage) {
          serveWebUIFile(request, "login.html", "text/html", true, login_html, login_html_size);
      } else {
-@@ -220,49 +1101,68 @@ void createDirRecursive(const String &path, FS fs) {
+@@ -220,49 +1099,68 @@ void createDirRecursive(const String &path, FS fs) {
  **  Function: handleUpload
  ** handles uploads to the filserver
  **********************************************************************/
@@ -21085,7 +21083,7 @@ index a8679bd..f01f279 100644
      }
  }
  
-@@ -272,43 +1172,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
+@@ -272,43 +1170,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
  **  Function: drawWebUiScreen
  **  Draw information on screen of WebUI.
  **********************************************************************/
@@ -21308,7 +21306,7 @@ index a8679bd..f01f279 100644
  
  #if defined(HAS_TOUCH)
      TouchFooter();
-@@ -348,11 +1401,29 @@ void serveWebUIFile(
+@@ -348,11 +1399,29 @@ void serveWebUIFile(
  ) {
      AsyncWebServerResponse *response = nullptr;
      FS *fs = NULL;
@@ -21342,7 +21340,7 @@ index a8679bd..f01f279 100644
      if (fs) {
          response = request->beginResponse(*fs, "/BruceWebUI/" + filename, contentType);
      } else {
-@@ -361,6 +1432,7 @@ void serveWebUIFile(
+@@ -361,6 +1430,7 @@ void serveWebUIFile(
                           ";--sec-color:" + color565ToWebHex(bruceConfig.secColor) +
                           ";--background:" + color565ToWebHex(bruceConfig.bgColor) + ";}";
              AsyncWebServerResponse *themeResponse = request->beginResponse(200, "text/css", css);
@@ -21350,7 +21348,7 @@ index a8679bd..f01f279 100644
              request->send(themeResponse);
              return;
          }
-@@ -369,6 +1441,7 @@ void serveWebUIFile(
+@@ -369,6 +1439,7 @@ void serveWebUIFile(
              if (!response->addHeader("Content-Encoding", "gzip")) log_e("Failed to add gzip header");
          }
      }
@@ -21358,7 +21356,7 @@ index a8679bd..f01f279 100644
      request->send(response);
  }
  
-@@ -379,11 +1452,12 @@ void serveWebUIFile(
+@@ -379,11 +1450,12 @@ void serveWebUIFile(
  static bool startMdnsResponder() {
      RAM_LOG("before MDNS");
  
@@ -21373,7 +21371,7 @@ index a8679bd..f01f279 100644
  
      RAM_LOG("after MDNS");
      return true;
-@@ -417,7 +1491,14 @@ void configureWebServer() {
+@@ -417,7 +1489,14 @@ void configureWebServer() {
                  response->addHeader("Location", "/");
                  response->addHeader("Set-Cookie", "BRUCESESSION=" + token + "; Path=/; HttpOnly");
                  request->send(response);
@@ -21389,7 +21387,7 @@ index a8679bd..f01f279 100644
                  return;
              }
          }
-@@ -437,7 +1518,8 @@ void configureWebServer() {
+@@ -437,7 +1516,8 @@ void configureWebServer() {
                  int end = c.indexOf(';', start);
                  if (end == -1) end = c.length();
                  String token = c.substring(start, end);
@@ -21399,7 +21397,7 @@ index a8679bd..f01f279 100644
              }
          }
          AsyncWebServerResponse *response = request->beginResponse(302);
-@@ -456,156 +1538,1642 @@ void configureWebServer() {
+@@ -456,156 +1536,1642 @@ void configureWebServer() {
      server->on("/index.js", HTTP_GET, [](AsyncWebServerRequest *request) {
          serveWebUIFile(request, "index.js", "text/javascript", true, index_js, index_js_size);
      });
@@ -23165,7 +23163,7 @@ index a8679bd..f01f279 100644
                      fs = &SD;
                  } else fs = &LittleFS;
  
-@@ -632,6 +3200,11 @@ void configureWebServer() {
+@@ -632,6 +3198,11 @@ void configureWebServer() {
                  } else {
                      if (strcmp(fileAction.c_str(), "download") == 0) {
                          request->send(*fs, fileName, "application/octet-stream", true);
@@ -23177,7 +23175,7 @@ index a8679bd..f01f279 100644
                      } else if (strcmp(fileAction.c_str(), "image") == 0) {
                          String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
                          // https://www.iana.org/assignments/media-types/media-types.xhtml#image
-@@ -700,7 +3273,7 @@ void configureWebServer() {
+@@ -700,7 +3271,7 @@ void configureWebServer() {
  
                  File editFile = fs->open(fileName, FILE_WRITE);
                  if (editFile) {
@@ -23186,7 +23184,7 @@ index a8679bd..f01f279 100644
                          request->send(200, "text/plain", "File edited: " + fileName);
                      } else {
                          request->send(500, "text/plain", "Failed to write to file: " + fileName);
-@@ -720,7 +3293,13 @@ void configureWebServer() {
+@@ -720,7 +3291,13 @@ void configureWebServer() {
      server->on(
          "/upload",
          HTTP_POST,
@@ -23201,7 +23199,7 @@ index a8679bd..f01f279 100644
          handleUpload
      );
  
-@@ -730,13 +3309,436 @@ void configureWebServer() {
+@@ -730,13 +3307,436 @@ void configureWebServer() {
              if (request->hasArg("usr") && request->hasArg("pwd")) {
                  const char *usr = request->arg("usr").c_str();
                  const char *pwd = request->arg("pwd").c_str();
@@ -23642,7 +23640,7 @@ index a8679bd..f01f279 100644
      server->begin();
      Serial.println("Webserver started");
  }
-@@ -745,25 +3747,78 @@ void configureWebServer() {
+@@ -745,25 +3745,78 @@ void configureWebServer() {
  **  Function: startWebUi
  **  Start the WebUI
  **********************************************************************/
@@ -23730,7 +23728,7 @@ index a8679bd..f01f279 100644
          new (server) AsyncWebServer(default_webserverporthttp);
  
          configureWebServer();
-@@ -771,24 +3826,213 @@ void startWebUi(bool mode_ap) {
+@@ -771,24 +3824,213 @@ void startWebUi(bool mode_ap) {
          isWebUIActive = true;
      }
      tft.setLogging();
@@ -42914,10 +42912,10 @@ index 327074a..8cf95db 100644
                      tft.setTextColor(bruceConfig.priColor,bruceConfig.bgColor);
 diff --git a/src/modules/wol/telegram_wol.cpp b/src/modules/wol/telegram_wol.cpp
 new file mode 100644
-index 0000000..d9a5e4f
+index 0000000..6a29220
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.cpp
-@@ -0,0 +1,834 @@
+@@ -0,0 +1,974 @@
 +#include "telegram_wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -42931,6 +42929,7 @@ index 0000000..d9a5e4f
 +#include <ArduinoJson.h>
 +#include <WiFiClientSecure.h>
 +#include <cctype> // isalnum for urlEncode
++#include <time.h> // time()/localtime_r for the clock check: TLS verifies against it
 +#include <esp_heap_caps.h> // MALLOC_CAP_INTERNAL: FreeRTOS takes task stacks from internal RAM, not PSRAM
 +#include <freertos/semphr.h> // config lock shared with the WebUI save path
 +#include <globals.h>
@@ -43141,7 +43140,113 @@ index 0000000..d9a5e4f
 +    return out;
 +}
 +
++/**
++ * Put the system clock into a range where certificates can verify.
++ *
++ * This board has no RTC chip and nothing else in the build ever runs NTP
++ * (configTime appears only in the WireGuard module, which this board excludes).
++ * On a cold boot the clock starts at a placeholder date, so every TLS handshake
++ * fails to verify and the only symptom was "connect failed".
++ *
++ * @return true when the clock is usable afterwards.
++ */
++bool syncClock() {
++    struct tm now = {};
++    time_t epoch = time(nullptr);
++    localtime_r(&epoch, &now);
++    const int year = now.tm_year + 1900;
++    if (year >= 2024 && year <= 2037) return true; // already plausible
++
++    snprintf(s_state.statusText, sizeof(s_state.statusText), "syncing clock");
++    // Two public pools and a short wait: SNTP is UDP and returns in well under a
++    // second on a working link, and a wrong clock blocks every HTTPS call anyway.
++    configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
++    for (int i = 0; i < 40; i++) { // up to ~8 s
++        vTaskDelay(pdMS_TO_TICKS(200));
++        epoch = time(nullptr);
++        localtime_r(&epoch, &now);
++        const int y = now.tm_year + 1900;
++        if (y >= 2024 && y <= 2037) {
++            // Persist it so the next power-off starts close to correct.
++            rtc.setTime((unsigned long)epoch);
++            clock_set = true;
++            snprintf(s_state.lastTransport, sizeof(s_state.lastTransport), "clock synced by NTP");
++            return true;
++        }
++    }
++    return false;
++}
++
++/**
++ * Where the HTTPS connection died, in the terms needed to fix it.
++ *
++ * "connect failed" covered four unrelated faults: no DNS, no TCP route, a TLS
++ * handshake that did not verify, and a certificate whose validity window does not
++ * contain the board's clock. They need opposite fixes, and the board has no RTC,
++ * so the clock case is the one that keeps coming back after every power-off.
++ */
++const char *diagnoseConnectFailure(const char *host) {
++    // 1. Clock. Without a correct clock every certificate looks invalid, and the
++    //    user sees "connection failed" with no hint that the date is the problem.
++    struct tm now = {};
++    time_t epoch = time(nullptr);
++    localtime_r(&epoch, &now);
++    const int year = now.tm_year + 1900;
++    if (year < 2020 || year > 2038) {
++        snprintf(
++            s_state.lastTransport,
++            sizeof(s_state.lastTransport),
++            "clock wrong (%04d-%02d-%02d): TLS cannot verify any certificate",
++            year,
++            now.tm_mon + 1,
++            now.tm_mday
++        );
++        return s_state.lastTransport;
++    }
++
++    // 2. DNS. A failed lookup and a refused socket both surface as "connect
++    //    failed", but only one of them is a network problem.
++    IPAddress resolved;
++    if (!WiFi.hostByName(host, resolved)) {
++        snprintf(
++            s_state.lastTransport,
++            sizeof(s_state.lastTransport),
++            "DNS failed for %s (no internet, or a bad DNS server)",
++            host
++        );
++        return s_state.lastTransport;
++    }
++
++    // 3. Plain TCP: no TLS involved. If this works the route is fine and the
++    //    fault is in the certificate or handshake, which narrows it sharply.
++    WiFiClient probe;
++    probe.setTimeout(5);
++    if (!probe.connect(resolved, 443)) {
++        snprintf(
++            s_state.lastTransport,
++            sizeof(s_state.lastTransport),
++            "TCP 443 refused by %s (network blocks HTTPS)",
++            resolved.toString().c_str()
++        );
++        probe.stop();
++        return s_state.lastTransport;
++    }
++    probe.stop();
++
++    snprintf(
++        s_state.lastTransport,
++        sizeof(s_state.lastTransport),
++        "TCP ok, TLS failed: certificate rejected (heap %u KB internal)",
++        (unsigned)(internalFreeHeap() / 1024)
++    );
++    return s_state.lastTransport;
++}
++
 +bool httpsRequest(const String &pathAndQuery, const String &body, String &responseOut) {
++    // A wrong clock fails every certificate, so fix it before spending a TLS
++    // handshake. syncClock() is a no-op when the time is already plausible.
++    syncClock();
++
 +    WiFiClientSecure client;
 +    client.setCACert(kTelegramRootCa);
 +    // Must outlast the long-poll window, not just a TLS handshake. At 15 s the
@@ -43151,16 +43256,9 @@ index 0000000..d9a5e4f
 +
 +    if (!client.connect(kHost, 443)) {
 +        s_state.connectFailures++;
-+        // "No internet" and "the certificate did not verify" need opposite fixes,
-+        // so keep the failing attempt visible instead of one vague word.
-+        snprintf(
-+            s_state.lastTransport,
-+            sizeof(s_state.lastTransport),
-+            "connect failed (tls/network, %u so far)",
-+            (unsigned)s_state.connectFailures
-+        );
++        const char *why = diagnoseConnectFailure(kHost);
 +        snprintf(s_state.statusText, sizeof(s_state.statusText), "connect failed");
-+        return false;
++        return why[0] != '\0';
 +    }
 +
 +    client.print(String("POST ") + pathAndQuery + " HTTP/1.1\r\n");
@@ -43656,6 +43754,46 @@ index 0000000..d9a5e4f
 +    return msg;
 +}
 +
++bool testTransport() {
++    String token = readBotToken();
++    if (token.length() == 0) {
++        snprintf(s_state.lastTransport, sizeof(s_state.lastTransport), "no token saved");
++        return false;
++    }
++    // Clear the previous verdict so a stale failure cannot masquerade as this one.
++    s_state.lastTransport[0] = '\0';
++    s_state.lastHttpStatus = 0;
++    const uint32_t failuresBefore = s_state.connectFailures;
++    const uint32_t pollsBefore = s_state.pollCount;
++
++    String resp;
++    const bool ok = httpsRequest("/bot" + token + "/getMe", "", resp);
++    // A transport failure updates connectFailures (and leaves lastTransport set by
++    // diagnoseConnectFailure), so it is distinguishable from a refused token.
++    if (!ok) {
++        if (s_state.connectFailures == failuresBefore && s_state.lastTransport[0] == '\0') {
++            snprintf(s_state.lastTransport, sizeof(s_state.lastTransport), "request failed, no diagnosis");
++        }
++        s_state.pollCount = pollsBefore;
++        return false;
++    }
++    s_state.pollCount = pollsBefore; // a probe is not a poll; keep the counters honest
++
++    if (resp.indexOf("\"ok\":true") >= 0) return true;
++    // Telegram answered: the network is fine and the token is the problem.
++    int code = 0;
++    int at = resp.indexOf("\"error_code\":");
++    if (at >= 0) code = resp.substring(at + 13).toInt();
++    snprintf(
++        s_state.lastTransport,
++        sizeof(s_state.lastTransport),
++        "Telegram refused the token (HTTP %d, error_code %d)",
++        (int)s_state.lastHttpStatus,
++        code
++    );
++    return false;
++}
++
 +const char *transportError() {
 +    if (s_state.lastTransport[0] == '\0') return "no error recorded yet";
 +    return s_state.lastTransport;
@@ -43754,10 +43892,10 @@ index 0000000..d9a5e4f
 +#endif // LITE_VERSION
 diff --git a/src/modules/wol/telegram_wol.h b/src/modules/wol/telegram_wol.h
 new file mode 100644
-index 0000000..af72d98
+index 0000000..ab36234
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.h
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,135 @@
 +#ifndef __TELEGRAM_WOL_BOT_H__
 +#define __TELEGRAM_WOL_BOT_H__
 +#if !defined(LITE_VERSION)
@@ -43823,6 +43961,17 @@ index 0000000..af72d98
 +
 +/** Last transport failure, for the WebUI diagnostic. Empty when none. */
 +const char *transportError();
++
++/**
++ * Perform one real HTTPS round trip (getMe) and record the outcome.
++ *
++ * The WebUI's "Test connection" used to only read the counters the bot had left
++ * behind, so it reported a stale verdict -- and "UNCLEAR" when the bot happened to
++ * have moved on. This actually attempts the connection, on the caller's task.
++ *
++ * @return true when Telegram answered and accepted the token.
++ */
++bool testTransport();
 +
 +/** startErrorText() plus the measured numbers, for the WebUI. */
 +String startErrorDetail();

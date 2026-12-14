@@ -61,7 +61,10 @@ if "kStartTaskFailed," not in header or "kStartLowRam," not in header:
 # send. Without it both the poll parser and the offsets saw headers and chunk
 # sizes, so the bot ran and answered nothing. Pure string work -> host testable.
 hb_start = src.index("String httpBody(const String &raw)")
-hb_end = src.index("bool httpsRequest(", hb_start)
+# Stop at the first function after httpBody(): the connect diagnostics and the
+# clock sync live further down and are hardware-bound. Slicing to httpsRequest()
+# would drag them in and make this host test uncompilable.
+hb_end = src.index("\n}\n", hb_start) + 3
 http_body = src[hb_start:hb_end]
 if "chunked" not in http_body:
     sys.exit("prepare.py: httpBody() no longer handles chunked encoding")

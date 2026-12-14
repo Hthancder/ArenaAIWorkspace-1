@@ -77,6 +77,9 @@ Không mất chức năng nào: mọi bước kiểm tra hợp lệ (`validate..
 | (33) | Không có cách kiểm tra đường Telegram khi người dùng cần |
 | (34) | Chạy kiểm tra TLS ngay trong HTTP handler (chặn cả trang) |
 | (35) | Hàm header khai báo public nhưng lại định nghĩa trong anonymous namespace (lỗi biên dịch "ambiguous overload") |
+| (36) | Gộp mọi lỗi TLS thành "connect failed" (không phân biệt đồng hồ/DNS/TCP/cert) |
+| (37) | Không chạy NTP: mạch không RTC nên sau mất điện mọi cert đều "không hợp lệ" |
+| (38) | Nút Test chỉ đọc lại bộ đếm cũ thay vì thực sự gọi Telegram |
 
 ## Bot Telegram không start được ("low RAM?")
 
@@ -170,6 +173,28 @@ hết hạn mà không có tin mới — tức gần như mọi lần. Code cũ 
 fail / Last HTTP / Last error / State`. Đây là thứ phân biệt "chưa bao giờ tới
 được Telegram" với "tới được nhưng bị từ chối" với "tới được, hiểu đúng, mà mạch
 không gửi được".
+
+## "connect failed" — mạch không mở được HTTPS tới Telegram
+
+**Triệu chứng:** Test connection báo `FAILED: connect failed (tls/network, N so far)`.
+
+Câu đó gộp **bốn** lỗi khác nhau, mỗi lỗi một cách sửa. Bản này phân tầng:
+
+| Thông báo mới | Nghĩa | Cách sửa |
+|---|---|---|
+| `clock wrong (1970-01-01): TLS cannot verify any certificate` | đồng hồ mạch sai | tự sửa: bản này chạy NTP trước mỗi lần kết nối |
+| `DNS failed for api.telegram.org (no internet, or a bad DNS server)` | không phân giải được tên | kiểm tra Wi-Fi/mạng |
+| `TCP 443 refused by <ip> (network blocks HTTPS)` | có mạng nhưng cổng 443 bị chặn | mạng chặn HTTPS (tường lửa, captive portal) |
+| `TCP ok, TLS failed: certificate rejected (heap X KB internal)` | đường truyền tốt, TLS hỏng | báo lại số heap này |
+
+**Gốc rễ của trường hợp hay gặp nhất:** board **không có chip RTC**, và **toàn bộ
+repo không chạy NTP** (chỉ `wg.cpp`, mà module đó bị loại khỏi board này). Sau mỗi
+lần mất điện, đồng hồ về năm 2026-05-20 hoặc 1970, nên **mọi** chứng chỉ đều nằm
+ngoài hạn sử dụng → TLS từ chối → WebUI chỉ nói "connect failed".
+
+Vì vậy `httpsRequest()` giờ gọi `syncClock()` trước: nếu năm không nằm trong
+2024..2037 thì chạy SNTP (`pool.ntp.org`, `time.google.com`, `time.cloudflare.com`),
+chờ tối đa 8 giây, rồi lưu giờ vào NVS để lần khởi động sau đúng ngay.
 
 **4. Lời chào lúc khởi động giờ có báo lỗi.** Nếu gửi tin "bot online" thất bại,
 trạng thái thành `greeting failed` ngay trên WebUI — thay vì im lặng tuyệt đối.
