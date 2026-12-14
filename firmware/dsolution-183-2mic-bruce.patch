@@ -633,6 +633,9 @@ index 0000000..77a421d
 +	-DUSB_as_HID=1
 +
 +lib_ldf_mode = deep+
++; ESP-IDF 5.5 + GCC 14 LTO merges incompatible DRAM_ATTR TAG definitions from IDF C files.
++; Keep LTO disabled for this board; section GC and -Os remain enabled.
++build_unflags = -flto
 +lib_deps =
 +	https://github.com/sayacom/WireGuard-ESP32-Arduino#feature/esp-netif
 +	paulstoffregen/Time@1.6.1
