@@ -175,15 +175,18 @@ jobs:
           pio pkg install --project-dir /tmp/Bruce --environment dsolution-183-2mic --library 'https://github.com/rennancockles/SimpleCLI' --no-save
           pio pkg install --project-dir /tmp/Bruce --environment dsolution-183-2mic --library 'ESP32Time@2.0.6' --no-save
           pio pkg install --project-dir /tmp/Bruce --environment dsolution-183-2mic --library 'NTPClient@3.2.1' --no-save
+          pio pkg install --project-dir /tmp/Bruce --environment dsolution-183-2mic --library 'bitbank2/AnimatedGIF' --no-save
           AJ_PATHS=$(find /tmp/Bruce/.pio/libdeps "$HOME/.platformio" -name ArduinoJson.h -print 2>/dev/null | head -n 8 | tr '\n' ',')
           CLI_PATHS=$(find /tmp/Bruce/.pio/libdeps "$HOME/.platformio" -name SimpleCLI.h -print 2>/dev/null | head -n 8 | tr '\n' ',')
           RTC_PATHS=$(find /tmp/Bruce/.pio/libdeps "$HOME/.platformio" -name ESP32Time.h -print 2>/dev/null | head -n 8 | tr '\n' ',')
           NTP_PATHS=$(find /tmp/Bruce/.pio/libdeps "$HOME/.platformio" -name NTPClient.h -print 2>/dev/null | head -n 8 | tr '\n' ',')
+          GIF_PATHS=$(find /tmp/Bruce/.pio/libdeps "$HOME/.platformio" -name AnimatedGIF.h -print 2>/dev/null | head -n 8 | tr '\n' ',')
           echo "::notice title=ArduinoJson package paths::$AJ_PATHS"
           echo "::notice title=SimpleCLI package paths::$CLI_PATHS"
           echo "::notice title=ESP32Time package paths::$RTC_PATHS"
           echo "::notice title=NTPClient package paths::$NTP_PATHS"
-          test -n "$AJ_PATHS" && test -n "$CLI_PATHS" && test -n "$RTC_PATHS" && test -n "$NTP_PATHS"
+          echo "::notice title=AnimatedGIF package paths::$GIF_PATHS"
+          test -n "$AJ_PATHS" && test -n "$CLI_PATHS" && test -n "$RTC_PATHS" && test -n "$NTP_PATHS" && test -n "$GIF_PATHS"
 
       - name: Stage partition table for ESP-IDF custom sdkconfig
         working-directory: /tmp/Bruce
