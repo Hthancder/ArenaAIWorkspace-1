@@ -3317,6 +3317,31 @@ $("#wol-bot")?.addEventListener("click", async () => {
   } catch (err) { status.textContent = `Bot: ${err.message}`; }
   finally { button.disabled = false; }
 });
+$("#wol-test")?.addEventListener("click", async () => {
+  const status = $("#wol-status"), button = $("#wol-test");
+  button.disabled = true;
+  status.textContent = "Testing the Telegram link...";
+  try {
+    await wolPost("/wol/test", {});
+    // The board runs the check on its own task, so poll until it reports. A TLS
+    // handshake plus a round trip takes a few seconds; give it room, then say so
+    // rather than spinning forever.
+    let result = null;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const data = JSON.parse(await requestGet("/wol/test"));
+      if (data.done) { result = data.msg; break; }
+    }
+    status.textContent = result
+      ? `Telegram: ${result}`
+      : "Telegram: still testing - check the Dashboard heap and try again";
+  } catch (err) {
+    status.textContent = `Telegram test failed: ${err.message}`;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $("#wol-send")?.addEventListener("click", async () => {
   const status = $("#wol-status"), button = $("#wol-send"), mac = $("#wol-mac");
   const value = (mac?.value || "").trim();

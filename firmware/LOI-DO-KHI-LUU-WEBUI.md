@@ -73,6 +73,9 @@ Không mất chức năng nào: mọi bước kiểm tra hợp lệ (`validate..
 | (29) | `/wol/bot` báo lý do chung chung ("low RAM?") thay vì lý do thật |
 | (30) | Parse JSON/`indexOf` trên **nguyên** HTTP response (chưa tách body, chưa giải chunked) |
 | (31) | Timeout đọc socket ngắn hơn cửa sổ long-poll |
+| (32) | Coi HTTP 304 (long-poll hết hạn, không tin mới) là lỗi poll |
+| (33) | Không có cách kiểm tra đường Telegram khi người dùng cần |
+| (34) | Chạy kiểm tra TLS ngay trong HTTP handler (chặn cả trang) |
 
 ## Bot Telegram không start được ("low RAM?")
 
@@ -142,6 +145,33 @@ im lặng theo cả nghĩa "không trả lời" và nghĩa "không báo lỗi".
   thay vì báo `ok` khi token sai.
 
 Luat test (30), (30b), (31), (31b) + mutation-test.
+
+## Bot vẫn im sau khi đã sửa parse: tự chẩn đoán thay vì đoán
+
+Đã sửa hai lỗi trên mà bot vẫn không trả lời thì **không được đoán tiếp**. Bản này
+thêm bốn thứ để mạch tự nói ra nó hỏng ở đâu:
+
+**1. Nút "Test connection" trong tab Dashboard (WoL).** Gọi một lần `getMe` trên
+task riêng rồi báo:
+
+| Kết quả | Nghĩa | Làm gì |
+|---|---|---|
+| `OK: Telegram reachable, bot @ten_bot` | TLS + token đều đúng | bot phải trả lời; nếu không, gõ `/status` |
+| `REJECTED: {...}` | mạng tốt, **token sai** | dán lại token từ BotFather |
+| `FAILED: connect failed (tls/network, N so far)` | không kết nối được | Wi-Fi/DNS, hoặc đồng hồ mạch sai |
+| `FAILED: could not start the test task` | thiếu RAM nội bộ | đóng tab khác rồi thử lại |
+
+**2. HTTP 304 không còn bị coi là lỗi.** `getUpdates` trả **304** khi long-poll
+hết hạn mà không có tin mới — tức gần như mọi lần. Code cũ coi body rỗng là
+"poll error", nên một đường truyền tốt vẫn hiện là hỏng.
+
+**3. `/status` trên Telegram in đủ số liệu:** `Polls / idle / failed / connect
+fail / Last HTTP / Last error / State`. Đây là thứ phân biệt "chưa bao giờ tới
+được Telegram" với "tới được nhưng bị từ chối" với "tới được, hiểu đúng, mà mạch
+không gửi được".
+
+**4. Lời chào lúc khởi động giờ có báo lỗi.** Nếu gửi tin "bot online" thất bại,
+trạng thái thành `greeting failed` ngay trên WebUI — thay vì im lặng tuyệt đối.
 
 - Toàn bộ 18 bộ test: **OK**.
 - Patch `firmware/dsolution-183-2mic-bruce.patch` apply sạch lên upstream `main`.

@@ -457,6 +457,32 @@ check(
     "kReadTimeoutSeconds must be kPollSeconds plus a positive margin",
 )
 
+# (32) A 304 from getUpdates is the normal "nothing new" answer, not a failure.
+check(
+    "(32) bot must treat HTTP 304 as idle, not as a poll failure",
+    "status == 304" in bot_src_check and "notModified" in bot_src_check,
+    "an empty 304 was counted as a failure and the state said 'poll error'",
+)
+
+# (33) The user must be able to test the Telegram link on demand. Waiting for a
+#      chat message cannot distinguish a dead link from a silent one.
+_web_src = read("src/core/wifi/webInterface.cpp")
+check(
+    "(33) WebUI must expose an on-demand Telegram link test",
+    '"/wol/test"' in _web_src and "wolTransportTestTask" in _web_src,
+    "without /wol/test the only signal is a message that may never arrive",
+)
+
+# (34) That test must not run on the async request handler: a failed TLS connect
+#      blocks for seconds and would freeze the page.
+_route_body = _web_src[_web_src.find('server->on("/wol/test", HTTP_POST'):]
+_route_body = _route_body[:_route_body.find("\n    });")]
+check(
+    "(34) link test must run on its own task",
+    "xTaskCreate(wolTransportTestTask" in _route_body and "httpsRequest(" not in _route_body,
+    "a TLS round trip inside the async handler stalls every other request",
+)
+
 print("UI/UX consistency checks passed")
 
 if fails:
