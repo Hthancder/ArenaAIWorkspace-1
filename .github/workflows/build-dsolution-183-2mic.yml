@@ -178,13 +178,13 @@ jobs:
           pio run -v -e dsolution-183-2mic 2>&1 | tee build.log
           RC=${PIPESTATUS[0]}
           if [ "$RC" -ne 0 ]; then
-            TRACE=$(grep -n -B 8 -A 12 -E 'Traceback|FortranCommon|ModuleNotFoundError' build.log | tail -n 60 || true)
-            SCONS=$(grep -i -E 'scons|python.*pio' build.log | tail -n 20 || true)
+            TRACE=$(grep -n -E 'FortranCommon|ModuleNotFoundError|FileNotFoundError' build.log | tail -n 4 || true)
+            SCONS=$(grep -i -E 'scons|python.*pio' build.log | tail -n 5 || true)
             PIO=$(printf 'pio=%s; ' "$(command -v pio)"; head -n 1 "$(command -v pio)" 2>/dev/null || true; pio --version 2>&1 || true)
             PYTHON=$(python -c 'import sys,site; print(sys.executable); print(site.getsitepackages())' 2>&1 || true)
-            MODULES=$(find "$HOME/.platformio" /opt/hostedtoolcache/Python /usr/local/lib/python3.11/site-packages -path '*/SCons/Tool/FortranCommon.py' -o -path '*/SCons/Tool' 2>/dev/null | head -n 30 || true)
-            PACKAGES=$(pio pkg list -e dsolution-183-2mic 2>&1 | head -n 30 || true)
-            for section in "$TRACE" "$SCONS" "$PIO" "$PYTHON" "$MODULES" "$PACKAGES"; do
+            MODULES=$(find "$HOME/.platformio" /opt/hostedtoolcache/Python /usr/local/lib/python3.11/site-packages \( -path '*/SCons/Tool/FortranCommon.py' -o -path '*/SCons/Tool' -o -iname '*scons*' \) 2>/dev/null | head -n 18 || true)
+            PACKAGES=$(pio pkg list -e dsolution-183-2mic 2>&1 | grep -i -E 'scons|platform|error|framework-espidf' | head -n 8 || true)
+            for section in "$PIO" "$PYTHON" "$MODULES" "$PACKAGES" "$SCONS" "$TRACE"; do
               while IFS= read -r line; do
                 [ -n "$line" ] && echo "::error title=SCons diagnostics::$line"
               done <<< "$section"
