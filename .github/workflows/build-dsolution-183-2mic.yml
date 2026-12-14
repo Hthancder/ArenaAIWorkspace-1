@@ -160,6 +160,14 @@ jobs:
           mkdir -p "$SCONS_LIB"
           pip install --disable-pip-version-check --no-warn-script-location --upgrade --target "$SCONS_LIB" 'SCons==4.8.1'
           test -f "$SCONS_LIB/SCons/Tool/FortranCommon.py"
+          cat > "$SCONS_LIB/sitecustomize.py" <<'PY'
+          import os, sys
+          scons_lib = os.path.dirname(__file__)
+          if scons_lib in sys.path:
+              sys.path.remove(scons_lib)
+          sys.path.insert(0, scons_lib)
+          PY
+          PYTHONPATH="$SCONS_LIB" python -c 'import SCons.Tool.FortranCommon; print(SCons.Tool.FortranCommon.__file__)'
 
       - name: Stage partition table for ESP-IDF custom sdkconfig
         working-directory: /tmp/Bruce
@@ -175,7 +183,8 @@ jobs:
           SCONSFLAGS: '-k'
         run: |
           set +e
-          export PYTHONPATH="$HOME/.platformio/tools/tool-scons/scons-local-4.8.1${PYTHONPATH:+:$PYTHONPATH}"
+          export SCONS_LIB_DIR="$HOME/.platformio/tools/tool-scons/scons-local-4.8.1"
+          export PYTHONPATH="$SCONS_LIB_DIR${PYTHONPATH:+:$PYTHONPATH}"
           pio run -v -e dsolution-183-2mic 2>&1 | tee build.log
           RC=${PIPESTATUS[0]}
           if [ "$RC" -ne 0 ]; then
