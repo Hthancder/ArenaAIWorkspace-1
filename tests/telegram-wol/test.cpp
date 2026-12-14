@@ -13,6 +13,7 @@ bool isAllowedChat(const char *configuredChatId, int64_t incomingChatId);
 enum StartResult : uint8_t { kStartOk = 0, kStartNoCredentials, kStartLowRam, kStartTaskFailed };
 constexpr uint32_t kMinInternalHeap = 48000;
 StartResult precheck(bool credentialsPresent, uint32_t internalHeapFree);
+String httpBody(const String &raw);
 #include "logic.inc"
 
 int main() {
@@ -66,6 +67,41 @@ int main() {
     // PSRAM khong duoc tinh: du "tong heap" lon nhung noi bo thieu van phai chan.
     assert(precheck(true, 10000) == kStartLowRam);
     std::cout << "precheck: 5 ca OK (ly do tu choi dung)\n";
+
+    // 6) Tach body khoi HTTP response. Day la loi lam bot "chay ma im":
+    //    deserializeJson() va indexOf() nhan ca header + phan chunked.
+    {
+        // Chunked, nhu Telegram tra ve that.
+        String raw(
+            "HTTP/1.1 200 OK\r\n"
+            "Content-Type: application/json\r\n"
+            "Transfer-Encoding: chunked\r\n\r\n"
+            "22\r\n{\"ok\":true,\"result\":[{\"update_id\":\r\n"
+            "4\r\n1}]}\r\n"
+            "0\r\n\r\n");
+        String body = httpBody(raw);
+        assert(body == "{\"ok\":true,\"result\":[{\"update_id\":1}]}");
+        std::cout << "httpBody: chunked -> " << body.c_str() << "\n";
+    }
+    {
+        // Khong chunked: body phai nguyen ven, header bi bo.
+        String raw("HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}");
+        assert(httpBody(raw) == "{\"ok\":true}");
+    }
+    {
+        // Header khong co body => rong, khong phai chuoi rac.
+        assert(httpBody(String("HTTP/1.1 401 Unauthorized\r\n\r\n")).length() == 0);
+        assert(httpBody(String("rac khong phai http")).length() == 0);
+    }
+    {
+        // Chunk khai bao dai hon du lieu that: phai cat theo du lieu co, khong tran.
+        String raw("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nff\r\nabc");
+        assert(httpBody(raw) == "abc");
+        // Chunk 0 ket thuc, khong doc tiep phan rac phia sau.
+        String raw2("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\nRAC");
+        assert(httpBody(raw2) == "abc");
+    }
+    std::cout << "httpBody: 6 ca OK (chunked, thuong, rong, tran, ket thuc)\n";
 
     std::cout << "ALL TELEGRAM TESTS PASSED\n";
     return 0;

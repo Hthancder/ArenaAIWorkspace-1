@@ -430,6 +430,33 @@ check(
     "the route still guesses instead of reporting the cause",
 )
 
+# (30) The Telegram transport must strip HTTP framing before parsing.
+#
+# httpsRequest() used to hand the raw "HTTP/1.1 200 OK\r\n...chunked..." message
+# to deserializeJson() and to indexOf("update_id"). Both silently understood
+# nothing, so the bot polled forever and never answered a single command.
+# (31) The socket read timeout must outlast the long-poll window; at 15 s versus
+# a 20 s hold, every quiet poll looked like a failure.
+bot_src_check = read("src/modules/wol/telegram_wol.cpp")
+bot_hdr = read("src/modules/wol/telegram_wol.h")
+check(
+    "(30) bot must strip HTTP headers and chunking before parsing",
+    "httpBody(raw)" in bot_src_check and "chunked" in bot_src_check,
+    "deserializeJson/indexOf were being fed the raw HTTP message",
+)
+check(
+    "(31) bot socket timeout must outlast the long-poll window",
+    "kReadTimeoutSeconds" in bot_src_check
+    and "setTimeout(kReadTimeoutSeconds)" in bot_src_check,
+    "a read timeout shorter than kPollSeconds fails every quiet poll",
+)
+_read_t = re.search(r"kReadTimeoutSeconds\s*=\s*kPollSeconds\s*\+\s*(\d+)", bot_hdr)
+check(
+    "(31b) read timeout must exceed the poll window",
+    _read_t is not None and int(_read_t.group(1)) > 0,
+    "kReadTimeoutSeconds must be kPollSeconds plus a positive margin",
+)
+
 print("UI/UX consistency checks passed")
 
 if fails:

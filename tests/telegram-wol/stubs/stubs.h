@@ -15,4 +15,29 @@ struct String {
     const char *c_str() const { return s.c_str(); }
     size_t length() const { return s.size(); }
     bool operator==(const char *o) const { return s == o; }
+    char operator[](size_t i) const { return s[i]; }
+    void reserve(size_t n) { s.reserve(n); }
+    int indexOf(const char *needle) const { return indexOf(needle, 0); }
+    int indexOf(const char *needle, size_t from) const {
+        if (from >= s.size()) return -1;
+        size_t at = s.find(needle, from);
+        return at == std::string::npos ? -1 : (int)at;
+    }
+    String substring(size_t from) const {
+        if (from >= s.size()) return String();
+        return String(s.substr(from));
+    }
+    String substring(size_t from, size_t to) const {
+        if (from >= s.size() || to <= from) return String();
+        if (to > s.size()) to = s.size();
+        return String(s.substr(from, to - from));
+    }
+    String &operator+=(const String &o) {
+        s += o.s;
+        return *this;
+    }
+    String &operator+=(const char *o) {
+        if (o) s += o;
+        return *this;
+    }
 };

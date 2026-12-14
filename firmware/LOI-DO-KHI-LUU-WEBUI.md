@@ -71,6 +71,8 @@ Không mất chức năng nào: mọi bước kiểm tra hợp lệ (`validate..
 | (27) | Gọi `SD.begin()` trần (treo mạch khi không có thẻ SD) |
 | (28) | Cổng chặn RAM của bot đo `ESP.getFreeHeap()` (đã gồm PSRAM) thay vì RAM nội bộ |
 | (29) | `/wol/bot` báo lý do chung chung ("low RAM?") thay vì lý do thật |
+| (30) | Parse JSON/`indexOf` trên **nguyên** HTTP response (chưa tách body, chưa giải chunked) |
+| (31) | Timeout đọc socket ngắn hơn cửa sổ long-poll |
 
 ## Bot Telegram không start được ("low RAM?")
 
@@ -108,6 +110,38 @@ chặn RAM đo sai đại lượng:
 
 Số `DMA_FREE` trên Dashboard **chính là** RAM nội bộ còn trống — so trực tiếp với
 con số trong thông báo.
+
+## Bot chạy nhưng im lặng, gõ /wake không thấy gì
+
+**Triệu chứng:** WebUI báo bot đang chạy, gửi `/wake` không có phản hồi nào.
+
+**Gốc rễ (hai lỗi cùng lúc, cả hai đều im lặng):**
+
+1. **Không tách body khỏi HTTP response.** `httpsRequest()` trả về **nguyên** thông
+   điệp `HTTP/1.1 200 OK\r\n<headers>\r\n\r\n<chunked body>`.
+   - `deserializeJson()` nhận chuỗi bắt đầu bằng `HTTP/1.1` ⇒ **luôn** lỗi ⇒ bot
+     rơi vào nhánh `bad json` và bỏ qua toàn bộ tin nhắn.
+   - Dòng `indexOf("update_id")` dùng để bỏ tồn đọng cũng không bao giờ khớp, vì
+     `update_id` nằm **sau** header và **sau** tiền tố kích thước chunk.
+2. **Timeout đọc 15 s < long-poll 20 s.** Telegram giữ request mở 20 s; socket
+   đóng trước ⇒ mọi vòng poll **không có tin nhắn** (tức gần như tất cả) đều bị
+   coi là thất bại.
+
+Kết quả: bot poll liên tục, hiểu **không** một tin nào, và báo trạng thái `ok` —
+im lặng theo cả nghĩa "không trả lời" và nghĩa "không báo lỗi".
+
+**Sửa:**
+
+- Thêm `httpBody(raw)`: cắt status line + header, giải framing `chunked`
+  (`<hex>\r\n<data>\r\n…0\r\n\r\n`), chịu được chunk khai báo dài hơn dữ liệu.
+- `kReadTimeoutSeconds = kPollSeconds + 20` và socket dùng hằng số đó, thay vì
+  số 15 viết cứng.
+- Bot **chào khi khởi động** (`Bruce WoL bot online`) để phân biệt "không chạy"
+  với "chạy mà không nghe thấy gì".
+- Đọc `ok:false` từ Telegram: `bad token` / `webhook set` / `rejected <code>`,
+  thay vì báo `ok` khi token sai.
+
+Luat test (30), (30b), (31), (31b) + mutation-test.
 
 - Toàn bộ 18 bộ test: **OK**.
 - Patch `firmware/dsolution-183-2mic-bruce.patch` apply sạch lên upstream `main`.

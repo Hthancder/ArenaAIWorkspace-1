@@ -57,6 +57,23 @@ if "kMinInternalHeap = 48000;" not in header:
 if "kStartTaskFailed," not in header or "kStartLowRam," not in header:
     sys.exit("prepare.py: StartResult changed; update the mirror in test.cpp")
 
-logic += "\n" + precheck
+# httpBody() turns the raw HTTP message into the JSON Telegram actually meant to
+# send. Without it both the poll parser and the offsets saw headers and chunk
+# sizes, so the bot ran and answered nothing. Pure string work -> host testable.
+hb_start = src.index("String httpBody(const String &raw)")
+hb_end = src.index("bool httpsRequest(", hb_start)
+http_body = src[hb_start:hb_end]
+if "chunked" not in http_body:
+    sys.exit("prepare.py: httpBody() no longer handles chunked encoding")
+if '"\\r\\n\\r\\n"' not in http_body:
+    sys.exit("prepare.py: httpBody() no longer splits headers from body")
+
+# httpsRequest() must actually use it, or the tested helper is dead code.
+req_from = src.index("bool httpsRequest(")
+req_body = src[req_from:src.index("\n}\n", req_from)]
+if "httpBody(raw)" not in req_body:
+    sys.exit("prepare.py: httpsRequest() no longer calls httpBody()")
+
+logic += "\n" + precheck + "\n" + http_body
 pathlib.Path("logic.inc").write_text(logic)
 print(f"extracted command parsing ({len(logic)} B)")

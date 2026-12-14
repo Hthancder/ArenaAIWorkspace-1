@@ -42789,10 +42789,10 @@ index 327074a..8cf95db 100644
                      tft.setTextColor(bruceConfig.priColor,bruceConfig.bgColor);
 diff --git a/src/modules/wol/telegram_wol.cpp b/src/modules/wol/telegram_wol.cpp
 new file mode 100644
-index 0000000..5b6e346
+index 0000000..95c6a5e
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.cpp
-@@ -0,0 +1,678 @@
+@@ -0,0 +1,747 @@
 +#include "telegram_wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -42975,10 +42975,45 @@ index 0000000..5b6e346
 +namespace {
 +
 +// Always POST: the Bot API accepts every method as POST with a form body.
++/**
++ * Extract the body from a raw HTTP/1.1 response.
++ *
++ * Telegram answers with chunked transfer encoding, so the body arrives as
++ * "<hex size>\r\n<chunk>\r\n...0\r\n\r\n". Returning that unchanged makes
++ * ArduinoJson fail on the size prefix and makes indexOf("update_id") miss.
++ * Both were happening: the bot polled fine and understood nothing.
++ */
++String httpBody(const String &raw) {
++    int headEnd = raw.indexOf("\r\n\r\n");
++    if (headEnd < 0) return String();
++    String body = raw.substring(headEnd + 4);
++
++    bool chunked = raw.substring(0, headEnd).indexOf("chunked") >= 0;
++    if (!chunked) return body;
++
++    String out;
++    out.reserve(body.length());
++    int pos = 0;
++    while (pos < (int)body.length()) {
++        int lineEnd = body.indexOf("\r\n", pos);
++        if (lineEnd < 0) break;
++        long size = strtol(body.substring(pos, lineEnd).c_str(), nullptr, 16);
++        if (size <= 0) break; // last chunk, or a size we cannot trust
++        int start = lineEnd + 2;
++        if (start + size > (int)body.length()) size = body.length() - start;
++        out += body.substring(start, start + size);
++        pos = start + size + 2; // skip the CRLF that closes the chunk
++    }
++    return out;
++}
++
 +bool httpsRequest(const String &pathAndQuery, const String &body, String &responseOut) {
 +    WiFiClientSecure client;
 +    client.setCACert(kTelegramRootCa);
-+    client.setTimeout(15);
++    // Must outlast the long-poll window, not just a TLS handshake. At 15 s the
++    // socket timed out before Telegram's 20 s hold expired, so every poll that
++    // carried no message (i.e. almost all of them) looked like a failure.
++    client.setTimeout(kReadTimeoutSeconds);
 +
 +    if (!client.connect(kHost, 443)) {
 +        snprintf(s_state.statusText, sizeof(s_state.statusText), "connect failed");
@@ -42993,19 +43028,28 @@ index 0000000..5b6e346
 +    client.print(body);
 +
 +    // Read the whole response; Connection: close means the socket ends it.
-+    responseOut = "";
++    String raw;
++    raw.reserve(4096);
 +    uint32_t deadline = millis() + 30000;
 +    while (client.connected() && millis() < deadline) {
 +        while (client.available()) {
 +            char c = (char)client.read();
-+            responseOut += c;
++            raw += c;
 +            // Guard the heap: a runaway response must not exhaust the board.
-+            if (responseOut.length() > 20000) break;
++            if (raw.length() > 20000) break;
 +        }
 +        if (!client.connected()) break;
 +        vTaskDelay(pdMS_TO_TICKS(5));
 +    }
 +    client.stop();
++
++    // Strip the status line, the headers and the chunked framing. deserializeJson()
++    // and indexOf() were both being handed the raw HTTP message, so every response
++    // looked like garbage and the bot never answered a single command.
++    responseOut = httpBody(raw);
++    if (responseOut.length() == 0) {
++        snprintf(s_state.statusText, sizeof(s_state.statusText), "empty response");
++    }
 +    return responseOut.length() > 0;
 +}
 +
@@ -43216,6 +43260,14 @@ index 0000000..5b6e346
 +        if (idx >= 0) offset = resp.substring(idx + 12).toInt() + 1;
 +    }
 +
++    // Announce on start. Without this the board is silent when the bot works and
++    // silent when it does not, which is exactly the ambiguity that made a broken
++    // response parser look like a broken bot.
++    if (chatId.length() > 0) {
++        int64_t owner = (int64_t)atoll(chatId.c_str());
++        sendMessage(token, owner, String("Bruce WoL bot online. Send /help for commands."));
++    }
++
 +    snprintf(s_state.statusText, sizeof(s_state.statusText), "polling");
 +
 +    while (!s_state.stopRequested) {
@@ -43262,6 +43314,23 @@ index 0000000..5b6e346
 +            s_state.lastError = millis();
 +            snprintf(s_state.statusText, sizeof(s_state.statusText), "bad json");
 +            vTaskDelay(pdMS_TO_TICKS(2000));
++            continue;
++        }
++
++        // A rejected token still returns valid JSON, so this check has to come
++        // before the "ok" status: otherwise a wrong token looks like a healthy
++        // bot that simply never receives anything.
++        if (doc["ok"].is<bool>() && !doc["ok"].as<bool>()) {
++            s_state.lastError = millis();
++            int code = doc["error_code"] | 0;
++            if (code == 401 || code == 404) {
++                snprintf(s_state.statusText, sizeof(s_state.statusText), "bad token");
++            } else if (code == 409) {
++                snprintf(s_state.statusText, sizeof(s_state.statusText), "webhook set");
++            } else {
++                snprintf(s_state.statusText, sizeof(s_state.statusText), "rejected %d", code);
++            }
++            vTaskDelay(pdMS_TO_TICKS(10000));
 +            continue;
 +        }
 +
@@ -43473,10 +43542,10 @@ index 0000000..5b6e346
 +#endif // LITE_VERSION
 diff --git a/src/modules/wol/telegram_wol.h b/src/modules/wol/telegram_wol.h
 new file mode 100644
-index 0000000..01afc90
+index 0000000..a01cb39
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.h
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,115 @@
 +#ifndef __TELEGRAM_WOL_BOT_H__
 +#define __TELEGRAM_WOL_BOT_H__
 +#if !defined(LITE_VERSION)
@@ -43499,6 +43568,9 @@ index 0000000..01afc90
 +
 +/** Long-poll window asked of Telegram. Telegram holds the request open that long. */
 +constexpr uint16_t kPollSeconds = 20;
++
++/** Socket read timeout. Must exceed kPollSeconds, plus room for TLS and transfer. */
++constexpr uint16_t kReadTimeoutSeconds = kPollSeconds + 20;
 +
 +/** Extra task stack. TLS handshake for api.telegram.org needs the headroom. */
 +constexpr uint32_t kTaskStack = 10240;

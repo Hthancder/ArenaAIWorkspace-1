@@ -2,3 +2,8 @@
 # Only the board port itself is tracked (as a patch): firmware/dsolution-183-2mic-bruce.patch
 firmware/Bruce/
 firmware/web-flasher/fw/
+
+# Build/test leftovers: never commit these.
+.cache/
+__pycache__/
+*.pyc
