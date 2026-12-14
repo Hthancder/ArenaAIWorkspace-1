@@ -506,6 +506,7 @@ index 0000000..77a421d
 +; (.pio/build/dsolution-183-2mic/firmware-factory.bin) that is flashed at 0x0.
 +extra_scripts =
 +	${env.extra_scripts}
++	pre:boards/dsolution-183-2mic/include_libdeps.py
 +	post:boards/dsolution-183-2mic/merge_bin.py
 +
 +build_src_flags =
@@ -516,8 +517,6 @@ index 0000000..77a421d
 +	${env.build_flags}
 +	-Isrc
 +	-Iboards/dsolution-183-2mic
-+	-I.pio/libdeps/dsolution-183-2mic/ArduinoJson/src
-+	-I.pio/libdeps/dsolution-183-2mic/SimpleCLI/src
 +
 +	; ==================== Framework control ====================
 +	-DCORE_DEBUG_LEVEL=1
@@ -44770,3 +44769,28 @@ index 0000000..6ccc6e3
 +
 +#endif // LITE_VERSION
 +#endif
+diff --git a/boards/dsolution-183-2mic/include_libdeps.py b/boards/dsolution-183-2mic/include_libdeps.py
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/boards/dsolution-183-2mic/include_libdeps.py
+@@ -0,0 +1,19 @@
++"""Expose headers from declared PlatformIO libraries to all project sources.
++
++Some Bruce headers are included transitively from board interface files and are
++not discovered by PlatformIO's dependency scanner. The libraries are already
++declared in lib_deps; this makes their installed header directories visible.
++"""
++import os
++
++Import("env")
++project_dir = env.subst("$PROJECT_DIR")
++pio_env = env.subst("$PIOENV")
++libdeps_dir = os.path.join(project_dir, ".pio", "libdeps", pio_env)
++include_dirs = []
++if os.path.isdir(libdeps_dir):
++    for root, _dirs, files in os.walk(libdeps_dir):
++        if any(name.endswith((".h", ".hpp")) for name in files):
++            include_dirs.append(root)
++env.Append(CPPPATH=include_dirs)
++print("[dsolution] added %d dependency include directories" % len(include_dirs))
