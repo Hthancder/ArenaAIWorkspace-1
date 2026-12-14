@@ -154,12 +154,14 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
-      - name: Refresh cached SCons package
+      - name: Install the platform-declared SCons tool
         run: |
-          # PlatformIO invokes the tool-scons bundled by its Espressif platform;
-          # a pip-installed SCons does not affect that package. Discard any cached
-          # tool-scons so PlatformIO reinstalls the version declared by the platform.
+          # This platform marks tool-scons optional, so a clean runner doesn't install it
+          # automatically. Without the package, the ESP-IDF SCons build fails importing
+          # SCons.Tool.FortranCommon. Install the same 4.8.1 package declared by platform 55.
           rm -rf "$HOME/.platformio/packages/tool-scons"
+          pio pkg install --global --tool 'https://github.com/pioarduino/registry/releases/download/0.0.1/scons-4.8.1.zip'
+          find "$HOME/.platformio/packages/tool-scons" -name FortranCommon.py -print -quit | grep -q .
 
       - name: Stage partition table for ESP-IDF custom sdkconfig
         working-directory: /tmp/Bruce
