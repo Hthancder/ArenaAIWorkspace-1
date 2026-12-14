@@ -170,7 +170,11 @@ jobs:
           PYTHONPATH="$SCONS_LIB" python -c 'import SCons.Tool.FortranCommon; print(SCons.Tool.FortranCommon.__file__)'
 
       - name: Ensure ArduinoJson library is installed for the board env
-        run: pio pkg install --project-dir /tmp/Bruce --environment dsolution-183-2mic --library 'bblanchon/ArduinoJson@^7.4.2' --no-save
+        run: |
+          pio pkg install --project-dir /tmp/Bruce --environment dsolution-183-2mic --library 'bblanchon/ArduinoJson@^7.4.2' --no-save
+          AJ_PATHS=$(find /tmp/Bruce/.pio/libdeps "$HOME/.platformio" -name ArduinoJson.h -print 2>/dev/null | head -n 8 | tr '\n' ',')
+          echo "::notice title=ArduinoJson package paths::$AJ_PATHS"
+          test -n "$AJ_PATHS"
 
       - name: Stage partition table for ESP-IDF custom sdkconfig
         working-directory: /tmp/Bruce
