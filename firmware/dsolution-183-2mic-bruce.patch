@@ -521,7 +521,7 @@ index 0000000..77a421d
 +	; ==================== Framework control ====================
 +	-DCORE_DEBUG_LEVEL=1
 +	-DARDUINO_USB_CDC_ON_BOOT=1   ; Serial over the native USB-CDC port (Serial Commands)
-+	-DARDUINO_USB_MODE=1
++	-DARDUINO_USB_MODE=0
 +	-DBOARD_HAS_PSRAM=1           ; must match board_build.arduino.memory_type above
 +	-DDISABLE_ALL_LIBRARY_WARNINGS
 +
@@ -638,6 +638,7 @@ index 0000000..77a421d
 +; Keep LTO disabled for this board; section GC and -Os remain enabled.
 +build_unflags = -flto
 +lib_deps =
++	${env.lib_deps}
 +	https://github.com/sayacom/WireGuard-ESP32-Arduino#feature/esp-netif
 +	paulstoffregen/Time@1.6.1
 +	LibSSH-ESP32
@@ -658,6 +659,7 @@ index 0000000..77a421d
 +	bitbank2/AnimatedGIF
 +	bitbank2/PNGdec @ ^1.1.2
 +	ESP32Async/ESPAsyncWebServer
++	ESP32Async/AsyncTCP@3.4.10
 +	fastled/FastLED @ 3.10.3
 +	; The S3 + Arduino 3.3.x combination needs LovyanGFX from develop: the 1.2.7 release
 +	; predates Arduino 3.3.4 (see lib/DisplayDrivers/README.md, "Installing").
@@ -43341,7 +43343,7 @@ index 0000000..1d0003e
 +    client.setTimeout(kReadTimeoutSeconds);
 +
 +    HTTPClient http;
-+    http.setBufferSize(2048); // match ESP-Claw's conservative Telegram HTTP buffers
++    // This Arduino core's HTTPClient has no setBufferSize() API; keep its safe default.
 +    http.setReuse(false);
 +    // Short connect timeout: a 20 s long-poll must not also wait 75 s to connect.
 +    http.setConnectTimeout(15000);
@@ -44778,24 +44780,29 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,20 @@
-+"""Add only known transitively included dependency headers to the board build.
+@@ -0,0 +1,25 @@
++"""Expose installed library include roots missed by the dependency scanner.
 +
-+The dependency scanner misses headers reached through Bruce's shared headers.
-+Do not expose every library directory: LovyanGFX has an internal limits.h that
-+would shadow the toolchain's standard C++ <limits> header in ESP-IDF C sources.
++Bruce reaches several libraries through shared headers, so chain scanning does
++not register them for every translation unit. Only add each package's root,
++src, and include directories (not nested dirs): LovyanGFX has an internal
++lgfx/internal/limits.h that would shadow the toolchain's standard <limits>.
 +"""
 +import os
 +
 +Import("env")
 +project_dir = env.subst("$PROJECT_DIR")
 +pio_env = env.subst("$PIOENV")
-+libdeps_dir = os.path.join(project_dir, ".pio", "libdeps", pio_env)
-+required_headers = {"ArduinoJson.h", "SimpleCLI.h", "ESP32Time.h", "NTPClient.h", "AnimatedGIF.h"}
++roots = [os.path.join(project_dir, ".pio", "libdeps", pio_env), os.path.join(project_dir, "lib")]
 +include_dirs = set()
-+if os.path.isdir(libdeps_dir):
-+    for root, _dirs, files in os.walk(libdeps_dir):
-+        if required_headers.intersection(files):
-+            include_dirs.add(root)
++for root in roots:
++    if not os.path.isdir(root):
++        continue
++    for entry in os.scandir(root):
++        if not entry.is_dir():
++            continue
++        for candidate in (entry.path, os.path.join(entry.path, "src"), os.path.join(entry.path, "include")):
++            if os.path.isdir(candidate) and any(name.endswith((".h", ".hpp")) for name in os.listdir(candidate) if os.path.isfile(os.path.join(candidate, name))):
++                include_dirs.add(candidate)
 +env.Append(CPPPATH=sorted(include_dirs))
-+print("[dsolution] added dependency headers from %d directories" % len(include_dirs))
++print("[dsolution] added %d library include roots" % len(include_dirs))
