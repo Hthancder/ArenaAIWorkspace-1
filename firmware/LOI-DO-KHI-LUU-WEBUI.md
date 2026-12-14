@@ -190,13 +190,25 @@ Câu đó gộp **bốn** lỗi khác nhau, mỗi lỗi một cách sửa. Bản
 | `clock wrong (1970-01-01): TLS cannot verify any certificate` | đồng hồ mạch sai | tự sửa: bản này chạy NTP trước mỗi lần kết nối |
 | `DNS failed for api.telegram.org (no internet, or a bad DNS server)` | không phân giải được tên | kiểm tra Wi-Fi/mạng |
 | `TCP 443 unreachable at <ip> (check firewall/route)` | DNS chạy nhưng TCP 443 không tới được máy chủ | kiểm tra tường lửa/route hoặc thử mạng khác |
-| `TCP 443 reachable, but TLS handshake failed (clock/cert/heap; X KB internal free)` | TCP tới được Telegram nhưng TLS thất bại | kiểm tra giờ/NTP; nếu giờ đúng, thử mạng khác và báo lại heap |
+| `TLS handshake failed; internal X KB (largest Y), PSRAM Z KB; check clock/cert` | TCP tới được Telegram nhưng TLS thất bại hoặc không đủ heap liên tục | kiểm tra giờ; nếu đúng, xem internal-largest và PSRAM trong log |
 
 `HTTPC_ERROR_CONNECTION_REFUSED` không chứng minh máy chủ Telegram chủ động từ chối:
 `WiFiClientSecure` cũng dùng lỗi này khi DNS, TCP hoặc TLS handshake thất bại. Bản
-mới chạy chẩn đoán DNS/TCP trước khi kết luận; nếu nhận thông báo TCP refused, thử
+mới chạy chẩn đoán DNS/TCP trước khi kết luận; nếu nhận thông báo TCP unreachable, thử
 hotspot/mạng khác. Nếu hotspot chạy được, router/ISP/DNS của mạng cũ đang chặn hoặc
 không định tuyến được tới `api.telegram.org:443`.
+
+### Đối chiếu ESP-Claw và phần áp dụng ở đây
+
+ESP-Claw của Espressif cũng nhận/gửi Telegram qua HTTPS long-poll. Phần đáng học cho
+lỗi này không phải agent/LLM, mà là cách dùng tài nguyên ESP32: Telegram transport
+dùng `esp_http_client` với buffer 2 KB, CRT bundle, timeout lớn hơn poll; cấu hình
+bật `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`, và tạo task stack theo hướng ưu tiên PSRAM.
+Board này có 8 MB OPI PSRAM nhưng trước đó bot và tác vụ test dành stack TLS từ SRAM
+nội bộ; kết quả còn khoảng 38 KB cho handshake. Bản sửa áp dụng các phần phù hợp:
+mbedTLS có thể cấp phát ngoài, Wi-Fi/LWIP có thể thử PSRAM, stack bot/test chuyển sang
+PSRAM, và lỗi TLS báo cả internal-largest lẫn PSRAM free. Vẫn giữ Telegram Bot API
+hiện có; không cần cài cả framework ESP-Claw.
 
 **Gốc rễ của trường hợp hay gặp nhất:** board **không có chip RTC**, và **toàn bộ
 repo không chạy NTP** (chỉ `wg.cpp`, mà module đó bị loại khỏi board này). Sau mỗi

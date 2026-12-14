@@ -11,8 +11,10 @@
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include <esp_heap_caps.h>
 #include <cctype> // isalnum for urlEncode
 #include <freertos/semphr.h> // config lock shared with the WebUI save path
+#include <freertos/idf_additions.h> // prefer PSRAM for TLS-heavy task stacks
 #include <globals.h>
 
 namespace wolbot {
@@ -233,6 +235,7 @@ bool httpsRequest(const String &pathAndQuery, const String &body, String &respon
     client.setTimeout(kReadTimeoutSeconds);
 
     HTTPClient http;
+    http.setBufferSize(2048); // keep Telegram's HTTP working buffer modest
     http.setReuse(false);
     http.setConnectTimeout(15000);
     if (!http.begin(client, String("https://") + kHost + pathAndQuery)) {
@@ -604,8 +607,11 @@ bool start() {
     // The radio is the caller's job for the menu path; the WebUI already runs on
     // STA when it serves a page, so requiring WIFI_STA here would open a menu on
     // top of the browser.
-    return xTaskCreatePinnedToCore(
-               botTask, "tgWol", kTaskStack, nullptr, kTaskPriority, nullptr, 1
+    const UBaseType_t stackCaps = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0
+                                     ? MALLOC_CAP_SPIRAM
+                                     : MALLOC_CAP_INTERNAL;
+    return xTaskCreatePinnedToCoreWithCaps(
+               botTask, "tgWol", kTaskStack, nullptr, kTaskPriority, nullptr, 1, stackCaps
            ) == pdPASS;
 }
 

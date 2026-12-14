@@ -436,7 +436,7 @@ new file mode 100644
 index 0000000..77a421d
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/dsolution-183-2mic.ini
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,216 @@
 +; =====================================================================================
 +;  DSolution 1.83" 2-Mic  --  ESP32-S3 / NV3023 / ES7210 + ES8311
 +;
@@ -464,6 +464,12 @@ index 0000000..77a421d
 +; Octal (OPI) PSRAM -> qio_opi. Flash itself stays QIO.
 +board_build.arduino.memory_type = qio_opi
 +board_upload.speed = 921600
++; ESP-Claw uses the same PSRAM-capable ESP32 family and enables these IDF options
++; so TLS buffers and FreeRTOS stacks need not compete with Wi-Fi/UI in scarce SRAM.
++custom_sdkconfig =
++    CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
++    CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y
++    CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 +
 +; Compiles this folder's interface.cpp and excludes external radio/sensor modules
 +; that have no hardware on this board (RF/CC1101, NRF24, LoRa, FM, IR, RFID, GPS,
@@ -19922,7 +19928,7 @@ diff --git a/src/core/wifi/webInterface.cpp b/src/core/wifi/webInterface.cpp
 index a8679bd..2985fd3 100644
 --- a/src/core/wifi/webInterface.cpp
 +++ b/src/core/wifi/webInterface.cpp
-@@ -1,19 +1,53 @@
+@@ -1,19 +1,54 @@
  #include "webInterface.h"
 +#include "web_navigation.h"
 +#include "core/dsolution_ux.h"
@@ -19971,6 +19977,7 @@ index a8679bd..2985fd3 100644
  #include <cstddef>
  #include <esp32-hal-psram.h>
  #include <esp_heap_caps.h>
++#include <freertos/idf_additions.h>
 +#include <esp_ota_ops.h>
 +#include <esp_system.h>
  #include <globals.h>
@@ -21397,7 +21404,7 @@ index a8679bd..2985fd3 100644
              }
          }
          AsyncWebServerResponse *response = request->beginResponse(302);
-@@ -456,156 +1536,1642 @@ void configureWebServer() {
+@@ -456,156 +1536,1647 @@ void configureWebServer() {
      server->on("/index.js", HTTP_GET, [](AsyncWebServerRequest *request) {
          serveWebUIFile(request, "index.js", "text/javascript", true, index_js, index_js_size);
      });
@@ -22762,8 +22769,13 @@ index a8679bd..2985fd3 100644
 +        }
 +        s_wolTestDone = false;
 +        snprintf(s_wolTestResult, sizeof(s_wolTestResult), "running");
-+        // 8 KB: a TLS handshake needs room, and this must never run on the async task.
-+        if (xTaskCreate(wolTransportTestTask, "wolTest", 8192, nullptr, 1, nullptr) != pdPASS) {
++        // TLS test gets a PSRAM stack so its handshake does not consume the board's last SRAM.
++        const UBaseType_t testStackCaps = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0
++                                              ? MALLOC_CAP_SPIRAM
++                                              : MALLOC_CAP_INTERNAL;
++        if (xTaskCreatePinnedToCoreWithCaps(
++                wolTransportTestTask, "wolTest", 8192, nullptr, 1, nullptr, 1, testStackCaps
++            ) != pdPASS) {
 +            s_wolTestDone = true;
 +            snprintf(s_wolTestResult, sizeof(s_wolTestResult), "FAILED: could not start the test task");
 +            request->send(503, "application/json", "{\"ok\":false,\"msg\":\"Could not start the test task\"}");
@@ -42915,7 +42927,7 @@ new file mode 100644
 index 0000000..1d0003e
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.cpp
-@@ -0,0 +1,1058 @@
+@@ -0,0 +1,1067 @@
 +#include "telegram_wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -42931,8 +42943,9 @@ index 0000000..1d0003e
 +#include <WiFiClientSecure.h>
 +#include <cctype> // isalnum for urlEncode
 +#include <time.h> // time()/localtime_r for the clock check: TLS verifies against it
-+#include <esp_heap_caps.h> // MALLOC_CAP_INTERNAL: FreeRTOS takes task stacks from internal RAM, not PSRAM
++#include <esp_heap_caps.h> // heap capability checks for PSRAM task stacks and TLS diagnostics
 +#include <freertos/semphr.h> // config lock shared with the WebUI save path
++#include <freertos/idf_additions.h> // place task stacks in PSRAM when available
 +#include <globals.h>
 +
 +namespace wolbot {
@@ -43022,7 +43035,7 @@ index 0000000..1d0003e
 +    volatile uint32_t notModified = 0;
 +    volatile int32_t lastHttpStatus = 0;
 +    /** Last transport failure, verbatim enough to act on. */
-+    char lastTransport[96] = "";
++    char lastTransport[144] = "";
 +
 +    /**
 +     * A short, redacted excerpt of the last raw HTTP response.
@@ -43296,8 +43309,10 @@ index 0000000..1d0003e
 +    snprintf(
 +        s_state.lastTransport,
 +        sizeof(s_state.lastTransport),
-+        "TCP 443 reachable, but TLS handshake failed (clock/cert/heap; %u KB internal free)",
-+        (unsigned)(internalFreeHeap() / 1024)
++        "TLS handshake failed; internal %u KB (largest %u), PSRAM %u KB; check clock/cert",
++        (unsigned)(internalFreeHeap() / 1024),
++        (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
++        (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024)
 +    );
 +    return s_state.lastTransport;
 +}
@@ -43317,6 +43332,7 @@ index 0000000..1d0003e
 +    client.setTimeout(kReadTimeoutSeconds);
 +
 +    HTTPClient http;
++    http.setBufferSize(2048); // match ESP-Claw's conservative Telegram HTTP buffers
 +    http.setReuse(false);
 +    // Short connect timeout: a 20 s long-poll must not also wait 75 s to connect.
 +    http.setConnectTimeout(15000);
@@ -43788,7 +43804,12 @@ index 0000000..1d0003e
 +    // The radio is the caller's job for the menu path; the WebUI already runs on
 +    // STA when it serves a page, so requiring WIFI_STA here would open a menu on
 +    // top of the browser.
-+    if (xTaskCreatePinnedToCore(botTask, "tgWol", kTaskStack, nullptr, kTaskPriority, nullptr, 1) != pdPASS) {
++    const UBaseType_t stackCaps = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0
++                                     ? MALLOC_CAP_SPIRAM
++                                     : MALLOC_CAP_INTERNAL;
++    if (xTaskCreatePinnedToCoreWithCaps(
++            botTask, "tgWol", kTaskStack, nullptr, kTaskPriority, nullptr, 1, stackCaps
++        ) != pdPASS) {
 +        return s_state.lastStartResult = kStartTaskFailed;
 +    }
 +    return s_state.lastStartResult = kStartOk;
@@ -43979,7 +44000,7 @@ new file mode 100644
 index 0000000..ab36234
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.h
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,134 @@
 +#ifndef __TELEGRAM_WOL_BOT_H__
 +#define __TELEGRAM_WOL_BOT_H__
 +#if !defined(LITE_VERSION)
@@ -43996,7 +44017,7 @@ index 0000000..ab36234
 + * inbound port is needed. Phone anywhere -> Telegram -> board -> magic packet.
 + *
 + * Menu entry: telegramMenu() in WifiMenu. The worker lives in its own task so
-+ * the screen keeps responding; TLS needs roughly 8 KB of stack.
++ * the screen keeps responding; its stack and mbedTLS buffers prefer PSRAM.
 + */
 +namespace wolbot {
 +
@@ -44006,7 +44027,7 @@ index 0000000..ab36234
 +/** Socket read timeout. Must exceed kPollSeconds, plus room for TLS and transfer. */
 +constexpr uint16_t kReadTimeoutSeconds = kPollSeconds + 20;
 +
-+/** Extra task stack. TLS handshake for api.telegram.org needs the headroom. */
++/** Extra task stack; allocated from PSRAM when available. */
 +constexpr uint32_t kTaskStack = 10240;
 +
 +/** Task priority. Lower than the UI task: the bot must never starve the screen. */
@@ -44015,11 +44036,10 @@ index 0000000..ab36234
 +/**
 + * Refuse to start below this much free internal RAM.
 + *
-+ * Deliberately INTERNAL, not ESP.getFreeHeap(): FreeRTOS allocates a task stack
-+ * from MALLOC_CAP_INTERNAL, never from PSRAM. On a board with PSRAM the total
-+ * heap can read healthy while there is no room left for a 10 KB stack, so a
-+ * guard on the total passes and xTaskCreate then fails. The margin also leaves
-+ * room for the TLS working buffers, which are internal too.
++ * Deliberately INTERNAL, not ESP.getFreeHeap(): leave enough scarce SRAM for
++ * Wi-Fi, DMA and any allocations that cannot use PSRAM. TLS buffers and worker
++ * stacks prefer PSRAM on supported boards; this guard remains conservative for
++ * boards without PSRAM and for internal-only network allocations.
 + */
 +constexpr uint32_t kMinInternalHeap = 48000;
 +

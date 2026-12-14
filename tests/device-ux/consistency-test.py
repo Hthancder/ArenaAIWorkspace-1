@@ -492,6 +492,20 @@ check(
     "without NTP every handshake fails after a power-off and looks like bad Wi-Fi",
 )
 
+# ESP-Claw's Telegram transport makes TLS allocations and task stacks PSRAM-aware.
+# This board has 8 MB OPI PSRAM; keeping both stacks and mbedTLS in scarce internal
+# SRAM left only ~38 KB for the handshake, which is the user's reported failure.
+_wol_board_cfg = read("boards/dsolution-183-2mic/dsolution-183-2mic.ini")
+_bot_start = bot_src_check[bot_src_check.find("StartResult startDetailed()"):]
+check(
+    "(42) mbedTLS and FreeRTOS may allocate TLS resources from PSRAM",
+    "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y" in _wol_board_cfg
+    and "CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y" in _wol_board_cfg
+    and "xTaskCreatePinnedToCoreWithCaps" in _bot_start
+    and "MALLOC_CAP_SPIRAM" in _bot_start,
+    "enable IDF external TLS allocation and move the persistent Telegram worker stack to PSRAM",
+)
+
 check(
     "(32) bot must treat HTTP 304 as idle, not as a poll failure",
     "code == 304" in bot_src_check and "notModified" in bot_src_check,
@@ -513,7 +527,8 @@ _route_body = _web_src[_web_src.find('server->on("/wol/test", HTTP_POST'):]
 _route_body = _route_body[:_route_body.find("\n    });")]
 check(
     "(34) link test must run on its own task",
-    "xTaskCreate(wolTransportTestTask" in _route_body and "httpsRequest(" not in _route_body,
+    "xTaskCreatePinnedToCoreWithCaps(" in _route_body and "wolTransportTestTask" in _route_body
+    and "testStackCaps" in _route_body and "httpsRequest(" not in _route_body,
     "a TLS round trip inside the async handler stalls every other request",
 )
 
@@ -553,7 +568,10 @@ _test_task = _web_src[_web_src.find("void wolTransportTestTask(void *pv) {"):]
 _test_task = _test_task[:_test_task.find("\n}\n")]
 check(
     "(38) link test must make a real request, not re-read old counters",
-    "wolbot::testTransport()" in _test_task and "wolbot::statusReport()" not in _test_task,
+    "wolbot::testTransport()" in _test_task
+    and "wolbot::statusReport()" not in _test_task
+    and "xTaskCreatePinnedToCoreWithCaps" in _web_src
+    and "testStackCaps" in _web_src,
     "the test reported stale bot counters instead of attempting a connection",
 )
 

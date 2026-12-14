@@ -14,7 +14,7 @@
  * inbound port is needed. Phone anywhere -> Telegram -> board -> magic packet.
  *
  * Menu entry: telegramMenu() in WifiMenu. The worker lives in its own task so
- * the screen keeps responding; TLS needs roughly 8 KB of stack.
+ * the screen keeps responding; its stack prefers PSRAM on supported boards.
  */
 namespace wolbot {
 
@@ -24,7 +24,7 @@ constexpr uint16_t kPollSeconds = 20;
 /** HTTP read timeout must outlast Telegram's long-poll plus TLS/transfer overhead. */
 constexpr uint16_t kReadTimeoutSeconds = kPollSeconds + 20;
 
-/** Extra task stack. TLS handshake for api.telegram.org needs the headroom. */
+/** Extra task stack. Placed in PSRAM when available to preserve internal TLS heap. */
 constexpr uint32_t kTaskStack = 10240;
 
 /** Task priority. Lower than the UI task: the bot must never starve the screen. */
