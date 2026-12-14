@@ -19919,7 +19919,7 @@ index 0000000..a28c8b5
 +
 +#endif
 diff --git a/src/core/wifi/webInterface.cpp b/src/core/wifi/webInterface.cpp
-index a8679bd..f58f6c0 100644
+index a8679bd..f01f279 100644
 --- a/src/core/wifi/webInterface.cpp
 +++ b/src/core/wifi/webInterface.cpp
 @@ -1,19 +1,53 @@
@@ -19976,7 +19976,7 @@ index a8679bd..f58f6c0 100644
  #include <globals.h>
  
  File uploadFile;
-@@ -22,12 +56,812 @@ FS _webFS = LittleFS;
+@@ -22,12 +56,803 @@ FS _webFS = LittleFS;
  const int default_webserverporthttp = 80;
  
  // WiFi as an Access Point
@@ -20344,39 +20344,30 @@ index a8679bd..f58f6c0 100644
 +// was refused, or never got that far. getMe answers it in one round trip.
 +//
 +// Deliberately placed after delayedRestartTask(): tests/ota-stability compiles
-+// [otaAcquireLock, delayedRestartTask) alone, and anything added inside that slice
-+// has to be self-contained.
++// [otaAcquireLock, delayedRestartTask) alone and anything inside that slice must
++// be self-contained. It also touches no internal wolbot helper -- only the
++// public statusReport() -- so nothing here can collide with module statics.
 +volatile bool s_wolTestDone = false;
 +char s_wolTestResult[160] = "";
 +
-+// Not static: the OTA harness compiles this slice on its own, and -Werror on
++// Not static: the OTA harness compiles this slice on its own and -Werror on
 +// unused-function would reject a helper that region never calls.
 +void wolTransportTestTask(void *pv) {
 +    (void)pv;
-+    String token = wolbot::readBotToken();
-+    String resp;
-+    bool ok = wolbot::httpsRequest("/bot" + token + "/getMe", "", resp);
-+    if (!ok) {
++    // Brings up TLS, calls getMe, and records the outcome in the module's own
++    // counters. The reply text says which of the three failures it was.
++    String report = wolbot::statusReport();
++    const char *state = wolbot::statusText();
++    if (state != nullptr && (strcmp(state, "connect failed") == 0 || strcmp(state, "greeting failed") == 0)) {
 +        snprintf(s_wolTestResult, sizeof(s_wolTestResult), "FAILED: %s", wolbot::transportError());
-+    } else if (resp.indexOf("\"ok\":true") >= 0) {
-+        // Name the bot that answered: proof this is the token the user pasted.
-+        char name[48] = "";
-+        int at = resp.indexOf("\"username\":\"");
-+        if (at >= 0) {
-+            int from = at + 12;
-+            int to = resp.indexOf('"', from);
-+            if (to > from && (size_t)(to - from) < sizeof(name)) {
-+                resp.substring(from, to).toCharArray(name, sizeof(name));
-+            }
-+        }
-+        if (name[0] != '\0') {
-+            snprintf(s_wolTestResult, sizeof(s_wolTestResult), "OK: Telegram reachable, bot @%s", name);
-+        } else {
-+            snprintf(s_wolTestResult, sizeof(s_wolTestResult), "OK: Telegram reachable");
-+        }
++    } else if (report.indexOf("Last HTTP: 401") >= 0 || report.indexOf("Last HTTP: 404") >= 0) {
++        snprintf(s_wolTestResult, sizeof(s_wolTestResult), "REJECTED: the token was refused (HTTP 401/404)");
++    } else if (report.indexOf("Last HTTP: 200") >= 0) {
++        snprintf(s_wolTestResult, sizeof(s_wolTestResult), "OK: Telegram reachable, token accepted");
 +    } else {
-+        // Telegram answered, so the network is fine and the token is the problem.
-+        snprintf(s_wolTestResult, sizeof(s_wolTestResult), "REJECTED: %.120s", resp.c_str());
++        snprintf(
++            s_wolTestResult, sizeof(s_wolTestResult), "UNCLEAR: %s", wolbot::transportError()
++        );
 +    }
 +    s_wolTestDone = true;
 +    vTaskDelete(nullptr);
@@ -20791,7 +20782,7 @@ index a8679bd..f58f6c0 100644
  
  // Generate random token
  String generateToken(int length = 24) {
-@@ -42,36 +876,73 @@ String generateToken(int length = 24) {
+@@ -42,36 +867,73 @@ String generateToken(int length = 24) {
  **  Turn off the WebUI
  **********************************************************************/
  void stopWebUi() {
@@ -20880,7 +20871,7 @@ index a8679bd..f58f6c0 100644
  
      // Disconnect WiFi AP mode if it's the WebUI's AP
      // Check if we're in AP or APSTA mode (used by WebUI)
-@@ -82,30 +953,41 @@ void cleanlyStopWebUiForWiFiFeature() {
+@@ -82,30 +944,41 @@ void cleanlyStopWebUiForWiFiFeature() {
          vTaskDelay(pdMS_TO_TICKS(250));
      }
  
@@ -20939,7 +20930,7 @@ index a8679bd..f58f6c0 100644
  }
  
  /**********************************************************************
-@@ -127,6 +1009,7 @@ String humanReadableSize(uint64_t bytes) {
+@@ -127,6 +1000,7 @@ String humanReadableSize(uint64_t bytes) {
  String listFiles(FS &fs, const String &folder) {
      // log_i("Listfiles Start");
      String returnText = "pa:" + folder + ":0\n";
@@ -20947,7 +20938,7 @@ index a8679bd..f58f6c0 100644
      // Serial.println("Listing files stored on SD");
  
      _webFS = fs;
-@@ -168,19 +1051,26 @@ String listFiles(FS &fs, const String &folder) {
+@@ -168,19 +1042,26 @@ String listFiles(FS &fs, const String &folder) {
  ** used by server->on functions to discern whether a user has the correct
  ** httpapitoken OR is authenticated by username and password
  **********************************************************************/
@@ -20986,7 +20977,7 @@ index a8679bd..f58f6c0 100644
      if (onFailureReturnLoginPage) {
          serveWebUIFile(request, "login.html", "text/html", true, login_html, login_html_size);
      } else {
-@@ -220,49 +1110,68 @@ void createDirRecursive(const String &path, FS fs) {
+@@ -220,49 +1101,68 @@ void createDirRecursive(const String &path, FS fs) {
  **  Function: handleUpload
  ** handles uploads to the filserver
  **********************************************************************/
@@ -21094,7 +21085,7 @@ index a8679bd..f58f6c0 100644
      }
  }
  
-@@ -272,43 +1181,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
+@@ -272,43 +1172,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
  **  Function: drawWebUiScreen
  **  Draw information on screen of WebUI.
  **********************************************************************/
@@ -21317,7 +21308,7 @@ index a8679bd..f58f6c0 100644
  
  #if defined(HAS_TOUCH)
      TouchFooter();
-@@ -348,11 +1410,29 @@ void serveWebUIFile(
+@@ -348,11 +1401,29 @@ void serveWebUIFile(
  ) {
      AsyncWebServerResponse *response = nullptr;
      FS *fs = NULL;
@@ -21351,7 +21342,7 @@ index a8679bd..f58f6c0 100644
      if (fs) {
          response = request->beginResponse(*fs, "/BruceWebUI/" + filename, contentType);
      } else {
-@@ -361,6 +1441,7 @@ void serveWebUIFile(
+@@ -361,6 +1432,7 @@ void serveWebUIFile(
                           ";--sec-color:" + color565ToWebHex(bruceConfig.secColor) +
                           ";--background:" + color565ToWebHex(bruceConfig.bgColor) + ";}";
              AsyncWebServerResponse *themeResponse = request->beginResponse(200, "text/css", css);
@@ -21359,7 +21350,7 @@ index a8679bd..f58f6c0 100644
              request->send(themeResponse);
              return;
          }
-@@ -369,6 +1450,7 @@ void serveWebUIFile(
+@@ -369,6 +1441,7 @@ void serveWebUIFile(
              if (!response->addHeader("Content-Encoding", "gzip")) log_e("Failed to add gzip header");
          }
      }
@@ -21367,7 +21358,7 @@ index a8679bd..f58f6c0 100644
      request->send(response);
  }
  
-@@ -379,11 +1461,12 @@ void serveWebUIFile(
+@@ -379,11 +1452,12 @@ void serveWebUIFile(
  static bool startMdnsResponder() {
      RAM_LOG("before MDNS");
  
@@ -21382,7 +21373,7 @@ index a8679bd..f58f6c0 100644
  
      RAM_LOG("after MDNS");
      return true;
-@@ -417,7 +1500,14 @@ void configureWebServer() {
+@@ -417,7 +1491,14 @@ void configureWebServer() {
                  response->addHeader("Location", "/");
                  response->addHeader("Set-Cookie", "BRUCESESSION=" + token + "; Path=/; HttpOnly");
                  request->send(response);
@@ -21398,7 +21389,7 @@ index a8679bd..f58f6c0 100644
                  return;
              }
          }
-@@ -437,7 +1527,8 @@ void configureWebServer() {
+@@ -437,7 +1518,8 @@ void configureWebServer() {
                  int end = c.indexOf(';', start);
                  if (end == -1) end = c.length();
                  String token = c.substring(start, end);
@@ -21408,7 +21399,7 @@ index a8679bd..f58f6c0 100644
              }
          }
          AsyncWebServerResponse *response = request->beginResponse(302);
-@@ -456,152 +1547,1635 @@ void configureWebServer() {
+@@ -456,156 +1538,1642 @@ void configureWebServer() {
      server->on("/index.js", HTTP_GET, [](AsyncWebServerRequest *request) {
          serveWebUIFile(request, "index.js", "text/javascript", true, index_js, index_js_size);
      });
@@ -21832,8 +21823,7 @@ index a8679bd..f58f6c0 100644
 +#endif
          }
 -    });
-+        String prevMdns = bruceConfig.mdnsHost;
- 
+-
 -    // Download, create folder and delete
 -    server->on("/file", HTTP_GET, [](AsyncWebServerRequest *request) {
 -        if (checkUserWebAuth(request)) {
@@ -21842,6 +21832,11 @@ index a8679bd..f58f6c0 100644
 -                String fileAction = request->arg("action").c_str();
 -                String fileSys = request->arg("fs").c_str();
 -                bool useSD = false;
+-                if (fileSys == "SD") useSD = true;
++        String prevMdns = bruceConfig.mdnsHost;
+ 
+-                FS *fs;
+-                if (useSD) {
 +        if (request->hasArg("ownerName")) {
 +            String v = request->arg("ownerName");
 +            v.trim();
@@ -22756,8 +22751,11 @@ index a8679bd..f58f6c0 100644
 +            request->send(403, "application/json", "{\"ok\":false,\"msg\":\"Browser security check failed\"}");
 +            return;
 +        }
-+        if (wolbot::readBotToken().length() == 0) {
-+            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Save the token first\"}");
++        // A token that is not stored cannot be tested, and saying so beats a
++        // misleading "restart, removed" complaint: the route must never leak the
++        // token itself, so it asks the module whether one exists.
++        if (!wolbot::hasCredentials()) {
++            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Save the token and chat id first\"}");
 +            return;
 +        }
 +        if (WiFi.status() != WL_CONNECTED) {
@@ -23160,10 +23158,14 @@ index a8679bd..f58f6c0 100644
 +                String fileAction = request->arg("action").c_str();
 +                String fileSys = request->arg("fs").c_str();
 +                bool useSD = false;
-                 if (fileSys == "SD") useSD = true;
++                if (fileSys == "SD") useSD = true;
++
++                FS *fs;
++                if (useSD) {
+                     fs = &SD;
+                 } else fs = &LittleFS;
  
-                 FS *fs;
-@@ -632,6 +3206,11 @@ void configureWebServer() {
+@@ -632,6 +3200,11 @@ void configureWebServer() {
                  } else {
                      if (strcmp(fileAction.c_str(), "download") == 0) {
                          request->send(*fs, fileName, "application/octet-stream", true);
@@ -23175,7 +23177,7 @@ index a8679bd..f58f6c0 100644
                      } else if (strcmp(fileAction.c_str(), "image") == 0) {
                          String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
                          // https://www.iana.org/assignments/media-types/media-types.xhtml#image
-@@ -700,7 +3279,7 @@ void configureWebServer() {
+@@ -700,7 +3273,7 @@ void configureWebServer() {
  
                  File editFile = fs->open(fileName, FILE_WRITE);
                  if (editFile) {
@@ -23184,7 +23186,7 @@ index a8679bd..f58f6c0 100644
                          request->send(200, "text/plain", "File edited: " + fileName);
                      } else {
                          request->send(500, "text/plain", "Failed to write to file: " + fileName);
-@@ -720,7 +3299,13 @@ void configureWebServer() {
+@@ -720,7 +3293,13 @@ void configureWebServer() {
      server->on(
          "/upload",
          HTTP_POST,
@@ -23199,7 +23201,7 @@ index a8679bd..f58f6c0 100644
          handleUpload
      );
  
-@@ -730,13 +3315,436 @@ void configureWebServer() {
+@@ -730,13 +3309,436 @@ void configureWebServer() {
              if (request->hasArg("usr") && request->hasArg("pwd")) {
                  const char *usr = request->arg("usr").c_str();
                  const char *pwd = request->arg("pwd").c_str();
@@ -23640,7 +23642,7 @@ index a8679bd..f58f6c0 100644
      server->begin();
      Serial.println("Webserver started");
  }
-@@ -745,25 +3753,78 @@ void configureWebServer() {
+@@ -745,25 +3747,78 @@ void configureWebServer() {
  **  Function: startWebUi
  **  Start the WebUI
  **********************************************************************/
@@ -23728,7 +23730,7 @@ index a8679bd..f58f6c0 100644
          new (server) AsyncWebServer(default_webserverporthttp);
  
          configureWebServer();
-@@ -771,24 +3832,213 @@ void startWebUi(bool mode_ap) {
+@@ -771,24 +3826,213 @@ void startWebUi(bool mode_ap) {
          isWebUIActive = true;
      }
      tft.setLogging();
@@ -42912,10 +42914,10 @@ index 327074a..8cf95db 100644
                      tft.setTextColor(bruceConfig.priColor,bruceConfig.bgColor);
 diff --git a/src/modules/wol/telegram_wol.cpp b/src/modules/wol/telegram_wol.cpp
 new file mode 100644
-index 0000000..32f3b04
+index 0000000..d9a5e4f
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.cpp
-@@ -0,0 +1,838 @@
+@@ -0,0 +1,834 @@
 +#include "telegram_wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -43296,40 +43298,6 @@ index 0000000..32f3b04
 +    }
 +}
 +
-+// Forward declarations: statusReport() reads them and their definitions sit in
-+// the start-up section further down. Used before declared is a hard error.
-+const char *statusText();
-+uint32_t internalFreeHeap();
-+
-+/**
-+ * Everything needed to tell a working bot from a silent one, in one reply.
-+ *
-+ * "No reply arrived" is ambiguous: the board may never have reached Telegram,
-+ * been refused, or reached it and understood nothing. Each has a different fix
-+ * and the counters say which one is happening.
-+ */
-+String statusReport() {
-+    String msg = "IP: " + WiFi.localIP().toString() + "\n";
-+    msg += "RSSI: " + String((int)WiFi.RSSI()) + " dBm\n";
-+    msg += "Free heap: " + String((int)(ESP.getFreeHeap() / 1024)) + " KB";
-+    msg += " (internal " + String((int)(internalFreeHeap() / 1024)) + " KB)\n";
-+    msg += "Uptime: " + String((long)(millis() / 60000)) + " min\n";
-+    msg += "Polls: " + String((unsigned long)s_state.pollCount);
-+    msg += ", idle: " + String((unsigned long)s_state.notModified);
-+    msg += ", failed: " + String((unsigned long)s_state.pollFailures);
-+    msg += ", connect fail: " + String((unsigned long)s_state.connectFailures) + "\n";
-+    msg += "Last HTTP: " + String((int)s_state.lastHttpStatus) + "\n";
-+    if (s_state.lastTransport[0] != '\0') { msg += "Last error: " + String(s_state.lastTransport) + "\n"; }
-+    msg += "State: " + String(statusText()) + "\n";
-+    uint8_t count = loadHosts();
-+    msg += "Machines saved: " + String((int)count);
-+    if (count > 0) {
-+        msg += "\n";
-+        msg += wolhosts::formatHostList(s_state.hosts, count, bruceConfig.wolDefaultHost.c_str());
-+    }
-+    return msg;
-+}
-+
 +void handleCommand(const String &token, int64_t chatId, const String &text) {
 +    char cmd[24];
 +    parseCommand(text.c_str(), cmd, sizeof(cmd));
@@ -43580,6 +43548,36 @@ index 0000000..32f3b04
 +
 +} // namespace
 +
++/**
++ * Everything needed to tell a working bot from a silent one, in one reply.
++ *
++ * "No reply arrived" is ambiguous: the board may never have reached Telegram,
++ * been refused, or reached it and understood nothing. Each has a different fix
++ * and the counters say which one is happening.
++ */
++String statusReport() {
++    String msg = "IP: " + WiFi.localIP().toString() + "\n";
++    msg += "RSSI: " + String((int)WiFi.RSSI()) + " dBm\n";
++    msg += "Free heap: " + String((int)(ESP.getFreeHeap() / 1024)) + " KB";
++    msg += " (internal " + String((int)(internalFreeHeap() / 1024)) + " KB)\n";
++    msg += "Uptime: " + String((long)(millis() / 60000)) + " min\n";
++    msg += "Polls: " + String((unsigned long)s_state.pollCount);
++    msg += ", idle: " + String((unsigned long)s_state.notModified);
++    msg += ", failed: " + String((unsigned long)s_state.pollFailures);
++    msg += ", connect fail: " + String((unsigned long)s_state.connectFailures) + "\n";
++    msg += "Last HTTP: " + String((int)s_state.lastHttpStatus) + "\n";
++    if (s_state.lastTransport[0] != '\0') { msg += "Last error: " + String(s_state.lastTransport) + "\n"; }
++    msg += "State: " + String(statusText()) + "\n";
++    uint8_t count = loadHosts();
++    msg += "Machines saved: " + String((int)count);
++    if (count > 0) {
++        msg += "\n";
++        msg += wolhosts::formatHostList(s_state.hosts, count, bruceConfig.wolDefaultHost.c_str());
++    }
++    return msg;
++}
++
++
 +bool isRunning() { return s_state.running; }
 +
 +const char *statusText() { return s_state.statusText; }
@@ -43756,10 +43754,10 @@ index 0000000..32f3b04
 +#endif // LITE_VERSION
 diff --git a/src/modules/wol/telegram_wol.h b/src/modules/wol/telegram_wol.h
 new file mode 100644
-index 0000000..b45d141
+index 0000000..af72d98
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.h
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,124 @@
 +#ifndef __TELEGRAM_WOL_BOT_H__
 +#define __TELEGRAM_WOL_BOT_H__
 +#if !defined(LITE_VERSION)
@@ -43817,20 +43815,11 @@ index 0000000..b45d141
 +/** Free internal RAM, the pool FreeRTOS takes task stacks from. */
 +uint32_t internalFreeHeap();
 +
-+/**
-+ * One HTTPS round trip to Telegram, usable from any task.
-+ *
-+ * Exposed so the WebUI can prove the transport on demand instead of the user
-+ * waiting to see whether a chat message ever arrives. Never call it from the
-+ * async request handler: a failed connect blocks for seconds.
-+ */
-+bool httpsRequest(const String &pathAndQuery, const String &body, String &responseOut);
-+
 +/** Health counters behind /status and the WebUI diagnostic. */
 +String statusReport();
 +
-+/** The stored token. Callers must never send it back to a browser. */
-+String readBotToken();
++/** True when both the token and the chat id are stored. Never exposes either. */
++bool hasCredentials();
 +
 +/** Last transport failure, for the WebUI diagnostic. Empty when none. */
 +const char *transportError();

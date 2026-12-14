@@ -483,6 +483,35 @@ check(
     "a TLS round trip inside the async handler stalls every other request",
 )
 
+# (35) Anything the header declares public must not also be defined inside the
+#      anonymous namespace in the .cpp. Doing both creates two distinct entities
+#      with one name, and every call becomes an ambiguous overload -- a hard
+#      compile error that no host test catches, because the host tests only
+#      compile the pure helpers.
+def _anon_regions(text):
+    regions = []
+    for m in re.finditer(r"^namespace \{$", text, re.M):
+        start = m.end()
+        end = text.index("} // namespace", start)
+        regions.append((start, end))
+    return regions
+
+
+_bot_cpp = read("src/modules/wol/telegram_wol.cpp")
+_bot_hdr = read("src/modules/wol/telegram_wol.h")
+_public = set(re.findall(r"^\s*(?:String|bool|const char \*|uint32_t|StartResult)\s+(\w+)\s*\(", _bot_hdr, re.M))
+_anon = _anon_regions(_bot_cpp)
+_clashes = []
+for _m in re.finditer(r"^\s*(?:String|bool|const char \*|uint32_t|StartResult)\s+(\w+)\s*\(", _bot_cpp, re.M):
+    _name, _pos = _m.group(1), _m.start()
+    if _name in _public and any(a <= _pos < b for a, b in _anon):
+        _clashes.append(_name)
+check(
+    "(35) public API must not be redefined in an anonymous namespace",
+    not _clashes,
+    "declared in the header and defined with internal linkage: " + ", ".join(sorted(set(_clashes))),
+)
+
 print("UI/UX consistency checks passed")
 
 if fails:

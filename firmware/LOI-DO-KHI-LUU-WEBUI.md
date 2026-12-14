@@ -76,6 +76,7 @@ Không mất chức năng nào: mọi bước kiểm tra hợp lệ (`validate..
 | (32) | Coi HTTP 304 (long-poll hết hạn, không tin mới) là lỗi poll |
 | (33) | Không có cách kiểm tra đường Telegram khi người dùng cần |
 | (34) | Chạy kiểm tra TLS ngay trong HTTP handler (chặn cả trang) |
+| (35) | Hàm header khai báo public nhưng lại định nghĩa trong anonymous namespace (lỗi biên dịch "ambiguous overload") |
 
 ## Bot Telegram không start được ("low RAM?")
 
