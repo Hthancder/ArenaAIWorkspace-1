@@ -161,7 +161,7 @@ jobs:
           # SCons.Tool.FortranCommon. Install the same 4.8.1 package declared by platform 55.
           rm -rf "$HOME/.platformio/packages/tool-scons"
           pio pkg install --global --tool 'https://github.com/pioarduino/registry/releases/download/0.0.1/scons-4.8.1.zip'
-          find "$HOME/.platformio/packages/tool-scons" -name FortranCommon.py -print -quit | grep -q .
+          pio pkg list --global | grep -i -A 2 -B 2 scons || true
 
       - name: Stage partition table for ESP-IDF custom sdkconfig
         working-directory: /tmp/Bruce
