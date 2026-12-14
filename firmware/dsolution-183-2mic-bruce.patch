@@ -42915,7 +42915,7 @@ new file mode 100644
 index 0000000..1d0003e
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.cpp
-@@ -0,0 +1,1055 @@
+@@ -0,0 +1,1058 @@
 +#include "telegram_wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -43285,7 +43285,7 @@ index 0000000..1d0003e
 +        snprintf(
 +            s_state.lastTransport,
 +            sizeof(s_state.lastTransport),
-+            "TCP 443 refused by %s (network blocks HTTPS)",
++            "TCP 443 unreachable at %s (check firewall/route)",
 +            resolved.toString().c_str()
 +        );
 +        probe.stop();
@@ -43296,7 +43296,7 @@ index 0000000..1d0003e
 +    snprintf(
 +        s_state.lastTransport,
 +        sizeof(s_state.lastTransport),
-+        "TCP ok, TLS failed: certificate rejected (heap %u KB internal)",
++        "TCP 443 reachable, but TLS handshake failed (clock/cert/heap; %u KB internal free)",
 +        (unsigned)(internalFreeHeap() / 1024)
 +    );
 +    return s_state.lastTransport;
@@ -43330,7 +43330,10 @@ index 0000000..1d0003e
 +    if (code < 0) {
 +        s_state.connectFailures++;
 +        if (code == HTTPC_ERROR_CONNECTION_REFUSED) {
-+            snprintf(s_state.lastTransport, sizeof(s_state.lastTransport), "connection refused by api.telegram.org");
++            // WiFiClientSecure uses this code for *any* failed connect(),
++            // including DNS/TCP/TLS failure. Probe the layers before naming it.
++            const char *why = diagnoseConnectFailure(kHost);
++            snprintf(s_state.lastTransport, sizeof(s_state.lastTransport), "%s", why);
 +        } else if (code == HTTPC_ERROR_READ_TIMEOUT) {
 +            snprintf(s_state.lastTransport, sizeof(s_state.lastTransport), "read timeout after %d s", (int)kReadTimeoutSeconds);
 +        } else {

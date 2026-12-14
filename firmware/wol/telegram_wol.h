@@ -21,6 +21,9 @@ namespace wolbot {
 /** Long-poll window asked of Telegram. Telegram holds the request open that long. */
 constexpr uint16_t kPollSeconds = 20;
 
+/** HTTP read timeout must outlast Telegram's long-poll plus TLS/transfer overhead. */
+constexpr uint16_t kReadTimeoutSeconds = kPollSeconds + 20;
+
 /** Extra task stack. TLS handshake for api.telegram.org needs the headroom. */
 constexpr uint32_t kTaskStack = 10240;
 

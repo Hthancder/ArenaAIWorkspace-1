@@ -9,6 +9,7 @@
 #include "wol.h"
 #include "wol_hosts.h"
 #include <ArduinoJson.h>
+#include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <cctype> // isalnum for urlEncode
 #include <freertos/semphr.h> // config lock shared with the WebUI save path
@@ -175,39 +176,97 @@ bool isAllowedChat(const char *configuredChatId, int64_t incomingChatId) {
 
 namespace {
 
+/**
+ * Recover JSON from a raw HTTP response if a proxy unexpectedly returns framing.
+ * Normal Telegram replies are already de-framed by HTTPClient::getString().
+ */
+String httpBody(const String &raw) {
+    int headEnd = raw.indexOf("\r\n\r\n");
+    int bodyStart = headEnd >= 0 ? headEnd + 4 : 0;
+    if (headEnd < 0) {
+        int lf = raw.indexOf("\n\n");
+        int brace = raw.indexOf("{");
+        if (brace >= 0) bodyStart = brace;
+        else if (lf >= 0) bodyStart = lf + 2;
+        else return String();
+    }
+
+    String body = raw.substring(bodyStart);
+    String headers = raw.substring(0, headEnd >= 0 ? headEnd : bodyStart);
+    if (headers.indexOf("chunked") < 0) return body;
+
+    String decoded;
+    decoded.reserve(body.length());
+    int pos = 0;
+    while (pos < (int)body.length()) {
+        int lineEnd = body.indexOf("\r\n", pos);
+        int lineBytes = 2;
+        if (lineEnd < 0) {
+            lineEnd = body.indexOf("\n", pos);
+            lineBytes = 1;
+        }
+        if (lineEnd < 0) break;
+        String sizeText = body.substring(pos, lineEnd);
+        char *end = nullptr;
+        long size = strtol(sizeText.c_str(), &end, 16);
+        if (end == sizeText.c_str() || size <= 0) break;
+        int start = lineEnd + lineBytes;
+        if (start >= (int)body.length()) break;
+        if (start + size > (int)body.length()) size = body.length() - start;
+        decoded += body.substring(start, start + size);
+        pos = start + size + lineBytes;
+    }
+    // A proxy with a wrong chunk length can leave the terminal marker appended
+    // to the JSON. Trim it rather than turning an otherwise useful reply invalid.
+    int tail = decoded.lastIndexOf("\r\n0\r\n");
+    if (tail < 0) tail = decoded.lastIndexOf("\r\n0");
+    if (tail >= 0) decoded = decoded.substring(0, tail);
+    return decoded;
+}
+
 // Always POST: the Bot API accepts every method as POST with a form body.
+// HTTPClient owns status parsing, chunk decoding, and the close/FIN read race.
 bool httpsRequest(const String &pathAndQuery, const String &body, String &responseOut) {
+    responseOut = "";
     WiFiClientSecure client;
     client.setCACert(kTelegramRootCa);
-    client.setTimeout(15);
+    client.setTimeout(kReadTimeoutSeconds);
 
-    if (!client.connect(kHost, 443)) {
-        snprintf(s_state.statusText, sizeof(s_state.statusText), "connect failed");
+    HTTPClient http;
+    http.setReuse(false);
+    http.setConnectTimeout(15000);
+    if (!http.begin(client, String("https://") + kHost + pathAndQuery)) {
+        snprintf(s_state.statusText, sizeof(s_state.statusText), "http begin failed");
+        return false;
+    }
+    http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+    const int status = http.POST((uint8_t *)body.c_str(), body.length());
+    if (status < 0) {
+        snprintf(s_state.statusText, sizeof(s_state.statusText), "http transport error");
+        http.end();
         return false;
     }
 
-    client.print(String("POST ") + pathAndQuery + " HTTP/1.1\r\n");
-    client.print(String("Host: ") + kHost + "\r\n");
-    client.print("Connection: close\r\n");
-    client.print("Content-Type: application/x-www-form-urlencoded\r\n");
-    client.print(String("Content-Length: ") + body.length() + "\r\n\r\n");
-    client.print(body);
-
-    // Read the whole response; Connection: close means the socket ends it.
-    responseOut = "";
-    uint32_t deadline = millis() + 30000;
-    while (client.connected() && millis() < deadline) {
-        while (client.available()) {
-            char c = (char)client.read();
-            responseOut += c;
-            // Guard the heap: a runaway response must not exhaust the board.
-            if (responseOut.length() > 20000) break;
-        }
-        if (!client.connected()) break;
-        vTaskDelay(pdMS_TO_TICKS(5));
+    // HTTPClient returns the response body only (no status/header/chunk framing).
+    // A 304 is an empty long-poll result, not malformed JSON. Normalize it to
+    // Telegram's usual empty-result shape so the worker can keep polling.
+    responseOut = http.getString();
+    http.end();
+    if (status == 304 && responseOut.length() == 0) {
+        responseOut = "{\"ok\":true,\"result\":[]}";
+        return true;
     }
-    client.stop();
-    return responseOut.length() > 0;
+
+    // Keep defensive support for intermediaries that embed a complete HTTP reply.
+    if (responseOut.length() > 0 && responseOut[0] != '{' && responseOut[0] != '[') {
+        String recovered = httpBody(responseOut);
+        if (recovered.length() > 0) responseOut = recovered;
+    }
+    if (responseOut.length() == 0) {
+        snprintf(s_state.statusText, sizeof(s_state.statusText), "empty HTTP %d reply", status);
+        return false;
+    }
+    return true;
 }
 
 /** 64-bit integer as text. Arduino's String has no confirmed long long ctor. */

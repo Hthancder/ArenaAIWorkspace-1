@@ -2,7 +2,7 @@
 # Telegram WoL bot: command parsing, argument extraction, chat-id allowlist.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
-src=${1:-"$root/firmware/Bruce"}
+src=${1:-"$root"}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp "$root/tests/telegram-wol/test.cpp" "$tmp/"

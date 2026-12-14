@@ -468,13 +468,20 @@ check(
 #      certificate -- four faults with opposite fixes.
 # The helper must actually be what reports the failure: keeping it defined while
 # handing the user a fixed string is the exact regression this guards against.
+_refused_branch = bot_src_check[
+    bot_src_check.find("if (code == HTTPC_ERROR_CONNECTION_REFUSED)"):
+]
+_refused_branch = _refused_branch[:_refused_branch.find("} else if")]
 check(
-    "(36) TLS failure must be diagnosed by layer, not lumped together",
+    "(36) generic secure-connect failure must be diagnosed by layer",
     "diagnoseConnectFailure(kHost)" in bot_src_check
     and "clock wrong" in bot_src_check
     and "DNS failed" in bot_src_check
-    and "connection refused by api.telegram.org" in bot_src_check,
-    "the user is told 'connect failed' without learning which layer refused",
+    and "TCP 443 unreachable" in bot_src_check
+    and "TLS handshake failed" in bot_src_check
+    and "diagnoseConnectFailure(kHost)" in _refused_branch
+    and "connection refused by api.telegram.org" not in _refused_branch,
+    "HTTPC_ERROR_CONNECTION_REFUSED also represents DNS/TLS failure; diagnose each layer instead of claiming Telegram refused TCP",
 )
 
 # (37) This board has no RTC and nothing else runs NTP, so a cold boot starts with

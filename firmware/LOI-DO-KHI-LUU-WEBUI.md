@@ -189,8 +189,14 @@ Câu đó gộp **bốn** lỗi khác nhau, mỗi lỗi một cách sửa. Bản
 |---|---|---|
 | `clock wrong (1970-01-01): TLS cannot verify any certificate` | đồng hồ mạch sai | tự sửa: bản này chạy NTP trước mỗi lần kết nối |
 | `DNS failed for api.telegram.org (no internet, or a bad DNS server)` | không phân giải được tên | kiểm tra Wi-Fi/mạng |
-| `TCP 443 refused by <ip> (network blocks HTTPS)` | có mạng nhưng cổng 443 bị chặn | mạng chặn HTTPS (tường lửa, captive portal) |
-| `TCP ok, TLS failed: certificate rejected (heap X KB internal)` | đường truyền tốt, TLS hỏng | báo lại số heap này |
+| `TCP 443 unreachable at <ip> (check firewall/route)` | DNS chạy nhưng TCP 443 không tới được máy chủ | kiểm tra tường lửa/route hoặc thử mạng khác |
+| `TCP 443 reachable, but TLS handshake failed (clock/cert/heap; X KB internal free)` | TCP tới được Telegram nhưng TLS thất bại | kiểm tra giờ/NTP; nếu giờ đúng, thử mạng khác và báo lại heap |
+
+`HTTPC_ERROR_CONNECTION_REFUSED` không chứng minh máy chủ Telegram chủ động từ chối:
+`WiFiClientSecure` cũng dùng lỗi này khi DNS, TCP hoặc TLS handshake thất bại. Bản
+mới chạy chẩn đoán DNS/TCP trước khi kết luận; nếu nhận thông báo TCP refused, thử
+hotspot/mạng khác. Nếu hotspot chạy được, router/ISP/DNS của mạng cũ đang chặn hoặc
+không định tuyến được tới `api.telegram.org:443`.
 
 **Gốc rễ của trường hợp hay gặp nhất:** board **không có chip RTC**, và **toàn bộ
 repo không chạy NTP** (chỉ `wg.cpp`, mà module đó bị loại khỏi board này). Sau mỗi
