@@ -516,6 +516,7 @@ index 0000000..77a421d
 +	${env.build_flags}
 +	-Isrc
 +	-Iboards/dsolution-183-2mic
++	-I.pio/libdeps/dsolution-183-2mic/ArduinoJson/src
 +
 +	; ==================== Framework control ====================
 +	-DCORE_DEBUG_LEVEL=1
