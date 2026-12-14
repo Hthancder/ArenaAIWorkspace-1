@@ -18,6 +18,10 @@ struct String {
     char operator[](size_t i) const { return s[i]; }
     void reserve(size_t n) { s.reserve(n); }
     int indexOf(const char *needle) const { return indexOf(needle, 0); }
+    int lastIndexOf(const char *needle) const {
+        size_t at = s.rfind(needle);
+        return at == std::string::npos ? -1 : (int)at;
+    }
     int indexOf(const char *needle, size_t from) const {
         if (from >= s.size()) return -1;
         size_t at = s.find(needle, from);

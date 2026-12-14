@@ -549,6 +549,37 @@ check(
     "the test reported stale bot counters instead of attempting a connection",
 )
 
+# (39) httpBody must survive framing it did not expect. Requiring CRLFCRLF and a
+#      correct chunk size returned an empty body for a valid response, and the
+#      page showed "HTTP 0, error_code 0" -- two numbers that mean "matched
+#      nothing", with no hint about why.
+_http_body = bot_src_check[bot_src_check.find("String httpBody(const String &raw) {"):]
+_http_body = _http_body[:_http_body.find("\n}\n") + 3]
+# Both fixes must still be wired into the return value, not merely present: a
+# variable that is computed and then ignored is exactly what slipped by before.
+check(
+    "(39) httpBody must tolerate LF-only and mis-sized chunks",
+    "lastIndexOf" in _http_body
+    and "out = out.substring(0, tail)" in _http_body
+    and "bodyStart = lf + 2" in _http_body,
+    "a valid response with unexpected framing is silently discarded",
+)
+
+# (40) When the reply cannot be parsed the user must see the bytes, not just two
+#      zeros. This is the difference between one round trip and four.
+check(
+    "(40) unparseable reply must surface a redacted raw excerpt",
+    "char lastRawExcerpt[200]" in bot_src_check
+    and "Raw: %.110s" in bot_src_check
+    and "memcpy(s_state.lastRawExcerpt" in bot_src_check,
+    "two zero counters were shown instead of the response that produced them",
+)
+check(
+    "(40b) the raw excerpt must redact the bot token",
+    '"/bot<TOKEN>"' in bot_src_check,
+    "the excerpt is shown in /status and must never contain the token",
+)
+
 print("UI/UX consistency checks passed")
 
 if fails:

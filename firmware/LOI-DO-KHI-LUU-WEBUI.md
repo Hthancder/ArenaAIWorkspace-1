@@ -80,6 +80,8 @@ Không mất chức năng nào: mọi bước kiểm tra hợp lệ (`validate..
 | (36) | Gộp mọi lỗi TLS thành "connect failed" (không phân biệt đồng hồ/DNS/TCP/cert) |
 | (37) | Không chạy NTP: mạch không RTC nên sau mất điện mọi cert đều "không hợp lệ" |
 | (38) | Nút Test chỉ đọc lại bộ đếm cũ thay vì thực sự gọi Telegram |
+| (39) | `httpBody` đòi đúng CRLFCRLF và đúng kích thước chunk, nếu khác thì trả body rỗng |
+| (40) | Không đọc được response thì chỉ hiện `HTTP 0, error_code 0` thay vì chính response đó |
 
 ## Bot Telegram không start được ("low RAM?")
 
@@ -195,6 +197,34 @@ ngoài hạn sử dụng → TLS từ chối → WebUI chỉ nói "connect faile
 Vì vậy `httpsRequest()` giờ gọi `syncClock()` trước: nếu năm không nằm trong
 2024..2037 thì chạy SNTP (`pool.ntp.org`, `time.google.com`, `time.cloudflare.com`),
 chờ tối đa 8 giây, rồi lưu giờ vào NVS để lần khởi động sau đúng ngay.
+
+## "REJECTED: Telegram refused the token (HTTP 0, error_code 0)"
+
+**Triệu chứng:** Test connection báo hai số **bằng 0**. Cả hai chỉ nhận giá trị 0 khi
+phép parse **không khớp gì**, nên đây là thông báo vô nghĩa — nó không phải "token
+sai", nó là "không đọc được câu trả lời".
+
+TLS đã ổn (đó là tiến bộ: NTP + chẩn đoán phân tầng đã sửa tầng dưới). Lỗi nằm ở
+`httpBody`:
+
+1. **Đòi đúng `\r\n\r\n`.** Nếu response dùng `\n` thuần (proxy/gateway viết lại,
+   hoặc framing lạ), hàm trả **body rỗng** ⇒ parse thất bại ⇒ hai số 0.
+2. **Đọc sai kích thước chunk**, để sót đuôi `\r\n0\r\n\r\n` dính vào JSON ⇒
+   parser từ chối cả body.
+
+**Sửa:** nhận cả hai kiểu xuống dòng; không có header terminator mà thấy `{` thì coi
+như body; cắt đuôi chunk `\r\n0\r\n` ở cuối. Test `tests/telegram-wol` có 9 ca,
+gồm LF-only, thiếu terminator, và chunk khai báo sai kích thước.
+
+**Và để lần sau không phải đoán:** nếu vẫn không parse được, thông báo giờ kèm
+**chính response thô** (đã lọc token, thay `\r\n` bằng `|`/`~`, tối đa 110 ký tự),
+cả trên UI lẫn trong `/status`:
+
+```
+Telegram answered but the reply could not be parsed. Raw: HTTP/1.1 401 ...|...
+```
+
+Token được thay bằng `/bot<TOKEN>` trước khi lưu, vì `/status` đọc được từ chat.
 
 **4. Lời chào lúc khởi động giờ có báo lỗi.** Nếu gửi tin "bot online" thất bại,
 trạng thái thành `greeting failed` ngay trên WebUI — thay vì im lặng tuyệt đối.

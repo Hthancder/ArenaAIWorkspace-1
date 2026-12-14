@@ -42912,10 +42912,10 @@ index 327074a..8cf95db 100644
                      tft.setTextColor(bruceConfig.priColor,bruceConfig.bgColor);
 diff --git a/src/modules/wol/telegram_wol.cpp b/src/modules/wol/telegram_wol.cpp
 new file mode 100644
-index 0000000..6a29220
+index 0000000..9094925
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.cpp
-@@ -0,0 +1,974 @@
+@@ -0,0 +1,1048 @@
 +#include "telegram_wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -43024,6 +43024,17 @@ index 0000000..6a29220
 +    char lastTransport[96] = "";
 +
 +    /**
++     * A short, redacted excerpt of the last raw HTTP response.
++     *
++     * The bot reported "HTTP 0, error_code 0" -- numbers that both parse routines
++     * only produce when they match nothing -- while the body was clearly not
++     * empty. Guessing at that cost several rounds; showing the bytes costs one.
++     * The token is stripped before it is stored, because /status can be read from
++     * a chat and the token must never appear there.
++     */
++    char lastRawExcerpt[200] = "";
++
++    /**
 +     * Parsed machine list. Static rather than a local: it is 312 bytes, and the
 +     * worker's task stack also has to hold a TLS handshake (~8 KB). Only the bot
 +     * task touches this, so no lock is needed.
@@ -43108,6 +43119,33 @@ index 0000000..6a29220
 +namespace {
 +
 +// Always POST: the Bot API accepts every method as POST with a form body.
++/** Copy a diagnostic excerpt of a raw HTTP response, with the token removed. */
++void recordRawExcerpt(const String &raw) {
++    String safe = raw;
++    // /bot<digits>:<secret>/... -- keep the shape, drop the secret.
++    int botAt = safe.indexOf("/bot");
++    while (botAt >= 0) {
++        int slash = safe.indexOf("/", botAt + 4);
++        if (slash < 0) break;
++        safe = safe.substring(0, botAt) + "/bot<TOKEN>" + safe.substring(slash);
++        botAt = safe.indexOf("/bot", botAt + 9);
++    }
++    // Rebuild instead of mutating: Arduino's String has no writable operator[].
++    // Control characters would also break the JSON that carries this to the page.
++    char buf[sizeof(s_state.lastRawExcerpt)];
++    size_t n = 0;
++    const size_t limit = safe.length();
++    for (size_t i = 0; i < limit && n + 1 < sizeof(buf); i++) {
++        char c = safe[i];
++        if (c == '\r') c = '|';
++        else if (c == '\n') c = '~';
++        else if (c == '"') c = '\'';
++        buf[n++] = c;
++    }
++    buf[n] = '\0';
++    memcpy(s_state.lastRawExcerpt, buf, n + 1);
++}
++
 +/**
 + * Extract the body from a raw HTTP/1.1 response.
 + *
@@ -43117,9 +43155,25 @@ index 0000000..6a29220
 + * Both were happening: the bot polled fine and understood nothing.
 + */
 +String httpBody(const String &raw) {
++    // Accept both line endings. A gateway or a rewritten response may use bare LF,
++    // and insisting on CRLFCRLF returned an empty body for a perfectly good
++    // message -- which then looked like "HTTP 0, error_code 0" upstream.
 +    int headEnd = raw.indexOf("\r\n\r\n");
-+    if (headEnd < 0) return String();
-+    String body = raw.substring(headEnd + 4);
++    int bodyStart = headEnd >= 0 ? headEnd + 4 : 0;
++
++    if (headEnd < 0) {
++        // No header terminator at all. If it already looks like JSON, hand it
++        // through untouched rather than discarding the only evidence we have.
++        int brace = raw.indexOf("{");
++        if (brace >= 0) {
++            bodyStart = brace;
++        } else {
++            int lf = raw.indexOf("\n\n");
++            if (lf >= 0) bodyStart = lf + 2;
++            else return String();
++        }
++    }
++    String body = raw.substring(bodyStart);
 +
 +    bool chunked = raw.substring(0, headEnd).indexOf("chunked") >= 0;
 +    if (!chunked) return body;
@@ -43137,6 +43191,11 @@ index 0000000..6a29220
 +        out += body.substring(start, start + size);
 +        pos = start + size + 2; // skip the CRLF that closes the chunk
 +    }
++    // A declared size that does not match the real payload leaves the terminator
++    // ("\r\n0\r\n\r\n") glued to the JSON, which no parser will accept.
++    int tail = out.lastIndexOf("\r\n0\r\n");
++    if (tail < 0) tail = out.lastIndexOf("\r\n0");
++    if (tail >= 0) out = out.substring(0, tail);
 +    return out;
 +}
 +
@@ -43290,6 +43349,8 @@ index 0000000..6a29220
 +    // A 304 Not Modified carries no body by definition. getUpdates answers 304
 +    // when the long-poll expires with nothing new, which is the common case, so
 +    // counting "empty" as a transport failure marked a healthy link as broken.
++    recordRawExcerpt(raw);
++
 +    int status = 0;
 +    int spaceAt = raw.indexOf(" ");
 +    if (spaceAt > 0) status = raw.substring(spaceAt + 1).toInt();
@@ -43665,6 +43726,7 @@ index 0000000..6a29220
 +    msg += ", connect fail: " + String((unsigned long)s_state.connectFailures) + "\n";
 +    msg += "Last HTTP: " + String((int)s_state.lastHttpStatus) + "\n";
 +    if (s_state.lastTransport[0] != '\0') { msg += "Last error: " + String(s_state.lastTransport) + "\n"; }
++    if (s_state.lastRawExcerpt[0] != '\0') { msg += "Last raw: " + String(s_state.lastRawExcerpt) + "\n"; }
 +    msg += "State: " + String(statusText()) + "\n";
 +    uint8_t count = loadHosts();
 +    msg += "Machines saved: " + String((int)count);
@@ -43762,6 +43824,7 @@ index 0000000..6a29220
 +    }
 +    // Clear the previous verdict so a stale failure cannot masquerade as this one.
 +    s_state.lastTransport[0] = '\0';
++    s_state.lastRawExcerpt[0] = '\0';
 +    s_state.lastHttpStatus = 0;
 +    const uint32_t failuresBefore = s_state.connectFailures;
 +    const uint32_t pollsBefore = s_state.pollCount;
@@ -43791,6 +43854,17 @@ index 0000000..6a29220
 +        (int)s_state.lastHttpStatus,
 +        code
 +    );
++    // When both numbers came back as zero, the parse matched nothing and the
++    // numbers are worthless: show the bytes instead of two meaningless zeros.
++    if (s_state.lastHttpStatus == 0 && code == 0) {
++        int n = snprintf(
++            s_state.lastTransport,
++            sizeof(s_state.lastTransport),
++            "Telegram answered but the reply could not be parsed. Raw: %.110s",
++            s_state.lastRawExcerpt
++        );
++        (void)n;
++    }
 +    return false;
 +}
 +

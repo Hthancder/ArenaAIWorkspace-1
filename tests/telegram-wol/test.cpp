@@ -101,7 +101,26 @@ int main() {
         String raw2("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\nRAC");
         assert(httpBody(raw2) == "abc");
     }
-    std::cout << "httpBody: 6 ca OK (chunked, thuong, rong, tran, ket thuc)\n";
+    {
+        // Framing la: chi co LF. Truoc day ham doi hoi CRLFCRLF va tra body RONG,
+        // nen tang tren bao 'HTTP 0, error_code 0'.
+        String raw("HTTP/1.1 401 Unauthorized\nContent-Length: 36\n\n{\"ok\":false,\"error_code\":401}");
+        assert(httpBody(raw) == "{\"ok\":false,\"error_code\":401}");
+    }
+    {
+        // Khong co header terminator nhung body da ro la JSON: van phai doc duoc.
+        String raw("HTTP/1.1 401 Unauthorized\r\nContent-Length: 36\r\n{\"ok\":false}");
+        assert(httpBody(raw) == "{\"ok\":false}");
+    }
+    {
+        // Chunk khai bao SAI kich thuoc: duoi '\r\n0\r\n\r\n' tung dinh vao JSON.
+        String raw(
+            "HTTP/1.1 401 Unauthorized\r\nTransfer-Encoding: chunked\r\n\r\n"
+            "54\r\n{\"ok\":false,\"error_code\":401}\r\n0\r\n\r\n");
+        String body = httpBody(raw);
+        assert(body == "{\"ok\":false,\"error_code\":401}");
+    }
+    std::cout << "httpBody: 9 ca OK (chunked, LF, khong header, sai size, rong, tran, ket thuc)\n";
 
     std::cout << "ALL TELEGRAM TESTS PASSED\n";
     return 0;
