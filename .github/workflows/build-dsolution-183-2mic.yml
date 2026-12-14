@@ -154,6 +154,13 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
+      - name: Repair the cached SCons Python module tree
+        run: |
+          SCONS_LIB="$HOME/.platformio/tools/tool-scons/scons-local-4.8.1"
+          mkdir -p "$SCONS_LIB"
+          pip install --disable-pip-version-check --no-warn-script-location --upgrade --target "$SCONS_LIB" 'SCons==4.8.1'
+          test -f "$SCONS_LIB/SCons/Tool/FortranCommon.py"
+
       - name: Stage partition table for ESP-IDF custom sdkconfig
         working-directory: /tmp/Bruce
         run: |
