@@ -470,6 +470,7 @@ index 0000000..77a421d
 +    CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 +    CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y
 +    CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
++    CONFIG_FMB_MASTER_MAX_API_BLOCKING_TIME_MS=10000
 +
 +; Compiles this folder's interface.cpp and excludes external radio/sensor modules
 +; that have no hardware on this board (RF/CC1101, NRF24, LoRa, FM, IR, RFID, GPS,
@@ -513,6 +514,7 @@ index 0000000..77a421d
 +
 +build_flags =
 +	${env.build_flags}
++	-Isrc
 +	-Iboards/dsolution-183-2mic
 +
 +	; ==================== Framework control ====================
@@ -629,6 +631,7 @@ index 0000000..77a421d
 +	; ==================== USB ====================
 +	-DUSB_as_HID=1
 +
++lib_ldf_mode = chain+
 +lib_deps =
 +	https://github.com/sayacom/WireGuard-ESP32-Arduino#feature/esp-netif
 +	paulstoffregen/Time@1.6.1
