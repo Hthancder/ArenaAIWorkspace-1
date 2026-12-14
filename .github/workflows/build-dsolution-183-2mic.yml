@@ -251,7 +251,7 @@ jobs:
           while IFS= read -r line; do [ -n "$line" ] && echo "::notice title=build report::$line"; done < report.txt
 
       - name: Publish build diagnostics issue
-        if: failure() && github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/arena/8d69f494-arenaaiworkspace-1'
+        if: failure() && github.ref != 'refs/heads/arena/8d69f494-arenaaiworkspace-1'
         working-directory: /tmp/Bruce
         env:
           GH_TOKEN: ${{ github.token }}
