@@ -632,7 +632,7 @@ index 0000000..77a421d
 +	; ==================== USB ====================
 +	-DUSB_as_HID=1
 +
-+lib_ldf_mode = chain+
++lib_ldf_mode = deep+
 +lib_deps =
 +	https://github.com/sayacom/WireGuard-ESP32-Arduino#feature/esp-netif
 +	paulstoffregen/Time@1.6.1
