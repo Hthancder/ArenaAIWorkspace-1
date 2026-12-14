@@ -631,6 +631,7 @@ index 0000000..77a421d
 +
 +	; ==================== USB ====================
 +	-DUSB_as_HID=1
++	-fno-lto
 +
 +lib_ldf_mode = deep+
 +; ESP-IDF 5.5 + GCC 14 LTO merges incompatible DRAM_ATTR TAG definitions from IDF C files.
