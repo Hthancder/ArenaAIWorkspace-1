@@ -44,8 +44,10 @@ if "HTTPClient http" not in request or "http.POST(" not in request:
     sys.exit("prepare.py: Telegram transport must use HTTPClient")
 if "http.getString()" not in request or "http.end()" not in request:
     sys.exit("prepare.py: HTTP response body is not collected/closed correctly")
-if "http.setBufferSize(2048)" not in request:
-    sys.exit("prepare.py: Telegram HTTP buffers should stay small to conserve RAM")
+if "http.setBufferSize(" in request:
+    sys.exit("prepare.py: HTTPClient::setBufferSize is unavailable in the pinned ESP32 core")
+if "http.setReuse(false)" not in request:
+    sys.exit("prepare.py: Telegram HTTPClient must not retain keep-alive buffers")
 if "client.read()" in request or "while (client.connected()" in request:
     sys.exit("prepare.py: raw socket read loop reintroduced the FIN/buffer race")
 refused_at = request.find("if (code == HTTPC_ERROR_CONNECTION_REFUSED)")
