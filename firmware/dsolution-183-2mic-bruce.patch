@@ -44774,12 +44774,12 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,19 @@
-+"""Expose headers from declared PlatformIO libraries to all project sources.
+@@ -0,0 +1,20 @@
++"""Add only known transitively included dependency headers to the board build.
 +
-+Some Bruce headers are included transitively from board interface files and are
-+not discovered by PlatformIO's dependency scanner. The libraries are already
-+declared in lib_deps; this makes their installed header directories visible.
++The dependency scanner misses headers reached through Bruce's shared headers.
++Do not expose every library directory: LovyanGFX has an internal limits.h that
++would shadow the toolchain's standard C++ <limits> header in ESP-IDF C sources.
 +"""
 +import os
 +
@@ -44787,10 +44787,11 @@ index 0000000..0000000
 +project_dir = env.subst("$PROJECT_DIR")
 +pio_env = env.subst("$PIOENV")
 +libdeps_dir = os.path.join(project_dir, ".pio", "libdeps", pio_env)
-+include_dirs = []
++required_headers = {"ArduinoJson.h", "SimpleCLI.h", "ESP32Time.h"}
++include_dirs = set()
 +if os.path.isdir(libdeps_dir):
 +    for root, _dirs, files in os.walk(libdeps_dir):
-+        if any(name.endswith((".h", ".hpp")) for name in files):
-+            include_dirs.append(root)
-+env.Append(CPPPATH=include_dirs)
-+print("[dsolution] added %d dependency include directories" % len(include_dirs))
++        if required_headers.intersection(files):
++            include_dirs.add(root)
++env.Append(CPPPATH=sorted(include_dirs))
++print("[dsolution] added dependency headers from %d directories" % len(include_dirs))
