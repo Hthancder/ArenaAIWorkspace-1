@@ -517,6 +517,7 @@ index 0000000..77a421d
 +	-Isrc
 +	-Iboards/dsolution-183-2mic
 +	-I.pio/libdeps/dsolution-183-2mic/ArduinoJson/src
++	-I.pio/libdeps/dsolution-183-2mic/SimpleCLI/src
 +
 +	; ==================== Framework control ====================
 +	-DCORE_DEBUG_LEVEL=1
