@@ -159,9 +159,9 @@ jobs:
           # This platform marks tool-scons optional, so a clean runner doesn't install it
           # automatically. Without the package, the ESP-IDF SCons build fails importing
           # SCons.Tool.FortranCommon. Install the same 4.8.1 package declared by platform 55.
-          rm -rf "$HOME/.platformio/packages/tool-scons"
+          rm -rf "$HOME/.platformio/tools/tool-scons"
           pio pkg install --global --tool 'https://github.com/pioarduino/registry/releases/download/0.0.1/scons-4.8.1.zip'
-          pio pkg list --global | grep -i -A 2 -B 2 scons || true
+          test -f "$HOME/.platformio/tools/tool-scons/scons-local-4.8.1/SCons/Tool/FortranCommon.py"
 
       - name: Stage partition table for ESP-IDF custom sdkconfig
         working-directory: /tmp/Bruce
@@ -177,6 +177,7 @@ jobs:
           SCONSFLAGS: '-k'
         run: |
           set +e
+          export PYTHONPATH="$HOME/.platformio/tools/tool-scons/scons-local-4.8.1${PYTHONPATH:+:$PYTHONPATH}"
           pio run -v -e dsolution-183-2mic 2>&1 | tee build.log
           RC=${PIPESTATUS[0]}
           if [ "$RC" -ne 0 ]; then
