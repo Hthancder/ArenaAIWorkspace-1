@@ -172,9 +172,13 @@ jobs:
           RC=${PIPESTATUS[0]}
           if [ "$RC" -ne 0 ]; then
             TRACE=$(grep -n -B 8 -A 12 -E 'Traceback|FortranCommon|ModuleNotFoundError' build.log | tail -n 60 || true)
-            while IFS= read -r line; do
-              [ -n "$line" ] && echo "::error title=SCons traceback::$line"
-            done <<< "$TRACE"
+            MODULES=$(find "$HOME/.platformio" -path '*/SCons/Tool/FortranCommon.py' -o -path '*/SCons/Tool' 2>/dev/null | head -n 20 || true)
+            PACKAGES=$(pio pkg list -e dsolution-183-2mic 2>&1 | grep -i -E 'scons|platform|error' | head -n 20 || true)
+            for section in "$TRACE" "$MODULES" "$PACKAGES"; do
+              while IFS= read -r line; do
+                [ -n "$line" ] && echo "::error title=SCons diagnostics::$line"
+              done <<< "$section"
+            done
             exit "$RC"
           fi
 
