@@ -71,11 +71,15 @@ if "chunked" not in http_body:
 if '"\\r\\n\\r\\n"' not in http_body:
     sys.exit("prepare.py: httpBody() no longer splits headers from body")
 
-# httpsRequest() must actually use it, or the tested helper is dead code.
+# httpsRequest() must still recover a wrapped body through it, otherwise the
+# tested helper is dead code and the test proves nothing about the firmware.
 req_from = src.index("bool httpsRequest(")
 req_body = src[req_from:src.index("\n}\n", req_from)]
-if "httpBody(raw)" not in req_body:
-    sys.exit("prepare.py: httpsRequest() no longer calls httpBody()")
+if "httpBody(responseOut)" not in req_body:
+    sys.exit("prepare.py: httpsRequest() no longer recovers a wrapped body via httpBody()")
+# The transport itself must be HTTPClient's, not a hand-rolled socket read.
+if "HTTPClient http" not in req_body or "http.POST(" not in req_body:
+    sys.exit("prepare.py: httpsRequest() no longer delegates to HTTPClient")
 
 logic += "\n" + precheck + "\n" + http_body
 pathlib.Path("logic.inc").write_text(logic)

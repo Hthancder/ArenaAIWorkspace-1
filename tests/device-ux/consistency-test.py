@@ -439,10 +439,15 @@ check(
 # a 20 s hold, every quiet poll looked like a failure.
 bot_src_check = read("src/modules/wol/telegram_wol.cpp")
 bot_hdr = read("src/modules/wol/telegram_wol.h")
+# Framing is now HTTPClient's job: getString() returns a de-chunked, de-headered
+# body. The invariant that still matters is that the transport is not hand-rolled,
+# because that hand-rolled version is what could not read a single reply.
 check(
-    "(30) bot must strip HTTP headers and chunking before parsing",
-    "httpBody(raw)" in bot_src_check and "chunked" in bot_src_check,
-    "deserializeJson/indexOf were being fed the raw HTTP message",
+    "(30) bot must use a real HTTP client, not a hand-rolled socket read",
+    "HTTPClient http" in bot_src_check
+    and "http.POST(" in bot_src_check
+    and "client.read()" not in bot_src_check,
+    "a hand-rolled HTTP read lost the whole reply and looked like a refused token",
 )
 check(
     "(31) bot socket timeout must outlast the long-poll window",
@@ -463,16 +468,12 @@ check(
 #      certificate -- four faults with opposite fixes.
 # The helper must actually be what reports the failure: keeping it defined while
 # handing the user a fixed string is the exact regression this guards against.
-_connect_branch = bot_src_check[
-    bot_src_check.find("if (!client.connect(kHost, 443)) {"):
-]
-_connect_branch = _connect_branch[:_connect_branch.find("\n    }\n") + 6]
 check(
     "(36) TLS failure must be diagnosed by layer, not lumped together",
-    "diagnoseConnectFailure(kHost)" in _connect_branch
+    "diagnoseConnectFailure(kHost)" in bot_src_check
     and "clock wrong" in bot_src_check
     and "DNS failed" in bot_src_check
-    and "TCP 443 refused" in bot_src_check,
+    and "connection refused by api.telegram.org" in bot_src_check,
     "the user is told 'connect failed' without learning which layer refused",
 )
 
@@ -486,7 +487,7 @@ check(
 
 check(
     "(32) bot must treat HTTP 304 as idle, not as a poll failure",
-    "status == 304" in bot_src_check and "notModified" in bot_src_check,
+    "code == 304" in bot_src_check and "notModified" in bot_src_check,
     "an empty 304 was counted as a failure and the state said 'poll error'",
 )
 
@@ -580,33 +581,24 @@ check(
     "the excerpt is shown in /status and must never contain the token",
 )
 
-# (41) The read loop must drain the socket before asking whether the peer is
-#      still connected. A server that answers and closes immediately leaves
-#      connected() == false while a complete response waits in the buffer; the
-#      old loop dropped it, producing an empty reply that surfaced four releases
-#      later as "HTTP 0, error_code 0" and an empty Raw excerpt.
-_read_loop = bot_src_check[bot_src_check.find("// Read the whole response"):]
-_read_loop = _read_loop[:_read_loop.find("client.stop();")]
-# The outer loop must not be gated on connected(): that is the exact form of the
-# bug. Check the loop header itself, not the relative position of any substring.
-_outer = _read_loop[_read_loop.find("while ("):]
-_outer = _outer[:_outer.find(") {") + 3]
+# (41) The transport must let HTTPClient own the read loop. The hand-rolled loop
+#      asked connected() before draining the buffer, so a reply that arrived with
+#      the FIN was dropped and the bot answered nothing for four releases.
 check(
-    "(41) response reader must drain before checking connection state",
-    "while (client.available())" in _read_loop
-    and "client.connected()" not in _outer
-    and "!client.connected() && client.available() == 0" in _read_loop,
-    "a reply that arrives with the FIN is dropped, so the body reads as empty",
+    "(41) transport must not gate reading on client.connected()",
+    "while (client.connected()" not in bot_src_check,
+    "the read loop drops a response that arrives together with the FIN",
 )
 check(
     "(41b) an empty reply must be reported as transport, not as a parse failure",
-    "server returned nothing" in bot_src_check,
-    "an empty socket was reported as 'could not be parsed', pointing at the parser",
+    "empty body with HTTP %d" in bot_src_check
+    and "no reply bytes at all" in bot_src_check,
+    "an empty reply was reported as 'could not be parsed', pointing at the parser",
 )
 check(
-    "(41c) a truncated request write must be detected",
-    "sent != want" in bot_src_check and "send failed: wrote" in bot_src_check,
-    "a half-written request left the socket silent with no explanation",
+    "(41c) every answered-but-unusable reply must be explained",
+    "no reply bytes at all" in bot_src_check and "reply not parseable" in bot_src_check,
+    "an empty raw excerpt was printed as 'Raw:' with nothing after it",
 )
 
 print("UI/UX consistency checks passed")

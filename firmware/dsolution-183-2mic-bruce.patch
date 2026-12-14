@@ -42912,10 +42912,10 @@ index 327074a..8cf95db 100644
                      tft.setTextColor(bruceConfig.priColor,bruceConfig.bgColor);
 diff --git a/src/modules/wol/telegram_wol.cpp b/src/modules/wol/telegram_wol.cpp
 new file mode 100644
-index 0000000..841609d
+index 0000000..1d0003e
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.cpp
-@@ -0,0 +1,1088 @@
+@@ -0,0 +1,1055 @@
 +#include "telegram_wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -42927,6 +42927,7 @@ index 0000000..841609d
 +#include "wol.h"
 +#include "wol_hosts.h"
 +#include <ArduinoJson.h>
++#include <HTTPClient.h>
 +#include <WiFiClientSecure.h>
 +#include <cctype> // isalnum for urlEncode
 +#include <time.h> // time()/localtime_r for the clock check: TLS verifies against it
@@ -43302,120 +43303,74 @@ index 0000000..841609d
 +}
 +
 +bool httpsRequest(const String &pathAndQuery, const String &body, String &responseOut) {
-+    // A wrong clock fails every certificate, so fix it before spending a TLS
-+    // handshake. syncClock() is a no-op when the time is already plausible.
-+    syncClock();
++    // Hand the request to Arduino's HTTPClient instead of hand-rolling the wire
++    // protocol. The hand-rolled version could not read a single reply: Telegram
++    // answers and closes immediately, and every attempt at the raw socket lost
++    // the buffered response, so the bot looked "refused" with HTTP 0 / error_code
++    // 0 and an empty raw excerpt. HTTPClient already handles chunked framing,
++    // keep-alive and the FIN-then-data case, and it is what the rest of this
++    // firmware uses.
++    syncClock(); // certificates need a plausible date; this board has no RTC
 +
 +    WiFiClientSecure client;
 +    client.setCACert(kTelegramRootCa);
-+    // Must outlast the long-poll window, not just a TLS handshake. At 15 s the
-+    // socket timed out before Telegram's 20 s hold expired, so every poll that
-+    // carried no message (i.e. almost all of them) looked like a failure.
 +    client.setTimeout(kReadTimeoutSeconds);
 +
-+    if (!client.connect(kHost, 443)) {
++    HTTPClient http;
++    http.setReuse(false);
++    // Short connect timeout: a 20 s long-poll must not also wait 75 s to connect.
++    http.setConnectTimeout(15000);
++    if (!http.begin(client, String("https://") + kHost + pathAndQuery)) {
++        snprintf(s_state.lastTransport, sizeof(s_state.lastTransport), "http.begin failed (bad URL)");
++        return false;
++    }
++    http.addHeader("Content-Type", "application/x-www-form-urlencoded");
++    const int code = http.POST((uint8_t *)body.c_str(), body.length());
++
++    if (code < 0) {
 +        s_state.connectFailures++;
-+        const char *why = diagnoseConnectFailure(kHost);
-+        snprintf(s_state.statusText, sizeof(s_state.statusText), "connect failed");
-+        return why[0] != '\0';
-+    }
-+
-+    // Count the bytes actually accepted by the socket. A write that dies halfway
-+    // leaves the request unsent while the connection still looks open, and the
-+    // only visible symptom is an empty response -- which earlier looked like an
-+    // unparseable reply with "HTTP 0, error_code 0" and an empty Raw excerpt.
-+    String head = String("POST ") + pathAndQuery + " HTTP/1.1\r\n";
-+    head += String("Host: ") + kHost + "\r\n";
-+    head += "Connection: close\r\n";
-+    head += "Content-Type: application/x-www-form-urlencoded\r\n";
-+    head += String("Content-Length: ") + body.length() + "\r\n\r\n";
-+    const size_t want = head.length() + body.length();
-+    const size_t sentHead = client.write((const uint8_t *)head.c_str(), head.length());
-+    const size_t sentBody = client.write((const uint8_t *)body.c_str(), body.length());
-+    const size_t sent = sentHead + sentBody;
-+    if (sent != want) {
-+        s_state.lastTransport[0] = '\0';
-+        snprintf(
-+            s_state.lastTransport,
-+            sizeof(s_state.lastTransport),
-+            "send failed: wrote %u of %u bytes (socket closed mid-request)",
-+            (unsigned)sent,
-+            (unsigned)want
-+        );
-+        snprintf(s_state.statusText, sizeof(s_state.statusText), "send failed");
-+        client.stop();
-+        return false;
-+    }
-+
-+    // Read the whole response; Connection: close means the socket ends it.
-+    String raw;
-+    raw.reserve(4096);
-+    uint32_t deadline = millis() + 30000;
-+    while (millis() < deadline) {
-+        // Drain everything buffered before asking whether the peer is still
-+        // there. Asking first loses the common case: the server answers and
-+        // closes immediately, so connected() is already false while a complete
-+        // response sits unread in the buffer. That produced an empty reply, which
-+        // surfaced as an unparseable one with "HTTP 0, error_code 0" -- four
-+        // releases of chasing the parser for a read-loop bug.
-+        while (client.available()) {
-+            char c = (char)client.read();
-+            raw += c;
-+            // Guard the heap: a runaway response must not exhaust the board.
-+            if (raw.length() > 20000) break;
++        if (code == HTTPC_ERROR_CONNECTION_REFUSED) {
++            snprintf(s_state.lastTransport, sizeof(s_state.lastTransport), "connection refused by api.telegram.org");
++        } else if (code == HTTPC_ERROR_READ_TIMEOUT) {
++            snprintf(s_state.lastTransport, sizeof(s_state.lastTransport), "read timeout after %d s", (int)kReadTimeoutSeconds);
++        } else {
++            const char *why = diagnoseConnectFailure(kHost);
++            snprintf(s_state.lastTransport, sizeof(s_state.lastTransport), "%s", why);
 +        }
-+        if (raw.length() > 20000) break;
-+        // "Connected" but nothing to read: either still waiting or closed with
-+        // nothing pending, and available() above has already proven the latter.
-+        if (!client.connected() && client.available() == 0) break;
-+        vTaskDelay(pdMS_TO_TICKS(5));
-+    }
-+    client.stop();
-+
-+    // Strip the status line, the headers and the chunked framing. deserializeJson()
-+    // and indexOf() were both being handed the raw HTTP message, so every response
-+    // looked like garbage and the bot never answered a single command.
-+    // A 304 Not Modified carries no body by definition. getUpdates answers 304
-+    // when the long-poll expires with nothing new, which is the common case, so
-+    // counting "empty" as a transport failure marked a healthy link as broken.
-+    recordRawExcerpt(raw);
-+    if (raw.length() == 0) {
-+        // Request accepted, nothing came back. That is a transport outcome, not a
-+        // parse failure, and saying so avoids sending the user after the parser.
-+        snprintf(
-+            s_state.lastTransport,
-+            sizeof(s_state.lastTransport),
-+            "server returned nothing (request sent, connection closed silently)"
-+        );
-+        snprintf(s_state.statusText, sizeof(s_state.statusText), "no response");
++        snprintf(s_state.statusText, sizeof(s_state.statusText), "connect failed");
++        http.end();
 +        return false;
 +    }
 +
-+    int status = 0;
-+    int spaceAt = raw.indexOf(" ");
-+    if (spaceAt > 0) status = raw.substring(spaceAt + 1).toInt();
-+    s_state.lastHttpStatus = status;
-+    if (status == 304) {
++    s_state.lastHttpStatus = code;
++    responseOut = http.getString(); // de-chunked and de-headered by HTTPClient
++    // Defensive: if a gateway wraps the reply, httpBody() still recovers the JSON.
++    // Kept because it is the one part of the old transport that was proven right.
++    if (responseOut.length() > 0 && responseOut[0] != '{' && responseOut[0] != '[') {
++        String recovered = httpBody(responseOut);
++        if (recovered.length() > 0) responseOut = recovered;
++    }
++    http.end();
++
++    // A 304 is the normal "nothing new" answer to a long-poll: no body, no error.
++    if (code == 304) {
 +        s_state.notModified++;
 +        responseOut = "";
 +        return true;
 +    }
 +
-+    // Strip the status line, the headers and the chunked framing. deserializeJson()
-+    // and indexOf() were both being handed the raw HTTP message, so every response
-+    // looked like garbage and the bot never answered a single command.
-+    responseOut = httpBody(raw);
 +    if (responseOut.length() == 0) {
 +        snprintf(
 +            s_state.lastTransport,
 +            sizeof(s_state.lastTransport),
-+            "empty body (HTTP %d, %u so far)",
-+            status,
-+            (unsigned)s_state.pollFailures
++            "empty body with HTTP %d (request accepted, nothing returned)",
++            code
 +        );
-+        snprintf(s_state.statusText, sizeof(s_state.statusText), "empty response");
++        snprintf(s_state.statusText, sizeof(s_state.statusText), "no response");
++        return false;
 +    }
-+    return responseOut.length() > 0;
++    recordRawExcerpt(responseOut);
++    return true;
 +}
 +
 +/** 64-bit integer as text. Arduino's String has no confirmed long long ctor. */
@@ -43897,13 +43852,25 @@ index 0000000..841609d
 +    // When both numbers came back as zero, the parse matched nothing and the
 +    // numbers are worthless: show the bytes instead of two meaningless zeros.
 +    if (s_state.lastHttpStatus == 0 && code == 0) {
-+        int n = snprintf(
-+            s_state.lastTransport,
-+            sizeof(s_state.lastTransport),
-+            "Telegram answered but the reply could not be parsed. Raw: %.110s",
-+            s_state.lastRawExcerpt
-+        );
-+        (void)n;
++        // Distinguish "nothing came back" from "bytes came back that cannot be
++        // printed". An empty excerpt used to be shown as "Raw:" and nothing else,
++        // which reads as a bug in the message rather than a fact about the link.
++        if (s_state.lastRawExcerpt[0] == '\0') {
++            snprintf(
++                s_state.lastTransport,
++                sizeof(s_state.lastTransport),
++                "no reply bytes at all (HTTP %d) - the link accepted the request "
++                "and returned nothing",
++                (int)s_state.lastHttpStatus
++            );
++        } else {
++            snprintf(
++                s_state.lastTransport,
++                sizeof(s_state.lastTransport),
++                "reply not parseable. Raw: %.110s",
++                s_state.lastRawExcerpt
++            );
++        }
 +    }
 +    return false;
 +}
