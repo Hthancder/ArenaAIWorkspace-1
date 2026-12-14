@@ -82,6 +82,9 @@ Không mất chức năng nào: mọi bước kiểm tra hợp lệ (`validate..
 | (38) | Nút Test chỉ đọc lại bộ đếm cũ thay vì thực sự gọi Telegram |
 | (39) | `httpBody` đòi đúng CRLFCRLF và đúng kích thước chunk, nếu khác thì trả body rỗng |
 | (40) | Không đọc được response thì chỉ hiện `HTTP 0, error_code 0` thay vì chính response đó |
+| (41) | Vòng đọc response hỏi `connected()` **trước** khi đọc buffer, nên mất toàn bộ response khi server đóng ngay |
+| (41b) | Reply rỗng bị báo là "không parse được" thay vì lỗi tầng truyền |
+| (41c) | Không kiểm tra kết quả ghi request (ghi nửa chừng vẫn tưởng đã gửi) |
 
 ## Bot Telegram không start được ("low RAM?")
 
@@ -225,6 +228,44 @@ Telegram answered but the reply could not be parsed. Raw: HTTP/1.1 401 ...|...
 ```
 
 Token được thay bằng `/bot<TOKEN>` trước khi lưu, vì `/status` đọc được từ chat.
+
+## `Raw:` trống rỗng — lỗi gốc nằm ở vòng đọc socket
+
+**Triệu chứng:** `FAILED: Telegram answered but the reply could not be parsed. Raw:`
+với phần Raw **trống hoàn toàn**. Nếu thật sự parse lỗi thì Raw phải có nội dung; trống
+nghĩa là **không có gì được đọc về**.
+
+**Gốc rễ:**
+
+```cpp
+while (client.connected() && millis() < deadline) {   // ← hỏi trước
+    while (client.available()) { ... }                 // ← rồi mới đọc
+```
+
+Telegram trả lời rồi **đóng kết nối ngay** (`Connection: close`). Tại thời điểm kiểm
+tra, `connected()` đã `false` trong khi **toàn bộ response vẫn nằm trong buffer chưa
+đọc**. Vòng lặp thoát ngay ⇒ `raw` rỗng ⇒ `httpBody` rỗng ⇒ `HTTP 0, error_code 0`
+⇒ và khi thêm chẩn đoán thì ra `Raw:` trống.
+
+Đây là lý do **bốn bản sửa liên tiếp** (chunked, timeout, 304, framing) đều không
+giải quyết được: chúng đều sửa **parser**, trong khi lỗi nằm ở **vòng đọc**.
+
+**Sửa:** đọc hết buffer **trước**, chỉ thoát khi đã cạn *và* kết nối đóng:
+
+```cpp
+while (millis() < deadline) {
+    while (client.available()) { ... }                        // đọc trước
+    if (!client.connected() && client.available() == 0) break; // cạn + đóng
+    vTaskDelay(...);
+}
+```
+
+Thêm hai chẩn đoán để lỗi này không bao giờ im lặng lại:
+
+- `send failed: wrote N of M bytes (socket closed mid-request)` — kiểm tra số byte
+  ghi thật, vì ghi nửa chừng cũng cho ra reply rỗng.
+- `server returned nothing (request sent, connection closed silently)` — reply rỗng
+  được báo là lỗi **tầng truyền**, không phải "không parse được".
 
 **4. Lời chào lúc khởi động giờ có báo lỗi.** Nếu gửi tin "bot online" thất bại,
 trạng thái thành `greeting failed` ngay trên WebUI — thay vì im lặng tuyệt đối.

@@ -42912,10 +42912,10 @@ index 327074a..8cf95db 100644
                      tft.setTextColor(bruceConfig.priColor,bruceConfig.bgColor);
 diff --git a/src/modules/wol/telegram_wol.cpp b/src/modules/wol/telegram_wol.cpp
 new file mode 100644
-index 0000000..9094925
+index 0000000..841609d
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.cpp
-@@ -0,0 +1,1048 @@
+@@ -0,0 +1,1088 @@
 +#include "telegram_wol.h"
 +#if !defined(LITE_VERSION)
 +
@@ -43320,25 +43320,54 @@ index 0000000..9094925
 +        return why[0] != '\0';
 +    }
 +
-+    client.print(String("POST ") + pathAndQuery + " HTTP/1.1\r\n");
-+    client.print(String("Host: ") + kHost + "\r\n");
-+    client.print("Connection: close\r\n");
-+    client.print("Content-Type: application/x-www-form-urlencoded\r\n");
-+    client.print(String("Content-Length: ") + body.length() + "\r\n\r\n");
-+    client.print(body);
++    // Count the bytes actually accepted by the socket. A write that dies halfway
++    // leaves the request unsent while the connection still looks open, and the
++    // only visible symptom is an empty response -- which earlier looked like an
++    // unparseable reply with "HTTP 0, error_code 0" and an empty Raw excerpt.
++    String head = String("POST ") + pathAndQuery + " HTTP/1.1\r\n";
++    head += String("Host: ") + kHost + "\r\n";
++    head += "Connection: close\r\n";
++    head += "Content-Type: application/x-www-form-urlencoded\r\n";
++    head += String("Content-Length: ") + body.length() + "\r\n\r\n";
++    const size_t want = head.length() + body.length();
++    const size_t sentHead = client.write((const uint8_t *)head.c_str(), head.length());
++    const size_t sentBody = client.write((const uint8_t *)body.c_str(), body.length());
++    const size_t sent = sentHead + sentBody;
++    if (sent != want) {
++        s_state.lastTransport[0] = '\0';
++        snprintf(
++            s_state.lastTransport,
++            sizeof(s_state.lastTransport),
++            "send failed: wrote %u of %u bytes (socket closed mid-request)",
++            (unsigned)sent,
++            (unsigned)want
++        );
++        snprintf(s_state.statusText, sizeof(s_state.statusText), "send failed");
++        client.stop();
++        return false;
++    }
 +
 +    // Read the whole response; Connection: close means the socket ends it.
 +    String raw;
 +    raw.reserve(4096);
 +    uint32_t deadline = millis() + 30000;
-+    while (client.connected() && millis() < deadline) {
++    while (millis() < deadline) {
++        // Drain everything buffered before asking whether the peer is still
++        // there. Asking first loses the common case: the server answers and
++        // closes immediately, so connected() is already false while a complete
++        // response sits unread in the buffer. That produced an empty reply, which
++        // surfaced as an unparseable one with "HTTP 0, error_code 0" -- four
++        // releases of chasing the parser for a read-loop bug.
 +        while (client.available()) {
 +            char c = (char)client.read();
 +            raw += c;
 +            // Guard the heap: a runaway response must not exhaust the board.
 +            if (raw.length() > 20000) break;
 +        }
-+        if (!client.connected()) break;
++        if (raw.length() > 20000) break;
++        // "Connected" but nothing to read: either still waiting or closed with
++        // nothing pending, and available() above has already proven the latter.
++        if (!client.connected() && client.available() == 0) break;
 +        vTaskDelay(pdMS_TO_TICKS(5));
 +    }
 +    client.stop();
@@ -43350,6 +43379,17 @@ index 0000000..9094925
 +    // when the long-poll expires with nothing new, which is the common case, so
 +    // counting "empty" as a transport failure marked a healthy link as broken.
 +    recordRawExcerpt(raw);
++    if (raw.length() == 0) {
++        // Request accepted, nothing came back. That is a transport outcome, not a
++        // parse failure, and saying so avoids sending the user after the parser.
++        snprintf(
++            s_state.lastTransport,
++            sizeof(s_state.lastTransport),
++            "server returned nothing (request sent, connection closed silently)"
++        );
++        snprintf(s_state.statusText, sizeof(s_state.statusText), "no response");
++        return false;
++    }
 +
 +    int status = 0;
 +    int spaceAt = raw.indexOf(" ");

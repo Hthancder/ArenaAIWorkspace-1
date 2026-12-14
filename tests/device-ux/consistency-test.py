@@ -580,6 +580,35 @@ check(
     "the excerpt is shown in /status and must never contain the token",
 )
 
+# (41) The read loop must drain the socket before asking whether the peer is
+#      still connected. A server that answers and closes immediately leaves
+#      connected() == false while a complete response waits in the buffer; the
+#      old loop dropped it, producing an empty reply that surfaced four releases
+#      later as "HTTP 0, error_code 0" and an empty Raw excerpt.
+_read_loop = bot_src_check[bot_src_check.find("// Read the whole response"):]
+_read_loop = _read_loop[:_read_loop.find("client.stop();")]
+# The outer loop must not be gated on connected(): that is the exact form of the
+# bug. Check the loop header itself, not the relative position of any substring.
+_outer = _read_loop[_read_loop.find("while ("):]
+_outer = _outer[:_outer.find(") {") + 3]
+check(
+    "(41) response reader must drain before checking connection state",
+    "while (client.available())" in _read_loop
+    and "client.connected()" not in _outer
+    and "!client.connected() && client.available() == 0" in _read_loop,
+    "a reply that arrives with the FIN is dropped, so the body reads as empty",
+)
+check(
+    "(41b) an empty reply must be reported as transport, not as a parse failure",
+    "server returned nothing" in bot_src_check,
+    "an empty socket was reported as 'could not be parsed', pointing at the parser",
+)
+check(
+    "(41c) a truncated request write must be detected",
+    "sent != want" in bot_src_check and "send failed: wrote" in bot_src_check,
+    "a half-written request left the socket silent with no explanation",
+)
+
 print("UI/UX consistency checks passed")
 
 if fails:
