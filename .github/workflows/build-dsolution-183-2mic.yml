@@ -152,7 +152,11 @@ jobs:
           restore-keys: pio-${{ runner.os }}-
 
       - name: Install PlatformIO
-        run: pip install --upgrade platformio
+        run: |
+          pip install --upgrade platformio
+          # The pioarduino custom-sdkconfig path rebuilds Arduino IDF libraries;
+          # keep the SCons Fortran tool module used by that clean rebuild available.
+          pip install 'SCons==4.8.1'
 
       - name: Build dsolution-183-2mic
         working-directory: /tmp/Bruce
