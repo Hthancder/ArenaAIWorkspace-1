@@ -171,13 +171,16 @@ jobs:
 
       - name: Ensure ArduinoJson library is installed for the board env
         run: |
-          pio pkg install --project-dir /tmp/Bruce --environment dsolution-183-2mic --library 'bblanchon/ArduinoJson@^7.4.2' --no-save
-          pio pkg install --project-dir /tmp/Bruce --environment dsolution-183-2mic --library 'https://github.com/rennancockles/SimpleCLI' --no-save
+          pio pkg install --project-dir /tmp/Bruce --environment dsolution-183-2mic
           AJ_PATHS=$(find /tmp/Bruce/.pio/libdeps "$HOME/.platformio" -name ArduinoJson.h -print 2>/dev/null | head -n 8 | tr '\n' ',')
           CLI_PATHS=$(find /tmp/Bruce/.pio/libdeps "$HOME/.platformio" -name SimpleCLI.h -print 2>/dev/null | head -n 8 | tr '\n' ',')
+          RTC_PATHS=$(find /tmp/Bruce/.pio/libdeps "$HOME/.platformio" -name ESP32Time.h -print 2>/dev/null | head -n 8 | tr '\n' ',')
+          NTP_PATHS=$(find /tmp/Bruce/.pio/libdeps "$HOME/.platformio" -name NTPClient.h -print 2>/dev/null | head -n 8 | tr '\n' ',')
           echo "::notice title=ArduinoJson package paths::$AJ_PATHS"
           echo "::notice title=SimpleCLI package paths::$CLI_PATHS"
-          test -n "$AJ_PATHS" && test -n "$CLI_PATHS"
+          echo "::notice title=ESP32Time package paths::$RTC_PATHS"
+          echo "::notice title=NTPClient package paths::$NTP_PATHS"
+          test -n "$AJ_PATHS" && test -n "$CLI_PATHS" && test -n "$RTC_PATHS" && test -n "$NTP_PATHS"
 
       - name: Stage partition table for ESP-IDF custom sdkconfig
         working-directory: /tmp/Bruce

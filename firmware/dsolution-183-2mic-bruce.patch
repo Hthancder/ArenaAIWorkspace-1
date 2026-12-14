@@ -44787,7 +44787,7 @@ index 0000000..0000000
 +project_dir = env.subst("$PROJECT_DIR")
 +pio_env = env.subst("$PIOENV")
 +libdeps_dir = os.path.join(project_dir, ".pio", "libdeps", pio_env)
-+required_headers = {"ArduinoJson.h", "SimpleCLI.h", "ESP32Time.h"}
++required_headers = {"ArduinoJson.h", "SimpleCLI.h", "ESP32Time.h", "NTPClient.h"}
 +include_dirs = set()
 +if os.path.isdir(libdeps_dir):
 +    for root, _dirs, files in os.walk(libdeps_dir):
