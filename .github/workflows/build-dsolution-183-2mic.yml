@@ -161,6 +161,13 @@ jobs:
           # tool-scons so PlatformIO reinstalls the version declared by the platform.
           rm -rf "$HOME/.platformio/packages/tool-scons"
 
+      - name: Stage partition table for ESP-IDF custom sdkconfig
+        working-directory: /tmp/Bruce
+        run: |
+          # The custom sdkconfig path makes the IDF post-build parttool look for
+          # its configured filename relative to the project root.
+          cp boards/dsolution-183-2mic/partitions_16Mb_ota.csv partitions.csv
+
       - name: Build dsolution-183-2mic
         working-directory: /tmp/Bruce
         env:
