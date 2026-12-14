@@ -464,10 +464,6 @@ index 0000000..77a421d
 +; Octal (OPI) PSRAM -> qio_opi. Flash itself stays QIO.
 +board_build.arduino.memory_type = qio_opi
 +board_upload.speed = 921600
-+; The pinned platform bundles an incomplete SCons 4.8.1 package in CI.
-+; Override it with the complete pioarduino SCons 4.11.1 package.
-+platform_packages =
-+    tool-scons@https://github.com/pioarduino/registry/releases/download/0.0.1/scons-4.11.1.zip
 +; ESP-Claw uses the same PSRAM-capable ESP32 family and enables these IDF options
 +; so TLS buffers and FreeRTOS stacks need not compete with Wi-Fi/UI in scarce SRAM.
 +custom_sdkconfig =
