@@ -11811,7 +11811,17 @@ diff --git a/include/precompiler_flags.h b/include/precompiler_flags.h
 index 86b5f07..716b826 100644
 --- a/include/precompiler_flags.h
 +++ b/include/precompiler_flags.h
-@@ -170,6 +170,41 @@
+@@ -3,6 +3,8 @@
+ /*     This file has the purpose to verify the existence of some default flags      */
+ /*                Only PreCompiler code must be set in this file                    */
+ 
+-#include <pins_arduino.h>
++#if __has_include(<pins_arduino.h>)
++#include <pins_arduino.h>
++#endif
+ 
+ #ifdef BOARD_HAS_PSRAM
+@@ -170,6 +172,41 @@
  #define BTN_ALIAS "Sel"
  #endif
  

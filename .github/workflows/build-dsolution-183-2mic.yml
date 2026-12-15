@@ -207,6 +207,7 @@ jobs:
           pio run -v -e dsolution-183-2mic 2>&1 | tee build.log
           RC=${PIPESTATUS[0]}
           if [ "$RC" -ne 0 ] && grep -q 'sodium_misuse' build.log; then
+            echo "::notice title=libsodium retry::Patching the managed component declaration and retrying once"
             python - <<'PY' | tee -a build.log
           from pathlib import Path
           import re
@@ -214,6 +215,16 @@ jobs:
           root = Path(".pio/build/dsolution-183-2mic/managed_components/espressif__libsodium/libsodium/src/libsodium")
           if not root.is_dir():
               raise SystemExit(f"libsodium source tree not found: {root}")
+          header = root / "include/sodium/core.h"
+          if not header.is_file():
+              raise SystemExit(f"libsodium core API header not found: {header}")
+          header_text = header.read_text()
+          if "sodium_misuse" not in header_text:
+              marker = "#ifdef __cplusplus\n}\n#endif\n\n#endif"
+              if marker not in header_text:
+                  raise SystemExit(f"Unexpected libsodium core.h layout: {header}")
+              header_text = header_text.replace(marker, "SODIUM_EXPORT\nvoid sodium_misuse(void) __attribute__((noreturn));\n\n" + marker, 1)
+              header.write_text(header_text)
           patched = []
           found = 0
           for source in root.rglob("*.c"):
@@ -221,14 +232,16 @@ jobs:
               if "sodium_misuse(" not in text:
                   continue
               found += 1
-              if re.search(r"\b(?:extern\s+)?void\s+sodium_misuse\s*\(", text):
-                  continue
-              source.write_text("extern void sodium_misuse(void);\n" + text)
+              if "#include <sodium/core.h>" not in text:
+                  text = "#include <sodium/core.h>\n" + text
+              if not re.search(r"\b(?:extern\s+)?void\s+sodium_misuse\s*\(", text):
+                  text = "extern void sodium_misuse(void);\n" + text
+              source.write_text(text)
               patched.append(str(source))
           if not found:
               raise SystemExit("No libsodium sodium_misuse call sites found")
-          print(f"Added declarations to {len(patched)} of {found} libsodium call sites")
-          print("\n".join(patched))
+          print(f"Ensured the public core declaration reaches {found} sodium_misuse call sites")
+          print("::notice title=libsodium source fix::Patched " + str(len(patched)) + " call sites")
           PY
             pio run -v -e dsolution-183-2mic 2>&1 | tee -a build.log
             RC=${PIPESTATUS[0]}
