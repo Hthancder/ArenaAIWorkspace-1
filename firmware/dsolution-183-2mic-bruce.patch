@@ -44785,7 +44785,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,28 @@
 +"""Expose installed library include roots missed by the dependency scanner.
 +
 +Bruce reaches several libraries through shared headers, so chain scanning does
@@ -44800,6 +44800,9 @@ index 0000000..0000000
 +pio_env = env.subst("$PIOENV")
 +roots = [os.path.join(project_dir, ".pio", "libdeps", pio_env), os.path.join(project_dir, "lib")]
 +include_dirs = set()
++framework_dir = env.PioPlatform().get_package_dir("framework-arduinoespressif32")
++if framework_dir:
++    include_dirs.add(os.path.join(framework_dir, "cores", "esp32"))
 +for root in roots:
 +    if not os.path.isdir(root):
 +        continue
