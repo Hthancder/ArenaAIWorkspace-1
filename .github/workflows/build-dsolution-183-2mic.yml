@@ -206,6 +206,33 @@ jobs:
           export PYTHONPATH="$SCONS_LIB_DIR${PYTHONPATH:+:$PYTHONPATH}"
           pio run -v -e dsolution-183-2mic 2>&1 | tee build.log
           RC=${PIPESTATUS[0]}
+          if [ "$RC" -ne 0 ] && grep -q "implicit declaration of function 'sodium_misuse'" build.log; then
+            python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path(".pio/build/dsolution-183-2mic/managed_components/espressif__libsodium/libsodium/src/libsodium")
+          if not root.is_dir():
+              raise SystemExit(f"libsodium source tree not found: {root}")
+          patched = []
+          for source in root.rglob("*.c"):
+              text = source.read_text()
+              if "sodium_misuse(" not in text or re.search(r"\b(?:extern\s+)?void\s+sodium_misuse\s*\(", text):
+                  continue
+              anchor = '#include "core.h"'
+              if anchor not in text:
+                  continue
+              text = text.replace(anchor, anchor + "\nextern void sodium_misuse(void) __attribute__((noreturn));", 1)
+              source.write_text(text)
+              patched.append(str(source))
+          if not patched:
+              raise SystemExit("No libsodium sodium_misuse call sites were patched")
+          print("Added missing libsodium sodium_misuse declarations to:")
+          print("\n".join(patched))
+          PY
+            pio run -v -e dsolution-183-2mic 2>&1 | tee -a build.log
+            RC=${PIPESTATUS[0]}
+          fi
           if [ "$RC" -ne 0 ]; then
             DIAG=$(python -c 'import importlib.util,sys,site; print(f"python={sys.executable}; site={site.getsitepackages()}; SCons={importlib.util.find_spec(\"SCons\")}")')
             DIAG+="; pio=$(pio --version 2>&1)"
