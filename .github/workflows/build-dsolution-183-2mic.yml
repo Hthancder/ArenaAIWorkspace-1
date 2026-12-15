@@ -275,6 +275,8 @@ jobs:
             else
               echo "BLE/USB sdkconfig: NOT FOUND"
             fi
+            echo "WPA compile command: $(grep -m1 -E 'crypto_mbedtls\.c' build.log | cut -c1-1200)"
+            echo "QRCode compile command: $(grep -m1 -E 'esp_qrcode_main\.c' build.log | cut -c1-1200)"
           } > report.txt
           cat report.txt
           if [ ! -f "$BIN" ] || [ ! -f "$FACTORY" ]; then
