@@ -472,6 +472,8 @@ index 0000000..77a421d
 +    CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 +    CONFIG_FMB_MASTER_MAX_API_BLOCKING_TIME_MS=10000
 +    CONFIG_BLE_MESH=n
++    CONFIG_BT_NIMBLE_GATT_CLIENT=y
++    CONFIG_BT_NIMBLE_GATT_SERVER=y
 +
 +; Compiles this folder's interface.cpp and excludes external radio/sensor modules
 +; that have no hardware on this board (RF/CC1101, NRF24, LoRa, FM, IR, RFID, GPS,
@@ -523,6 +525,7 @@ index 0000000..77a421d
 +	-DCORE_DEBUG_LEVEL=1
 +	-DARDUINO_USB_CDC_ON_BOOT=1   ; Serial over the native USB-CDC port (Serial Commands)
 +	-DARDUINO_USB_MODE=0
++	-include USBCDC.h            ; declare native USBSerial before Arduino.h aliases Serial
 +	-DBOARD_HAS_PSRAM=1           ; must match board_build.arduino.memory_type above
 +	-DDISABLE_ALL_LIBRARY_WARNINGS
 +
@@ -44826,10 +44829,10 @@ index 81083aa..5882d62 100644
 +++ b/src/core/USBSerial/USBSerial.h
 @@ -4,7 +4,10 @@
  #include "SerialDevice.h"
- #include <Arduino.h>
 +#if ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE
-+#include <USB.h>
++#include <USBCDC.h>
 +#endif
+ #include <Arduino.h>
  
 -class USBSerial : public SerialDevice {
 +class BruceUSBSerial : public SerialDevice {
