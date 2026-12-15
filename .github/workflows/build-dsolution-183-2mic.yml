@@ -207,7 +207,7 @@ jobs:
           pio run -v -e dsolution-183-2mic 2>&1 | tee build.log
           RC=${PIPESTATUS[0]}
           if [ "$RC" -ne 0 ] && grep -q 'sodium_misuse' build.log; then
-            python - <<'PY'
+            python - <<'PY' | tee -a build.log
           from pathlib import Path
           import re
 
@@ -219,11 +219,7 @@ jobs:
               text = source.read_text()
               if "sodium_misuse(" not in text or re.search(r"\b(?:extern\s+)?void\s+sodium_misuse\s*\(", text):
                   continue
-              anchor = '#include "core.h"'
-              if anchor not in text:
-                  continue
-              text = text.replace(anchor, anchor + "\nextern void sodium_misuse(void) __attribute__((noreturn));", 1)
-              source.write_text(text)
+              source.write_text("extern void sodium_misuse(void);\n" + text)
               patched.append(str(source))
           if not patched:
               raise SystemExit("No libsodium sodium_misuse call sites were patched")
