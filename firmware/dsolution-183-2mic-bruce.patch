@@ -436,7 +436,7 @@ new file mode 100644
 index 0000000..77a421d
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/dsolution-183-2mic.ini
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,238 @@
 +; =====================================================================================
 +;  DSolution 1.83" 2-Mic  --  ESP32-S3 / NV3023 / ES7210 + ES8311
 +;
@@ -526,6 +526,9 @@ index 0000000..77a421d
 +	-Isrc
 +	-Iboards/dsolution-183-2mic
 +	-include libsodium_compat.h
++	-DCONFIG_TINYUSB_ENABLED=1
++	-DCONFIG_TINYUSB_HID_ENABLED=1
++	-DCONFIG_TINYUSB_MSC_ENABLED=1
 +
 +	; ==================== Framework control ====================
 +	-DCORE_DEBUG_LEVEL=1
