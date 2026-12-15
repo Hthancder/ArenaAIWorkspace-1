@@ -44966,3 +44966,110 @@ index eebc4a9..e60db68 100644
  SerialDevice *serialDevice = &USBserial;
  
  StartupApp startupApp;
+
+diff --git a/lib/Bad_Usb_Lib/BleKeyboard.cpp b/lib/Bad_Usb_Lib/BleKeyboard.cpp
+index c4980fa5..cddaa6b3 100644
+--- a/lib/Bad_Usb_Lib/BleKeyboard.cpp
++++ b/lib/Bad_Usb_Lib/BleKeyboard.cpp
+@@ -256,10 +256,10 @@ static bool bleKbNotifyRetry(BLECharacteristic *chr, const uint8_t *value, size_
+     return false;
+ }
+ 
+-void BleKeyboard::sendReport(KeyReport *keys) {
++void BleKeyboard::sendReport(BruceKeyReport *keys) {
+     if (this->isConnected() && this->getSubscribedCount() > 0) {
+-        this->inputKeyboard->setValue((uint8_t *)keys, sizeof(KeyReport));
+-        bleKbNotifyRetry(this->inputKeyboard, (uint8_t *)keys, sizeof(KeyReport));
++        this->inputKeyboard->setValue((uint8_t *)keys, sizeof(BruceKeyReport));
++        bleKbNotifyRetry(this->inputKeyboard, (uint8_t *)keys, sizeof(BruceKeyReport));
+         this->delay_ms(_delay_ms);
+     }
+ }
+diff --git a/lib/Bad_Usb_Lib/BleKeyboard.h b/lib/Bad_Usb_Lib/BleKeyboard.h
+index 55d23b33..8c06f164 100644
+--- a/lib/Bad_Usb_Lib/BleKeyboard.h
++++ b/lib/Bad_Usb_Lib/BleKeyboard.h
+@@ -36,7 +36,7 @@ private:
+     BLEAdvertising *advertising;
+     NimBLEConnInfo *activeConnection = nullptr;
+     NimBLEServer *pServer;
+-    KeyReport _keyReport;
++    BruceKeyReport _keyReport;
+     MediaKeyReport _mediaKeyReport;
+     String deviceName;
+     String deviceManufacturer;
+@@ -63,7 +63,7 @@ public:
+     void begin(const uint8_t *layout, uint16_t showAs);
+     void setLayout(const uint8_t *layout = KeyboardLayout_en_US) { _asciimap = layout; }
+     void end(void) override;
+-    void sendReport(KeyReport *keys);
++    void sendReport(BruceKeyReport *keys);
+     void sendReport(MediaKeyReport *keys);
+     size_t press(uint8_t k) override;
+     size_t press(const MediaKeyReport k);
+diff --git a/lib/Bad_Usb_Lib/USBHIDKeyboard.cpp b/lib/Bad_Usb_Lib/USBHIDKeyboard.cpp
+index 71117c68..f2e3dd66 100644
+--- a/lib/Bad_Usb_Lib/USBHIDKeyboard.cpp
++++ b/lib/Bad_Usb_Lib/USBHIDKeyboard.cpp
+@@ -44,7 +44,7 @@ USBHIDKeyboard::USBHIDKeyboard()
+     static bool initialized = false;
+     if (!initialized) {
+         initialized = true;
+-        memset(&_keyReport, 0, sizeof(KeyReport));
++        memset(&_keyReport, 0, sizeof(BruceKeyReport));
+         memset(_keySlotMap, 0, sizeof(_keySlotMap));
+         memset(_shiftCache, 0, sizeof(_shiftCache));
+         _buildShiftCache();
+@@ -87,7 +87,7 @@ void USBHIDKeyboard::_onOutput(uint8_t report_id, const uint8_t *buffer, uint16_
+     }
+ }
+ 
+-void USBHIDKeyboard::sendReport(KeyReport *keys) {
++void USBHIDKeyboard::sendReport(BruceKeyReport *keys) {
+     hid_keyboard_report_t report;
+     report.reserved = 0;
+     report.modifier = keys->modifiers;
+@@ -214,7 +214,7 @@ size_t USBHIDKeyboard::release(uint8_t k) {
+ }
+ 
+ void USBHIDKeyboard::releaseAll(void) {
+-    memset(&_keyReport, 0, sizeof(KeyReport));
++    memset(&_keyReport, 0, sizeof(BruceKeyReport));
+     memset(_keySlotMap, 0, sizeof(_keySlotMap));
+     sendReport(&_keyReport);
+ }
+diff --git a/lib/Bad_Usb_Lib/USBHIDKeyboard.h b/lib/Bad_Usb_Lib/USBHIDKeyboard.h
+index 04592e7d..3bc13cdb 100644
+--- a/lib/Bad_Usb_Lib/USBHIDKeyboard.h
++++ b/lib/Bad_Usb_Lib/USBHIDKeyboard.h
+@@ -51,7 +51,7 @@ typedef union {
+ class USBHIDKeyboard : public USBHIDDevice, public HIDInterface {
+ private:
+     USBHID hid;
+-    KeyReport _keyReport;
++    BruceKeyReport _keyReport;
+     const uint8_t *_asciimap;
+     bool shiftKeyReports;
+     uint32_t _delay_ms = 10; // Default delay between keystrokes - actual value loaded from config
+@@ -73,7 +73,7 @@ public:
+         _cacheValid = false;
+         _buildShiftCache();
+     };
+-    void sendReport(KeyReport *keys);
++    void sendReport(BruceKeyReport *keys);
+     void setShiftKeyReports(bool set);
+ 
+     // raw functions work with TinyUSB's HID_KEY_* macros
+diff --git a/lib/Bad_Usb_Lib/keys.h b/lib/Bad_Usb_Lib/keys.h
+index 8517cfe3..595a14e7 100644
+--- a/lib/Bad_Usb_Lib/keys.h
++++ b/lib/Bad_Usb_Lib/keys.h
+@@ -102,7 +102,7 @@ typedef struct {
+     uint8_t modifiers;
+     uint8_t reserved;
+     uint8_t keys[6];
+-} KeyReport;
++} BruceKeyReport;
+ 
+ typedef uint8_t MediaKeyReport[2];
+ 
