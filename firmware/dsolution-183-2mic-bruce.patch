@@ -436,7 +436,7 @@ new file mode 100644
 index 0000000..77a421d
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/dsolution-183-2mic.ini
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,232 @@
 +; =====================================================================================
 +;  DSolution 1.83" 2-Mic  --  ESP32-S3 / NV3023 / ES7210 + ES8311
 +;
@@ -477,8 +477,6 @@ index 0000000..77a421d
 +    CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
 +    CONFIG_BT_NIMBLE_GATT_CLIENT=y
 +    CONFIG_BT_NIMBLE_GATT_SERVER=y
-+    CONFIG_TINYUSB_ENABLED=y
-+    CONFIG_TINYUSB_CDC_ENABLED=y
 +
 +; Compiles this folder's interface.cpp and excludes external radio/sensor modules
 +; that have no hardware on this board (RF/CC1101, NRF24, LoRa, FM, IR, RFID, GPS,
@@ -529,8 +527,7 @@ index 0000000..77a421d
 +	; ==================== Framework control ====================
 +	-DCORE_DEBUG_LEVEL=1
 +	-DARDUINO_USB_CDC_ON_BOOT=1   ; Serial over the native USB-CDC port (Serial Commands)
-+	-DARDUINO_USB_MODE=0
-+	-include USBCDC.h            ; declare native USBSerial before Arduino.h aliases Serial
++	-DARDUINO_USB_MODE=1
 +	-DBOARD_HAS_PSRAM=1           ; must match board_build.arduino.memory_type above
 +	-DDISABLE_ALL_LIBRARY_WARNINGS
 +
@@ -44788,7 +44785,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,25 @@
 +"""Expose installed library include roots missed by the dependency scanner.
 +
 +Bruce reaches several libraries through shared headers, so chain scanning does
@@ -44803,9 +44800,6 @@ index 0000000..0000000
 +pio_env = env.subst("$PIOENV")
 +roots = [os.path.join(project_dir, ".pio", "libdeps", pio_env), os.path.join(project_dir, "lib")]
 +include_dirs = set()
-+framework_dir = env.PioPlatform().get_package_dir("framework-arduinoespressif32")
-+if framework_dir:
-+    include_dirs.add(os.path.join(framework_dir, "cores", "esp32"))
 +for root in roots:
 +    if not os.path.isdir(root):
 +        continue

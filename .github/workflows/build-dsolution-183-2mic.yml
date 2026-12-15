@@ -246,7 +246,7 @@ jobs:
               echo "factory image: MISSING -- merge step output: $(grep -i '\[merge_bin\]' build.log | tail -3 | tr '\n' ' ')"
             fi
             echo "warnings in board files: $(grep -icE 'warning:.*(NV3023|dsolution|interface\.cpp|mic\.cpp|feature_guide)' build.log)"
-            SDKCONFIG_FILES=$(find .pio/build/dsolution-183-2mic -type f \( -name sdkconfig -o -name sdkconfig.h \) 2>/dev/null)
+            SDKCONFIG_FILES=$(find .pio/build/dsolution-183-2mic -type f \( -name sdkconfig -o -name sdkconfig.h \) 2>/dev/null; for f in sdkconfig sdkconfig.defaults; do [ ! -f "$f" ] || echo "$f"; done)
             if [ -n "$SDKCONFIG_FILES" ]; then
               echo "BLE/USB sdkconfig: $(grep -hE 'CONFIG_(BT_NIMBLE_(ENABLED|ROLE_CENTRAL|ROLE_PERIPHERAL|GATT_CLIENT|GATT_SERVER)|TINYUSB(_CDC_ENABLED|_ENABLED)?)=' $SDKCONFIG_FILES | sort -u | tr '\n' ' ')"
             else
