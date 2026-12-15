@@ -1,6 +1,6 @@
 diff --git a/boards/dsolution-183-2mic/NV3023_Panel.h b/boards/dsolution-183-2mic/NV3023_Panel.h
 new file mode 100644
-index 0000000..d021320
+index 00000000..d021320f
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/NV3023_Panel.h
 @@ -0,0 +1,159 @@
@@ -165,7 +165,7 @@ index 0000000..d021320
 +#endif // DSOLUTION_NV3023_PANEL_H
 diff --git a/boards/dsolution-183-2mic/README.md b/boards/dsolution-183-2mic/README.md
 new file mode 100644
-index 0000000..0a5308a
+index 00000000..0a5308a2
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/README.md
 @@ -0,0 +1,262 @@
@@ -433,7 +433,7 @@ index 0000000..0a5308a
 +  Concurrent serial/audio tasks are not covered by the host tests; hardware stress testing is required.
 diff --git a/boards/dsolution-183-2mic/dsolution-183-2mic.ini b/boards/dsolution-183-2mic/dsolution-183-2mic.ini
 new file mode 100644
-index 0000000..77a421d
+index 00000000..453e7047
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/dsolution-183-2mic.ini
 @@ -0,0 +1,240 @@
@@ -677,9 +677,108 @@ index 0000000..77a421d
 +	; The S3 + Arduino 3.3.x combination needs LovyanGFX from develop: the 1.2.7 release
 +	; predates Arduino 3.3.4 (see lib/DisplayDrivers/README.md, "Installing").
 +	https://github.com/lovyan03/LovyanGFX#develop
+diff --git a/boards/dsolution-183-2mic/include_libdeps.py b/boards/dsolution-183-2mic/include_libdeps.py
+new file mode 100644
+index 00000000..f024478b
+--- /dev/null
++++ b/boards/dsolution-183-2mic/include_libdeps.py
+@@ -0,0 +1,93 @@
++"""Expose installed library include roots missed by the dependency scanner.
++
++Bruce reaches several libraries through shared headers, so chain scanning does
++not register them for every translation unit. Only add each package's root,
++src, and include directories (not nested dirs): LovyanGFX has an internal
++lgfx/internal/limits.h that would shadow the toolchain's standard <limits>.
++"""
++import os
++
++Import("env")
++project_dir = env.subst("$PROJECT_DIR")
++pio_env = env.subst("$PIOENV")
++roots = [os.path.join(project_dir, ".pio", "libdeps", pio_env), os.path.join(project_dir, "lib")]
++include_dirs = set()
++for root in roots:
++    if not os.path.isdir(root):
++        continue
++    for entry in os.scandir(root):
++        if not entry.is_dir():
++            continue
++        for candidate in (entry.path, os.path.join(entry.path, "src"), os.path.join(entry.path, "include")):
++            if os.path.isdir(candidate) and any(name.endswith((".h", ".hpp")) for name in os.listdir(candidate) if os.path.isfile(os.path.join(candidate, name))):
++                # TFT_eSPI_QRcode ships its own qrcode.h, which shadows Espressif's qrcode.h
++                # in framework sources that use __has_include("qrcode.h") (RainMaker/WiFiProv).
++                if candidate.endswith(os.path.join("TFT_eSPI_QRcode", "src")):
++                    continue
++                include_dirs.add(candidate)
++arduino_framework_dir = env.PioPlatform().get_package_dir("framework-arduinoespressif32")
++if arduino_framework_dir:
++    arduino_include_dirs = [
++        os.path.join(arduino_framework_dir, "cores/esp32"),
++        os.path.join(arduino_framework_dir, "variants/esp32s3"),
++    ]
++    arduino_include_dirs.extend(os.path.join(arduino_framework_dir, "libraries", library, "src") for library in ("Network", "FS", "SPI", "USB"))
++    include_dirs.update(path for path in arduino_include_dirs if os.path.isdir(path))
++framework_dir = env.PioPlatform().get_package_dir("framework-espidf")
++if not framework_dir:
++    raise RuntimeError("PlatformIO framework-espidf package was not resolved")
++arduino_libs_dir = env.PioPlatform().get_package_dir("framework-arduinoespressif32-libs")
++if arduino_libs_dir:
++    tinyusb_root = os.path.join(arduino_libs_dir, "esp32s3", "include", "arduino_tinyusb")
++    for candidate in (tinyusb_root, os.path.join(tinyusb_root, "include"), os.path.join(tinyusb_root, "tinyusb", "src")):
++        if os.path.isdir(candidate):
++            include_dirs.add(candidate)
++            print("[dsolution] TinyUSB include root: " + candidate)
++managed_roots = (
++    os.path.join(project_dir, "managed_components"),
++    os.path.join(project_dir, ".pio", "build", pio_env, "managed_components"),
++    framework_dir,
++    arduino_framework_dir or "",
++)
++for search_root in managed_roots:
++    if not os.path.isdir(search_root):
++        continue
++    for directory, _, filenames in os.walk(search_root, followlinks=True):
++        if "tusb.h" in filenames and os.path.isfile(os.path.join(directory, "class/hid/hid.h")):
++            include_dirs.add(directory)
++            print("[dsolution] TinyUSB include root: " + directory)
++            break
++    else:
++        continue
++    break
++source = os.path.join(framework_dir, "components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c")
++if not os.path.isfile(source):
++    raise RuntimeError("Pinned NimBLE source file was not found: " + source)
++if os.path.isfile(source):
++        with open(source, encoding="utf-8") as f:
++            text = f.read()
++        opening = "#if MYNEWT_VAL(BLE_GATTS) || MYNEWT_VAL(BLE_GATTC)\nstatic void\nble_gattc_process_status"
++        closing = "\n#endif\n\n#if MYNEWT_VAL(BLE_GATTC)\n/**\n * Processes the return code that results from an attempt to resume a"
++        if text.count(opening) == 1 and text.count(closing) == 1:
++            text = text.replace(opening, "static void\nble_gattc_process_status", 1)
++            text = text.replace(closing, "\n\n#if MYNEWT_VAL(BLE_GATTC)\n/**\n * Processes the return code that results from an attempt to resume a", 1)
++            with open(source, "w", encoding="utf-8") as f:
++                f.write(text)
++            print("[dsolution] enabled the NimBLE GATT status helper referenced by GATTS")
++        elif "static void\nble_gattc_process_status" not in text:
++            raise RuntimeError("Unexpected NimBLE ble_gattc.c layout: " + source)
++wpa_crypto_dir = os.path.join(framework_dir, "components/wpa_supplicant/esp_supplicant/src/crypto")
++for name in ("crypto_mbedtls.c", "crypto_mbedtls-bignum.c", "crypto_mbedtls-ec.c"):
++    source = os.path.join(wpa_crypto_dir, name)
++    with open(source, encoding="utf-8") as f:
++        text = f.read()
++    wrong_include = '#include "crypto.h"'
++    correct_include = '#include "../../../src/crypto/crypto.h"'
++    if wrong_include in text:
++        text = text.replace(wrong_include, correct_include)
++    elif correct_include not in text:
++        raise RuntimeError("Expected WPA crypto header include in " + source)
++    with open(source, "w", encoding="utf-8") as f:
++        f.write(text)
++env.Append(CPPPATH=sorted(include_dirs))
++print("[dsolution] added %d library include roots" % len(include_dirs))
 diff --git a/boards/dsolution-183-2mic/interface.cpp b/boards/dsolution-183-2mic/interface.cpp
 new file mode 100644
-index 0000000..5252cb2
+index 00000000..5252cb2e
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/interface.cpp
 @@ -0,0 +1,661 @@
@@ -1344,9 +1443,25 @@ index 0000000..5252cb2
 +    esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BTN_SEL, 0); // wake on Boot = LOW
 +    esp_deep_sleep_start();
 +}
+diff --git a/boards/dsolution-183-2mic/libsodium_compat.h b/boards/dsolution-183-2mic/libsodium_compat.h
+new file mode 100644
+index 00000000..4e716afe
+--- /dev/null
++++ b/boards/dsolution-183-2mic/libsodium_compat.h
+@@ -0,0 +1,10 @@
++#ifndef DSOLUTION_LIBSODIUM_COMPAT_H
++#define DSOLUTION_LIBSODIUM_COMPAT_H
++#ifdef __cplusplus
++extern "C" {
++#endif
++void sodium_misuse(void) __attribute__((noreturn));
++#ifdef __cplusplus
++}
++#endif
++#endif
 diff --git a/boards/dsolution-183-2mic/merge_bin.py b/boards/dsolution-183-2mic/merge_bin.py
 new file mode 100644
-index 0000000..372b2f9
+index 00000000..372b2f96
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/merge_bin.py
 @@ -0,0 +1,133 @@
@@ -1485,7 +1600,7 @@ index 0000000..372b2f9
 +env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", merge_bin)
 diff --git a/boards/dsolution-183-2mic/partitions_16Mb_ota.csv b/boards/dsolution-183-2mic/partitions_16Mb_ota.csv
 new file mode 100644
-index 0000000..610fef1
+index 00000000..610fef1b
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/partitions_16Mb_ota.csv
 @@ -0,0 +1,19 @@
@@ -1509,7 +1624,7 @@ index 0000000..610fef1
 +spiffs,   data, spiffs,   0xC10000, 0x3E0000,
 +coredump, data, coredump, 0xFF0000, 0x10000,
 diff --git a/embedded_resources/web_interface/index.css b/embedded_resources/web_interface/index.css
-index bda7b42..0bbd995 100644
+index bda7b42a..0bbd995f 100644
 --- a/embedded_resources/web_interface/index.css
 +++ b/embedded_resources/web_interface/index.css
 @@ -1,584 +1,761 @@
@@ -2788,7 +2903,7 @@ index bda7b42..0bbd995 100644
 +.monitor-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
 +#mon-last { font-size:11px; }
 diff --git a/embedded_resources/web_interface/index.html b/embedded_resources/web_interface/index.html
-index 5290300..ea6e640 100644
+index 5290300b..ea6e640a 100644
 --- a/embedded_resources/web_interface/index.html
 +++ b/embedded_resources/web_interface/index.html
 @@ -1,700 +1,1298 @@
@@ -4726,7 +4841,7 @@ index 5290300..ea6e640 100644
 +</body>
  </html>
 diff --git a/embedded_resources/web_interface/index.js b/embedded_resources/web_interface/index.js
-index fd61602..937407c 100644
+index fd616029..937407cd 100644
 --- a/embedded_resources/web_interface/index.js
 +++ b/embedded_resources/web_interface/index.js
 @@ -6,20 +6,17 @@ const T = {
@@ -9364,7 +9479,7 @@ index fd61602..937407c 100644
 +   }
 + })();
 diff --git a/embedded_resources/web_interface/login.html b/embedded_resources/web_interface/login.html
-index f3947c8..c165f33 100644
+index f3947c88..c165f33b 100644
 --- a/embedded_resources/web_interface/login.html
 +++ b/embedded_resources/web_interface/login.html
 @@ -1,43 +1,50 @@
@@ -9458,7 +9573,7 @@ index f3947c8..c165f33 100644
  </html>
 diff --git a/embedded_resources/web_interface/qr_local.js b/embedded_resources/web_interface/qr_local.js
 new file mode 100644
-index 0000000..212b519
+index 00000000..212b519d
 --- /dev/null
 +++ b/embedded_resources/web_interface/qr_local.js
 @@ -0,0 +1,2310 @@
@@ -11773,7 +11888,7 @@ index 0000000..212b519
 +    return qrcode;
 +}));
 diff --git a/include/DisplayDrivers_User_Setup.h b/include/DisplayDrivers_User_Setup.h
-index f67b633..9dd4164 100644
+index f67b6331..08f4b8b1 100644
 --- a/include/DisplayDrivers_User_Setup.h
 +++ b/include/DisplayDrivers_User_Setup.h
 @@ -26,4 +26,19 @@
@@ -11797,9 +11912,18 @@ index f67b633..9dd4164 100644
 +
  #endif // _BRUCE_DISPLAYDRIVERS_USER_SETUP_H
 diff --git a/include/globals.h b/include/globals.h
-index 180e105..61f922e 100644
+index 180e105e..ad4cc0b8 100644
 --- a/include/globals.h
 +++ b/include/globals.h
+@@ -53,7 +53,7 @@ extern BruceConfig bruceConfig;
+ extern BruceConfigPins bruceConfigPins;
+ extern SerialCli serialCli;
+ extern SerialDevice *serialDevice;
+-extern USBSerial USBserial;
++extern BruceUSBSerial USBserial;
+ extern StartupApp startupApp;
+ 
+ extern char timeStr[16];
 @@ -242,7 +242,14 @@ void inputLockInit();
  void inputLock();
  void inputUnlock();
@@ -11816,19 +11940,19 @@ index 180e105..61f922e 100644
  #ifdef HAS_ENCODER
      // NextPress/PrevPress here are rotary-encoder-derived, not raw mechanical
 diff --git a/include/precompiler_flags.h b/include/precompiler_flags.h
-index 86b5f07..716b826 100644
+index 86b5f072..64a1595b 100644
 --- a/include/precompiler_flags.h
 +++ b/include/precompiler_flags.h
-@@ -3,6 +3,8 @@
+@@ -3,7 +3,9 @@
  /*     This file has the purpose to verify the existence of some default flags      */
  /*                Only PreCompiler code must be set in this file                    */
  
--#include <pins_arduino.h>
 +#if defined(__cplusplus) && __has_include(<pins_arduino.h>)
-+#include <pins_arduino.h>
+ #include <pins_arduino.h>
 +#endif
  
  #ifdef BOARD_HAS_PSRAM
+ #ifndef SERIAL_CMDS_TASK_STACK_SIZE
 @@ -170,6 +172,41 @@
  #define BTN_ALIAS "Sel"
  #endif
@@ -11872,7 +11996,7 @@ index 86b5f07..716b826 100644
  #define DEEPSLEEP_WAKEUP_PIN -1
  #endif
 diff --git a/include/tftLogger.h b/include/tftLogger.h
-index ffb96fe..0ff81d9 100644
+index ffb96fe4..0ff81d97 100644
 --- a/include/tftLogger.h
 +++ b/include/tftLogger.h
 @@ -27,22 +27,25 @@ enum tftFuncs : uint8_t { // DO NOT CHANGE THE ORDER, ADD NEW FUNCTIONS TO THE E
@@ -11956,8 +12080,253 @@ index ffb96fe..0ff81d9 100644
      void drawLine(int32_t x, int32_t y, int32_t x1, int32_t y1, int32_t color);
      void drawRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t color);
      void fillRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t color);
+diff --git a/lib/Bad_Usb_Lib/BleKeyboard.cpp b/lib/Bad_Usb_Lib/BleKeyboard.cpp
+index c4980fa5..cddaa6b3 100644
+--- a/lib/Bad_Usb_Lib/BleKeyboard.cpp
++++ b/lib/Bad_Usb_Lib/BleKeyboard.cpp
+@@ -256,10 +256,10 @@ static bool bleKbNotifyRetry(BLECharacteristic *chr, const uint8_t *value, size_
+     return false;
+ }
+ 
+-void BleKeyboard::sendReport(KeyReport *keys) {
++void BleKeyboard::sendReport(BruceKeyReport *keys) {
+     if (this->isConnected() && this->getSubscribedCount() > 0) {
+-        this->inputKeyboard->setValue((uint8_t *)keys, sizeof(KeyReport));
+-        bleKbNotifyRetry(this->inputKeyboard, (uint8_t *)keys, sizeof(KeyReport));
++        this->inputKeyboard->setValue((uint8_t *)keys, sizeof(BruceKeyReport));
++        bleKbNotifyRetry(this->inputKeyboard, (uint8_t *)keys, sizeof(BruceKeyReport));
+         this->delay_ms(_delay_ms);
+     }
+ }
+diff --git a/lib/Bad_Usb_Lib/BleKeyboard.h b/lib/Bad_Usb_Lib/BleKeyboard.h
+index 55d23b33..8c06f164 100644
+--- a/lib/Bad_Usb_Lib/BleKeyboard.h
++++ b/lib/Bad_Usb_Lib/BleKeyboard.h
+@@ -36,7 +36,7 @@ private:
+     BLEAdvertising *advertising;
+     NimBLEConnInfo *activeConnection = nullptr;
+     NimBLEServer *pServer;
+-    KeyReport _keyReport;
++    BruceKeyReport _keyReport;
+     MediaKeyReport _mediaKeyReport;
+     String deviceName;
+     String deviceManufacturer;
+@@ -63,7 +63,7 @@ public:
+     void begin(const uint8_t *layout, uint16_t showAs);
+     void setLayout(const uint8_t *layout = KeyboardLayout_en_US) { _asciimap = layout; }
+     void end(void) override;
+-    void sendReport(KeyReport *keys);
++    void sendReport(BruceKeyReport *keys);
+     void sendReport(MediaKeyReport *keys);
+     size_t press(uint8_t k) override;
+     size_t press(const MediaKeyReport k);
+diff --git a/lib/Bad_Usb_Lib/USBHIDKeyboard.cpp b/lib/Bad_Usb_Lib/BruceUSBHIDKeyboard.cpp
+similarity index 85%
+rename from lib/Bad_Usb_Lib/USBHIDKeyboard.cpp
+rename to lib/Bad_Usb_Lib/BruceUSBHIDKeyboard.cpp
+index 71117c68..71599f12 100644
+--- a/lib/Bad_Usb_Lib/USBHIDKeyboard.cpp
++++ b/lib/Bad_Usb_Lib/BruceUSBHIDKeyboard.cpp
+@@ -23,7 +23,7 @@
+ 
+ #if CONFIG_TINYUSB_HID_ENABLED
+ 
+-#include "USBHIDKeyboard.h"
++#include "BruceUSBHIDKeyboard.h"
+ 
+ ESP_EVENT_DEFINE_BASE(ARDUINO_USB_HID_KEYBOARD_EVENTS);
+ esp_err_t arduino_usb_event_post(
+@@ -38,13 +38,13 @@ static const uint8_t report_descriptor[] = {
+     TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(HID_REPORT_ID_KEYBOARD))
+ };
+ 
+-USBHIDKeyboard::USBHIDKeyboard()
++BruceUSBHIDKeyboard::BruceUSBHIDKeyboard()
+     : hid(HID_ITF_PROTOCOL_KEYBOARD), _asciimap(KeyboardLayout_en_US), shiftKeyReports(false),
+       _cacheValid(false) {
+     static bool initialized = false;
+     if (!initialized) {
+         initialized = true;
+-        memset(&_keyReport, 0, sizeof(KeyReport));
++        memset(&_keyReport, 0, sizeof(BruceKeyReport));
+         memset(_keySlotMap, 0, sizeof(_keySlotMap));
+         memset(_shiftCache, 0, sizeof(_shiftCache));
+         _buildShiftCache();
+@@ -52,28 +52,28 @@ USBHIDKeyboard::USBHIDKeyboard()
+     }
+ }
+ 
+-uint16_t USBHIDKeyboard::_onGetDescriptor(uint8_t *dst) {
++uint16_t BruceUSBHIDKeyboard::_onGetDescriptor(uint8_t *dst) {
+     memcpy(dst, report_descriptor, sizeof(report_descriptor));
+     return sizeof(report_descriptor);
+ }
+ 
+-void USBHIDKeyboard::begin(const uint8_t *layout) {
++void BruceUSBHIDKeyboard::begin(const uint8_t *layout) {
+     _asciimap = layout;
+     _cacheValid = false; // Invalidate cache when layout changes
+     _buildShiftCache();
+     hid.begin();
+ }
+ 
+-void USBHIDKeyboard::end() {}
++void BruceUSBHIDKeyboard::end() {}
+ 
+-void USBHIDKeyboard::onEvent(esp_event_handler_t callback) {
++void BruceUSBHIDKeyboard::onEvent(esp_event_handler_t callback) {
+     onEvent(ARDUINO_USB_HID_KEYBOARD_ANY_EVENT, callback);
+ }
+-void USBHIDKeyboard::onEvent(arduino_usb_hid_keyboard_event_t event, esp_event_handler_t callback) {
++void BruceUSBHIDKeyboard::onEvent(arduino_usb_hid_keyboard_event_t event, esp_event_handler_t callback) {
+     arduino_usb_event_handler_register_with(ARDUINO_USB_HID_KEYBOARD_EVENTS, event, callback, this);
+ }
+ 
+-void USBHIDKeyboard::_onOutput(uint8_t report_id, const uint8_t *buffer, uint16_t len) {
++void BruceUSBHIDKeyboard::_onOutput(uint8_t report_id, const uint8_t *buffer, uint16_t len) {
+     if (report_id == HID_REPORT_ID_KEYBOARD) {
+         arduino_usb_hid_keyboard_event_data_t p;
+         p.leds = buffer[0];
+@@ -87,7 +87,7 @@ void USBHIDKeyboard::_onOutput(uint8_t report_id, const uint8_t *buffer, uint16_
+     }
+ }
+ 
+-void USBHIDKeyboard::sendReport(KeyReport *keys) {
++void BruceUSBHIDKeyboard::sendReport(BruceKeyReport *keys) {
+     hid_keyboard_report_t report;
+     report.reserved = 0;
+     report.modifier = keys->modifiers;
+@@ -95,9 +95,9 @@ void USBHIDKeyboard::sendReport(KeyReport *keys) {
+     hid.SendReport(HID_REPORT_ID_KEYBOARD, &report, sizeof(report));
+ }
+ 
+-void USBHIDKeyboard::setShiftKeyReports(bool set) { shiftKeyReports = set; }
++void BruceUSBHIDKeyboard::setShiftKeyReports(bool set) { shiftKeyReports = set; }
+ 
+-size_t USBHIDKeyboard::pressRaw(uint8_t k) {
++size_t BruceUSBHIDKeyboard::pressRaw(uint8_t k) {
+     uint8_t i;
+     if (k >= 0xE0 && k < 0xE8) {
+         // it's a modifier key
+@@ -127,7 +127,7 @@ size_t USBHIDKeyboard::pressRaw(uint8_t k) {
+     return 1;
+ }
+ 
+-size_t USBHIDKeyboard::releaseRaw(uint8_t k) {
++size_t BruceUSBHIDKeyboard::releaseRaw(uint8_t k) {
+     uint8_t i;
+     if (k >= 0xE0 && k < 0xE8) {
+         // it's a modifier key
+@@ -150,7 +150,7 @@ size_t USBHIDKeyboard::releaseRaw(uint8_t k) {
+ // to the persistent key report and sends the report.  Because of the way
+ // USB HID works, the host acts like the key remains pressed until we
+ // call release(), releaseAll(), or otherwise clear the report and resend.
+-size_t USBHIDKeyboard::press(uint8_t k) {
++size_t BruceUSBHIDKeyboard::press(uint8_t k) {
+     if (k >= 0x88) { // it's a non-printing key (not a modifier)
+         k = k - 0x88;
+     } else if (k >= 0x80) { // it's a modifier key
+@@ -183,7 +183,7 @@ size_t USBHIDKeyboard::press(uint8_t k) {
+ // release() takes the specified key out of the persistent key report and
+ // sends the report.  This tells the OS the key is no longer pressed and that
+ // it shouldn't be repeated any more.
+-size_t USBHIDKeyboard::release(uint8_t k) {
++size_t BruceUSBHIDKeyboard::release(uint8_t k) {
+     if (k >= 0x88) { // it's a non-printing key (not a modifier)
+         k = k - 0x88;
+     } else if (k >= 0x80) { // it's a modifier key
+@@ -213,13 +213,13 @@ size_t USBHIDKeyboard::release(uint8_t k) {
+     return releaseRaw(k);
+ }
+ 
+-void USBHIDKeyboard::releaseAll(void) {
+-    memset(&_keyReport, 0, sizeof(KeyReport));
++void BruceUSBHIDKeyboard::releaseAll(void) {
++    memset(&_keyReport, 0, sizeof(BruceKeyReport));
+     memset(_keySlotMap, 0, sizeof(_keySlotMap));
+     sendReport(&_keyReport);
+ }
+ 
+-size_t USBHIDKeyboard::write(uint8_t c) {
++size_t BruceUSBHIDKeyboard::write(uint8_t c) {
+     uint8_t p = press(c); // Keydown
+     delay(this->_delay_ms);
+     release(c); // Keyup
+@@ -227,7 +227,7 @@ size_t USBHIDKeyboard::write(uint8_t c) {
+     return p; // just return the result of press() since release() almost always returns 1
+ }
+ 
+-size_t USBHIDKeyboard::write(const uint8_t *buffer, size_t size) {
++size_t BruceUSBHIDKeyboard::write(const uint8_t *buffer, size_t size) {
+     size_t n = 0;
+     while (size--) {
+         if (*buffer != '\r') {
+@@ -242,10 +242,10 @@ size_t USBHIDKeyboard::write(const uint8_t *buffer, size_t size) {
+     return n;
+ }
+ 
+-void USBHIDKeyboard::setDelay(uint32_t ms) { this->_delay_ms = ms; }
++void BruceUSBHIDKeyboard::setDelay(uint32_t ms) { this->_delay_ms = ms; }
+ 
+ // Build cache of shift requirements to avoid looking up each time
+-void USBHIDKeyboard::_buildShiftCache() {
++void BruceUSBHIDKeyboard::_buildShiftCache() {
+     for (uint8_t i = 0; i < 128; i++) {
+         uint8_t mapValue = _asciimap[i];
+         _shiftCache[i] = mapValue;
+diff --git a/lib/Bad_Usb_Lib/USBHIDKeyboard.h b/lib/Bad_Usb_Lib/BruceUSBHIDKeyboard.h
+similarity index 94%
+rename from lib/Bad_Usb_Lib/USBHIDKeyboard.h
+rename to lib/Bad_Usb_Lib/BruceUSBHIDKeyboard.h
+index 04592e7d..b930f1a1 100644
+--- a/lib/Bad_Usb_Lib/USBHIDKeyboard.h
++++ b/lib/Bad_Usb_Lib/BruceUSBHIDKeyboard.h
+@@ -48,10 +48,10 @@ typedef union {
+     uint8_t leds;
+ } arduino_usb_hid_keyboard_event_data_t;
+ 
+-class USBHIDKeyboard : public USBHIDDevice, public HIDInterface {
++class BruceUSBHIDKeyboard : public USBHIDDevice, public HIDInterface {
+ private:
+     USBHID hid;
+-    KeyReport _keyReport;
++    BruceKeyReport _keyReport;
+     const uint8_t *_asciimap;
+     bool shiftKeyReports;
+     uint32_t _delay_ms = 10; // Default delay between keystrokes - actual value loaded from config
+@@ -60,7 +60,7 @@ private:
+     bool _cacheValid;
+ 
+ public:
+-    USBHIDKeyboard();
++    BruceUSBHIDKeyboard();
+     void begin(const uint8_t *layout = KeyboardLayout_en_US);
+     void end(void);
+     size_t write(uint8_t k);
+@@ -73,7 +73,7 @@ public:
+         _cacheValid = false;
+         _buildShiftCache();
+     };
+-    void sendReport(KeyReport *keys);
++    void sendReport(BruceKeyReport *keys);
+     void setShiftKeyReports(bool set);
+ 
+     // raw functions work with TinyUSB's HID_KEY_* macros
+diff --git a/lib/Bad_Usb_Lib/keys.h b/lib/Bad_Usb_Lib/keys.h
+index 8517cfe3..595a14e7 100644
+--- a/lib/Bad_Usb_Lib/keys.h
++++ b/lib/Bad_Usb_Lib/keys.h
+@@ -102,7 +102,7 @@ typedef struct {
+     uint8_t modifiers;
+     uint8_t reserved;
+     uint8_t keys[6];
+-} KeyReport;
++} BruceKeyReport;
+ 
+ typedef uint8_t MediaKeyReport[2];
+ 
 diff --git a/platformio.ini b/platformio.ini
-index d8ec5e0..d1c5953 100644
+index d8ec5e0b..d1c5953f 100644
 --- a/platformio.ini
 +++ b/platformio.ini
 @@ -20,6 +20,7 @@ default_envs =
@@ -11968,8 +12337,37 @@ index d8ec5e0..d1c5953 100644
  	; elecrow-24B
  	; elecrow-28B
  	; elecrow-35B
+diff --git a/src/core/USBSerial/USBSerial.h b/src/core/USBSerial/USBSerial.h
+index 81083aa3..921d2e89 100644
+--- a/src/core/USBSerial/USBSerial.h
++++ b/src/core/USBSerial/USBSerial.h
+@@ -2,9 +2,12 @@
+ #define BRUCE_USBSERIAL_H
+ 
+ #include "SerialDevice.h"
++#if ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE
++#include <USBCDC.h>
++#endif
+ #include <Arduino.h>
+ 
+-class USBSerial : public SerialDevice {
++class BruceUSBSerial : public SerialDevice {
+ public:
+     size_t println(const String &s) override { return out->println(s); }
+     size_t print(const String &s) override { return out->print(s); }
+@@ -21,8 +24,8 @@ public:
+     int read() override { return out->read(); }
+     void setSerialOutput(Stream *in) { out = in; }
+     Stream *getSerialOutput() { return out; }
+-    USBSerial(Stream *in = &Serial) { out = in; }
+-    ~USBSerial() override = default;
++    BruceUSBSerial(Stream *in = &Serial) { out = in; }
++    ~BruceUSBSerial() override = default;
+ 
+ private:
+     Stream *out;
 diff --git a/src/core/config.cpp b/src/core/config.cpp
-index e7ceca1..34901b8 100644
+index e7ceca14..34901b80 100644
 --- a/src/core/config.cpp
 +++ b/src/core/config.cpp
 @@ -2,6 +2,22 @@
@@ -12547,7 +12945,7 @@ index e7ceca1..34901b8 100644
      return true;
  }
 diff --git a/src/core/config.h b/src/core/config.h
-index 72d69eb..51c69b4 100644
+index 72d69eba..51c69b45 100644
 --- a/src/core/config.h
 +++ b/src/core/config.h
 @@ -17,12 +17,77 @@
@@ -12765,7 +13163,7 @@ index 72d69eb..51c69b4 100644
      bool isValidWebUISession(const String &token);
  };
 diff --git a/src/core/display.cpp b/src/core/display.cpp
-index d3fe50a..8263573 100644
+index d3fe50ac..8263573d 100644
 --- a/src/core/display.cpp
 +++ b/src/core/display.cpp
 @@ -1,8 +1,11 @@
@@ -13312,7 +13710,7 @@ index d3fe50a..8263573 100644
  
      int iconCount = 0;
 diff --git a/src/core/display.h b/src/core/display.h
-index 0345168..709f003 100644
+index 0345168b..709f003c 100644
 --- a/src/core/display.h
 +++ b/src/core/display.h
 @@ -7,6 +7,7 @@
@@ -13351,7 +13749,7 @@ index 0345168..709f003 100644
  void printTitle(const String &title);
 diff --git a/src/core/dsolution_ux.cpp b/src/core/dsolution_ux.cpp
 new file mode 100644
-index 0000000..b49f5b4
+index 00000000..b49f5b4a
 --- /dev/null
 +++ b/src/core/dsolution_ux.cpp
 @@ -0,0 +1,269 @@
@@ -13626,7 +14024,7 @@ index 0000000..b49f5b4
 +#endif
 diff --git a/src/core/dsolution_ux.h b/src/core/dsolution_ux.h
 new file mode 100644
-index 0000000..c56d7ae
+index 00000000..c56d7aef
 --- /dev/null
 +++ b/src/core/dsolution_ux.h
 @@ -0,0 +1,24 @@
@@ -13656,7 +14054,7 @@ index 0000000..c56d7ae
 +#endif
 diff --git a/src/core/feature_guide.cpp b/src/core/feature_guide.cpp
 new file mode 100644
-index 0000000..563f781
+index 00000000..563f7811
 --- /dev/null
 +++ b/src/core/feature_guide.cpp
 @@ -0,0 +1,1159 @@
@@ -14821,7 +15219,7 @@ index 0000000..563f781
 +}
 diff --git a/src/core/feature_guide.h b/src/core/feature_guide.h
 new file mode 100644
-index 0000000..e9a47f7
+index 00000000..e9a47f79
 --- /dev/null
 +++ b/src/core/feature_guide.h
 @@ -0,0 +1,13 @@
@@ -14839,7 +15237,7 @@ index 0000000..e9a47f7
 +
 +#endif
 diff --git a/src/core/main_menu.cpp b/src/core/main_menu.cpp
-index 7420b9e..81774cb 100644
+index 7420b9e8..81774cb4 100644
 --- a/src/core/main_menu.cpp
 +++ b/src/core/main_menu.cpp
 @@ -1,12 +1,17 @@
@@ -15112,7 +15510,7 @@ index 7420b9e..81774cb 100644
      int thumbH = max(6, trackH * _grid.visibleRows / _grid.rows);
      int thumbY = trackY + (trackH - thumbH) * _gridScroll / (_grid.rows - _grid.visibleRows);
 diff --git a/src/core/main_menu.h b/src/core/main_menu.h
-index e8ba931..18327ac 100644
+index e8ba9314..18327ac7 100644
 --- a/src/core/main_menu.h
 +++ b/src/core/main_menu.h
 @@ -4,22 +4,29 @@
@@ -15206,7 +15604,7 @@ index e8ba931..18327ac 100644
      int _totalItems = 0;
 diff --git a/src/core/menu_items/BadUsbMenu.cpp b/src/core/menu_items/BadUsbMenu.cpp
 new file mode 100644
-index 0000000..af35283
+index 00000000..af352837
 --- /dev/null
 +++ b/src/core/menu_items/BadUsbMenu.cpp
 @@ -0,0 +1,57 @@
@@ -15269,7 +15667,7 @@ index 0000000..af35283
 +}
 diff --git a/src/core/menu_items/BadUsbMenu.h b/src/core/menu_items/BadUsbMenu.h
 new file mode 100644
-index 0000000..83c7f4b
+index 00000000..83c7f4bc
 --- /dev/null
 +++ b/src/core/menu_items/BadUsbMenu.h
 @@ -0,0 +1,19 @@
@@ -15293,7 +15691,7 @@ index 0000000..83c7f4b
 +
 +#endif
 diff --git a/src/core/menu_items/BleMenu.cpp b/src/core/menu_items/BleMenu.cpp
-index ed144ba..437c14c 100644
+index ed144ba6..437c14c5 100644
 --- a/src/core/menu_items/BleMenu.cpp
 +++ b/src/core/menu_items/BleMenu.cpp
 @@ -3,12 +3,14 @@
@@ -15357,7 +15755,7 @@ index ed144ba..437c14c 100644
  
      loopOptions(options, MENU_TYPE_SUBMENU, "Bluetooth", 0, false);
 diff --git a/src/core/menu_items/ConfigMenu.cpp b/src/core/menu_items/ConfigMenu.cpp
-index 6e44fd4..4a29496 100644
+index 6e44fd4d..4a294969 100644
 --- a/src/core/menu_items/ConfigMenu.cpp
 +++ b/src/core/menu_items/ConfigMenu.cpp
 @@ -1,4 +1,6 @@
@@ -15591,7 +15989,7 @@ index 6e44fd4..4a29496 100644
              //{"Serial use USB",  [this]() { switchToUSBSerial(); }                       },
              //{"Serial use UART", [this]() { switchToUARTSerial(); }                      },
 diff --git a/src/core/menu_items/ConfigMenu.h b/src/core/menu_items/ConfigMenu.h
-index 1854faa..dbbb659 100644
+index 1854faa7..dbbb659d 100644
 --- a/src/core/menu_items/ConfigMenu.h
 +++ b/src/core/menu_items/ConfigMenu.h
 @@ -15,6 +15,7 @@ public:
@@ -15603,7 +16001,7 @@ index 1854faa..dbbb659 100644
      void audioMenu(void);
      void systemMenu(void);
 diff --git a/src/core/menu_items/FileMenu.cpp b/src/core/menu_items/FileMenu.cpp
-index 443e395..00572e1 100644
+index 443e395c..00572e16 100644
 --- a/src/core/menu_items/FileMenu.cpp
 +++ b/src/core/menu_items/FileMenu.cpp
 @@ -3,6 +3,7 @@
@@ -15651,7 +16049,7 @@ index 443e395..00572e1 100644
  
 diff --git a/src/core/menu_items/MenuGroups.h b/src/core/menu_items/MenuGroups.h
 new file mode 100644
-index 0000000..b5b5ff4
+index 00000000..b5b5ff4a
 --- /dev/null
 +++ b/src/core/menu_items/MenuGroups.h
 @@ -0,0 +1,36 @@
@@ -15692,7 +16090,7 @@ index 0000000..b5b5ff4
 +
 +} // namespace menu_groups
 diff --git a/src/core/menu_items/OthersMenu.cpp b/src/core/menu_items/OthersMenu.cpp
-index 40f9956..ede4495 100644
+index 40f99560..ede44951 100644
 --- a/src/core/menu_items/OthersMenu.cpp
 +++ b/src/core/menu_items/OthersMenu.cpp
 @@ -1,16 +1,18 @@
@@ -15785,7 +16183,7 @@ index 40f9956..ede4495 100644
      clearIconArea();
 diff --git a/src/core/menu_items/QuickMenu.cpp b/src/core/menu_items/QuickMenu.cpp
 new file mode 100644
-index 0000000..f42af79
+index 00000000..f42af790
 --- /dev/null
 +++ b/src/core/menu_items/QuickMenu.cpp
 @@ -0,0 +1,81 @@
@@ -15872,7 +16270,7 @@ index 0000000..f42af79
 +#endif
 diff --git a/src/core/menu_items/QuickMenu.h b/src/core/menu_items/QuickMenu.h
 new file mode 100644
-index 0000000..d4117a2
+index 00000000..d4117a2c
 --- /dev/null
 +++ b/src/core/menu_items/QuickMenu.h
 @@ -0,0 +1,12 @@
@@ -15890,7 +16288,7 @@ index 0000000..d4117a2
 +#endif
 diff --git a/src/core/menu_items/StudioMenu.cpp b/src/core/menu_items/StudioMenu.cpp
 new file mode 100644
-index 0000000..8ce95c2
+index 00000000..8ce95c20
 --- /dev/null
 +++ b/src/core/menu_items/StudioMenu.cpp
 @@ -0,0 +1,80 @@
@@ -15976,7 +16374,7 @@ index 0000000..8ce95c2
 +}
 diff --git a/src/core/menu_items/StudioMenu.h b/src/core/menu_items/StudioMenu.h
 new file mode 100644
-index 0000000..0fb739c
+index 00000000..0fb739c1
 --- /dev/null
 +++ b/src/core/menu_items/StudioMenu.h
 @@ -0,0 +1,20 @@
@@ -16001,7 +16399,7 @@ index 0000000..0fb739c
 +
 +#endif
 diff --git a/src/core/menu_items/WifiMenu.cpp b/src/core/menu_items/WifiMenu.cpp
-index 2e6512c..a0e8de8 100644
+index 2e6512c1..a0e8de83 100644
 --- a/src/core/menu_items/WifiMenu.cpp
 +++ b/src/core/menu_items/WifiMenu.cpp
 @@ -16,149 +16,283 @@
@@ -16422,7 +16820,7 @@ index 2e6512c..a0e8de8 100644
      );
  }
 diff --git a/src/core/menu_items/WifiMenu.h b/src/core/menu_items/WifiMenu.h
-index 9dee9d7..543660f 100644
+index 9dee9d7b..543660fd 100644
 --- a/src/core/menu_items/WifiMenu.h
 +++ b/src/core/menu_items/WifiMenu.h
 @@ -13,7 +13,16 @@ public:
@@ -16444,7 +16842,7 @@ index 9dee9d7..543660f 100644
  
  #endif
 diff --git a/src/core/mykeyboard.cpp b/src/core/mykeyboard.cpp
-index 1b3c43c..e59dea1 100644
+index 1b3c43c2..e59dea12 100644
 --- a/src/core/mykeyboard.cpp
 +++ b/src/core/mykeyboard.cpp
 @@ -1,9 +1,11 @@
@@ -16502,7 +16900,7 @@ index 1b3c43c..e59dea1 100644
                  /* Down Btn to move in X axis (to the right) */
                  if (check(NextPress)) {
 diff --git a/src/core/powerSave.cpp b/src/core/powerSave.cpp
-index 718e3bf..e67b94b 100644
+index 718e3bfe..e67b94bb 100644
 --- a/src/core/powerSave.cpp
 +++ b/src/core/powerSave.cpp
 @@ -1,43 +1,103 @@
@@ -16643,7 +17041,7 @@ index 718e3bf..e67b94b 100644
 +    delay(120);
  }
 diff --git a/src/core/powerSave.h b/src/core/powerSave.h
-index 5bb1c61..e3324ac 100644
+index 5bb1c613..e3324ac4 100644
 --- a/src/core/powerSave.h
 +++ b/src/core/powerSave.h
 @@ -1,3 +1,6 @@
@@ -16664,7 +17062,7 @@ index 5bb1c61..e3324ac 100644
 +
 +#endif
 diff --git a/src/core/radio_mem.h b/src/core/radio_mem.h
-index 0d88860..4daad61 100644
+index 0d88860f..4daad610 100644
 --- a/src/core/radio_mem.h
 +++ b/src/core/radio_mem.h
 @@ -15,11 +15,17 @@
@@ -16806,7 +17204,7 @@ index 0d88860..4daad61 100644
  }
  
 diff --git a/src/core/sd_functions.cpp b/src/core/sd_functions.cpp
-index 054b629..9945434 100644
+index 054b6298..99454343 100644
 --- a/src/core/sd_functions.cpp
 +++ b/src/core/sd_functions.cpp
 @@ -3,16 +3,20 @@
@@ -16868,7 +17266,7 @@ index 054b629..9945434 100644
                  options.insert(options.begin(), {"JS Script Run", [&]() {
 diff --git a/src/core/seclab_util.cpp b/src/core/seclab_util.cpp
 new file mode 100644
-index 0000000..7f743fe
+index 00000000..7f743fe8
 --- /dev/null
 +++ b/src/core/seclab_util.cpp
 @@ -0,0 +1,123 @@
@@ -16997,7 +17395,7 @@ index 0000000..7f743fe
 +}
 diff --git a/src/core/seclab_util.h b/src/core/seclab_util.h
 new file mode 100644
-index 0000000..13a9f7a
+index 00000000..13a9f7a9
 --- /dev/null
 +++ b/src/core/seclab_util.h
 @@ -0,0 +1,26 @@
@@ -17028,7 +17426,7 @@ index 0000000..13a9f7a
 +
 +#endif
 diff --git a/src/core/serial_commands/cli.cpp b/src/core/serial_commands/cli.cpp
-index 1fd4750..35880ab 100644
+index 1fd47501..35880ab5 100644
 --- a/src/core/serial_commands/cli.cpp
 +++ b/src/core/serial_commands/cli.cpp
 @@ -4,18 +4,21 @@
@@ -17079,7 +17477,7 @@ index 1fd4750..35880ab 100644
  #endif
  
 diff --git a/src/core/serial_commands/power_commands.cpp b/src/core/serial_commands/power_commands.cpp
-index 49138d4..0bea13f 100644
+index 49138d4a..0bea13fb 100644
 --- a/src/core/serial_commands/power_commands.cpp
 +++ b/src/core/serial_commands/power_commands.cpp
 @@ -1,5 +1,6 @@
@@ -17118,7 +17516,7 @@ index 49138d4..0bea13f 100644
  }
 diff --git a/src/core/serial_commands/seclab_commands.cpp b/src/core/serial_commands/seclab_commands.cpp
 new file mode 100644
-index 0000000..de37131
+index 00000000..de37131f
 --- /dev/null
 +++ b/src/core/serial_commands/seclab_commands.cpp
 @@ -0,0 +1,504 @@
@@ -17628,7 +18026,7 @@ index 0000000..de37131
 +}
 diff --git a/src/core/serial_commands/seclab_commands.h b/src/core/serial_commands/seclab_commands.h
 new file mode 100644
-index 0000000..40f54b0
+index 00000000..40f54b01
 --- /dev/null
 +++ b/src/core/serial_commands/seclab_commands.h
 @@ -0,0 +1,8 @@
@@ -17641,7 +18039,7 @@ index 0000000..40f54b0
 +
 +#endif
 diff --git a/src/core/serial_commands/settings_commands.cpp b/src/core/serial_commands/settings_commands.cpp
-index 9c26f28..38fc0ae 100644
+index 9c26f281..38fc0aeb 100644
 --- a/src/core/serial_commands/settings_commands.cpp
 +++ b/src/core/serial_commands/settings_commands.cpp
 @@ -62,10 +62,13 @@ uint32_t settingsCallback(cmd *c) {
@@ -17659,7 +18057,7 @@ index 9c26f28..38fc0ae 100644
          bruceConfig.setWebUICreds(
              setting_value.substring(0, setting_value.indexOf(",")),
 diff --git a/src/core/serial_commands/util_commands.cpp b/src/core/serial_commands/util_commands.cpp
-index af3650f..669ce42 100644
+index af3650f3..669ce423 100644
 --- a/src/core/serial_commands/util_commands.cpp
 +++ b/src/core/serial_commands/util_commands.cpp
 @@ -7,6 +7,7 @@
@@ -17690,7 +18088,7 @@ index af3650f..669ce42 100644
          serialDevice->println(
              TFT_WIDTH + String("x") + TFT_HEIGHT + String("x") + bruceConfigPins.rotation
 diff --git a/src/core/serial_commands/wifi_commands.cpp b/src/core/serial_commands/wifi_commands.cpp
-index 95c54ce..7e3efce 100644
+index 95c54ced..7e3efce7 100644
 --- a/src/core/serial_commands/wifi_commands.cpp
 +++ b/src/core/serial_commands/wifi_commands.cpp
 @@ -5,6 +5,9 @@
@@ -17761,7 +18159,7 @@ index 95c54ce..7e3efce 100644
      // Command responderCmd = cli->addCommand("responder", responderCallback); TODO
  }
 diff --git a/src/core/serialcmds.cpp b/src/core/serialcmds.cpp
-index 908c2c3..1675e1e 100644
+index 908c2c31..1675e1ef 100644
 --- a/src/core/serialcmds.cpp
 +++ b/src/core/serialcmds.cpp
 @@ -9,8 +9,77 @@ QueueHandle_t cmdQueue = nullptr;
@@ -17921,7 +18319,7 @@ index 908c2c3..1675e1e 100644
  
      xTaskCreatePinnedToCore(
 diff --git a/src/core/serialcmds.h b/src/core/serialcmds.h
-index fbef2fe..46c3d25 100644
+index fbef2fe2..46c3d25b 100644
 --- a/src/core/serialcmds.h
 +++ b/src/core/serialcmds.h
 @@ -8,4 +8,5 @@ extern TaskHandle_t serialcmdsTaskHandle;
@@ -17931,7 +18329,7 @@ index fbef2fe..46c3d25 100644
 +bool parseSerialCommandCapture(const String &command, String &output, uint32_t timeoutMs = 1500);
  #endif
 diff --git a/src/core/settings.cpp b/src/core/settings.cpp
-index df8bbcb..08dd98a 100644
+index df8bbcb6..08dd98ad 100644
 --- a/src/core/settings.cpp
 +++ b/src/core/settings.cpp
 @@ -8,13 +8,17 @@
@@ -18142,7 +18540,7 @@ index df8bbcb..08dd98a 100644
               bruceConfig.ledBright = 50;
               bruceConfig.ledColor = 0x960064;
 diff --git a/src/core/settings.h b/src/core/settings.h
-index eed52ee..063a2f7 100644
+index eed52ee9..063a2f70 100644
 --- a/src/core/settings.h
 +++ b/src/core/settings.h
 @@ -60,6 +60,7 @@ void setEvilPasswordMode();
@@ -18173,7 +18571,7 @@ index eed52ee..063a2f7 100644
  
  void runClockLoop(bool showMenuHint = false);
 diff --git a/src/core/settingsColor.h b/src/core/settingsColor.h
-index 035a816..bad7141 100644
+index 035a8164..bad7141a 100644
 --- a/src/core/settingsColor.h
 +++ b/src/core/settingsColor.h
 @@ -57,6 +57,14 @@ struct ColorEntry {
@@ -18192,7 +18590,7 @@ index 035a816..bad7141 100644
      {"White",         UI_COLOR_WHITE_PRI,         UI_COLOR_WHITE_SEC,         UI_COLOR_WHITE_BG        },
      {"Dark Gray",     UI_COLOR_DARK_GRAY_PRI,     UI_COLOR_DARK_GRAY_SEC,     UI_COLOR_DARK_GRAY_BG    },
 diff --git a/src/core/startup_app.cpp b/src/core/startup_app.cpp
-index 4663a0d..7e647cc 100644
+index 4663a0d5..7e647cc0 100644
 --- a/src/core/startup_app.cpp
 +++ b/src/core/startup_app.cpp
 @@ -13,14 +13,16 @@
@@ -18240,7 +18638,7 @@ index 4663a0d..7e647cc 100644
      _startupApps["JS Interpreter"] = []() {
 diff --git a/src/core/tftLogger/legacy_text_packet.h b/src/core/tftLogger/legacy_text_packet.h
 new file mode 100644
-index 0000000..147cd1f
+index 00000000..147cd1fe
 --- /dev/null
 +++ b/src/core/tftLogger/legacy_text_packet.h
 @@ -0,0 +1,16 @@
@@ -18261,7 +18659,7 @@ index 0000000..147cd1f
 +    return size - 1;
 +}
 diff --git a/src/core/tftLogger/tftLogger.cpp b/src/core/tftLogger/tftLogger.cpp
-index 85b9dbe..43b4040 100644
+index 85b9dbe9..43b40406 100644
 --- a/src/core/tftLogger/tftLogger.cpp
 +++ b/src/core/tftLogger/tftLogger.cpp
 @@ -2,6 +2,10 @@
@@ -18679,7 +19077,7 @@ index 85b9dbe..43b4040 100644
      uint8_t pos = 0;
      logWriteHeader(buffer, pos, PRINT);
 diff --git a/src/core/theme.cpp b/src/core/theme.cpp
-index c32e864..0ba5698 100644
+index c32e8644..0ba5698f 100644
 --- a/src/core/theme.cpp
 +++ b/src/core/theme.cpp
 @@ -140,6 +140,12 @@ bool BruceTheme::validateImgFile(FS *fs, String filepath) {
@@ -18696,7 +19094,7 @@ index c32e864..0ba5698 100644
      bgColor = background == nullptr ? 0x0 : *background;
  }
 diff --git a/src/core/theme.h b/src/core/theme.h
-index 1e7c94e..8c58e95 100644
+index 1e7c94ef..8c58e95f 100644
 --- a/src/core/theme.h
 +++ b/src/core/theme.h
 @@ -3,8 +3,12 @@
@@ -18726,7 +19124,7 @@ index 1e7c94e..8c58e95 100644
      // UI Color
 diff --git a/src/core/ui_sound_wav.h b/src/core/ui_sound_wav.h
 new file mode 100644
-index 0000000..7aa98f0
+index 00000000..7aa98f0f
 --- /dev/null
 +++ b/src/core/ui_sound_wav.h
 @@ -0,0 +1,21 @@
@@ -18752,7 +19150,7 @@ index 0000000..7aa98f0
 +    return true;
 +}
 diff --git a/src/core/utils.cpp b/src/core/utils.cpp
-index aacdf98..e66d077 100644
+index aacdf98b..e66d0771 100644
 --- a/src/core/utils.cpp
 +++ b/src/core/utils.cpp
 @@ -1,8 +1,17 @@
@@ -18869,7 +19267,7 @@ index aacdf98..e66d077 100644
 +    esp_restart();
 +}
 diff --git a/src/core/utils.h b/src/core/utils.h
-index 043a5d2..1f05180 100644
+index 043a5d2d..1f05180b 100644
 --- a/src/core/utils.h
 +++ b/src/core/utils.h
 @@ -5,6 +5,12 @@
@@ -18893,7 +19291,7 @@ index 043a5d2..1f05180 100644
  #endif
 diff --git a/src/core/virtual_msc.cpp b/src/core/virtual_msc.cpp
 new file mode 100644
-index 0000000..713fb99
+index 00000000..0492449f
 --- /dev/null
 +++ b/src/core/virtual_msc.cpp
 @@ -0,0 +1,1035 @@
@@ -18911,7 +19309,7 @@ index 0000000..713fb99
 +#include <USB.h>
 +#include <USBMSC.h>
 +#ifdef USB_as_HID
-+#include <USBHIDKeyboard.h>
++#include <BruceUSBHIDKeyboard.h>
 +#endif
 +#include <algorithm>
 +#include <cstring>
@@ -18952,7 +19350,7 @@ index 0000000..713fb99
 +static USBMSC s_msc;
 +static bool s_mscInited = false;
 +#ifdef USB_as_HID
-+static USBHIDKeyboard s_vmscKbd;
++static BruceUSBHIDKeyboard s_vmscKbd;
 +static bool s_vmscKbdBegan = false;
 +#endif
 +static SemaphoreHandle_t s_diskMux = nullptr;
@@ -19482,7 +19880,7 @@ index 0000000..713fb99
 +} // namespace
 +
 +#ifdef USB_as_HID
-+USBHIDKeyboard *virtualMscKeyboard() { return &s_vmscKbd; }
++BruceUSBHIDKeyboard *virtualMscKeyboard() { return &s_vmscKbd; }
 +#endif
 +
 +bool virtualMscEnsureVaultDir() {
@@ -19934,7 +20332,7 @@ index 0000000..713fb99
 +#endif
 diff --git a/src/core/virtual_msc.h b/src/core/virtual_msc.h
 new file mode 100644
-index 0000000..a28c8b5
+index 00000000..b6c4cb43
 --- /dev/null
 +++ b/src/core/virtual_msc.h
 @@ -0,0 +1,20 @@
@@ -19944,11 +20342,11 @@ index 0000000..a28c8b5
 +#include <Arduino.h>
 +
 +#if defined(SOC_USB_OTG_SUPPORTED) && defined(USB_as_HID) && !defined(LITE_VERSION)
-+#include <USBHIDKeyboard.h>
++#include <BruceUSBHIDKeyboard.h>
 +// Bruce ships one shared USB HID keyboard (static in virtual_msc.cpp). Other
 +// USB tools (LED Link, Smart BadUSB) attach to it instead of constructing a
-+// second instance: USBHIDKeyboard registers its HID descriptor only once.
-+USBHIDKeyboard *virtualMscKeyboard();
++// second instance: BruceUSBHIDKeyboard registers its HID descriptor only once.
++BruceUSBHIDKeyboard *virtualMscKeyboard();
 +#endif
 +
 +void virtual_msc_setup(bool startWithCompositeBadUsb = false);
@@ -19959,7 +20357,7 @@ index 0000000..a28c8b5
 +
 +#endif
 diff --git a/src/core/wifi/webInterface.cpp b/src/core/wifi/webInterface.cpp
-index a8679bd..2985fd3 100644
+index a8679bd6..3175c6f1 100644
 --- a/src/core/wifi/webInterface.cpp
 +++ b/src/core/wifi/webInterface.cpp
 @@ -1,19 +1,54 @@
@@ -20017,7 +20415,7 @@ index a8679bd..2985fd3 100644
  #include <globals.h>
  
  File uploadFile;
-@@ -22,12 +56,801 @@ FS _webFS = LittleFS;
+@@ -22,12 +57,801 @@ FS _webFS = LittleFS;
  const int default_webserverporthttp = 80;
  
  // WiFi as an Access Point
@@ -20821,7 +21219,7 @@ index a8679bd..2985fd3 100644
  
  // Generate random token
  String generateToken(int length = 24) {
-@@ -42,36 +865,73 @@ String generateToken(int length = 24) {
+@@ -42,36 +866,73 @@ String generateToken(int length = 24) {
  **  Turn off the WebUI
  **********************************************************************/
  void stopWebUi() {
@@ -20910,7 +21308,7 @@ index a8679bd..2985fd3 100644
  
      // Disconnect WiFi AP mode if it's the WebUI's AP
      // Check if we're in AP or APSTA mode (used by WebUI)
-@@ -82,30 +942,41 @@ void cleanlyStopWebUiForWiFiFeature() {
+@@ -82,30 +943,41 @@ void cleanlyStopWebUiForWiFiFeature() {
          vTaskDelay(pdMS_TO_TICKS(250));
      }
  
@@ -20969,7 +21367,7 @@ index a8679bd..2985fd3 100644
  }
  
  /**********************************************************************
-@@ -127,6 +998,7 @@ String humanReadableSize(uint64_t bytes) {
+@@ -127,6 +999,7 @@ String humanReadableSize(uint64_t bytes) {
  String listFiles(FS &fs, const String &folder) {
      // log_i("Listfiles Start");
      String returnText = "pa:" + folder + ":0\n";
@@ -20977,7 +21375,7 @@ index a8679bd..2985fd3 100644
      // Serial.println("Listing files stored on SD");
  
      _webFS = fs;
-@@ -168,19 +1040,26 @@ String listFiles(FS &fs, const String &folder) {
+@@ -168,19 +1041,26 @@ String listFiles(FS &fs, const String &folder) {
  ** used by server->on functions to discern whether a user has the correct
  ** httpapitoken OR is authenticated by username and password
  **********************************************************************/
@@ -21016,7 +21414,7 @@ index a8679bd..2985fd3 100644
      if (onFailureReturnLoginPage) {
          serveWebUIFile(request, "login.html", "text/html", true, login_html, login_html_size);
      } else {
-@@ -220,49 +1099,68 @@ void createDirRecursive(const String &path, FS fs) {
+@@ -220,49 +1100,68 @@ void createDirRecursive(const String &path, FS fs) {
  **  Function: handleUpload
  ** handles uploads to the filserver
  **********************************************************************/
@@ -21124,7 +21522,7 @@ index a8679bd..2985fd3 100644
      }
  }
  
-@@ -272,43 +1170,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
+@@ -272,43 +1171,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
  **  Function: drawWebUiScreen
  **  Draw information on screen of WebUI.
  **********************************************************************/
@@ -21347,7 +21745,7 @@ index a8679bd..2985fd3 100644
  
  #if defined(HAS_TOUCH)
      TouchFooter();
-@@ -348,11 +1399,29 @@ void serveWebUIFile(
+@@ -348,11 +1400,29 @@ void serveWebUIFile(
  ) {
      AsyncWebServerResponse *response = nullptr;
      FS *fs = NULL;
@@ -21381,7 +21779,7 @@ index a8679bd..2985fd3 100644
      if (fs) {
          response = request->beginResponse(*fs, "/BruceWebUI/" + filename, contentType);
      } else {
-@@ -361,6 +1430,7 @@ void serveWebUIFile(
+@@ -361,6 +1431,7 @@ void serveWebUIFile(
                           ";--sec-color:" + color565ToWebHex(bruceConfig.secColor) +
                           ";--background:" + color565ToWebHex(bruceConfig.bgColor) + ";}";
              AsyncWebServerResponse *themeResponse = request->beginResponse(200, "text/css", css);
@@ -21389,7 +21787,7 @@ index a8679bd..2985fd3 100644
              request->send(themeResponse);
              return;
          }
-@@ -369,6 +1439,7 @@ void serveWebUIFile(
+@@ -369,6 +1440,7 @@ void serveWebUIFile(
              if (!response->addHeader("Content-Encoding", "gzip")) log_e("Failed to add gzip header");
          }
      }
@@ -21397,7 +21795,7 @@ index a8679bd..2985fd3 100644
      request->send(response);
  }
  
-@@ -379,11 +1450,12 @@ void serveWebUIFile(
+@@ -379,11 +1451,12 @@ void serveWebUIFile(
  static bool startMdnsResponder() {
      RAM_LOG("before MDNS");
  
@@ -21412,7 +21810,7 @@ index a8679bd..2985fd3 100644
  
      RAM_LOG("after MDNS");
      return true;
-@@ -417,7 +1489,14 @@ void configureWebServer() {
+@@ -417,7 +1490,14 @@ void configureWebServer() {
                  response->addHeader("Location", "/");
                  response->addHeader("Set-Cookie", "BRUCESESSION=" + token + "; Path=/; HttpOnly");
                  request->send(response);
@@ -21428,7 +21826,7 @@ index a8679bd..2985fd3 100644
                  return;
              }
          }
-@@ -437,7 +1516,8 @@ void configureWebServer() {
+@@ -437,7 +1517,8 @@ void configureWebServer() {
                  int end = c.indexOf(';', start);
                  if (end == -1) end = c.length();
                  String token = c.substring(start, end);
@@ -21438,7 +21836,7 @@ index a8679bd..2985fd3 100644
              }
          }
          AsyncWebServerResponse *response = request->beginResponse(302);
-@@ -456,156 +1536,1647 @@ void configureWebServer() {
+@@ -456,156 +1537,1647 @@ void configureWebServer() {
      server->on("/index.js", HTTP_GET, [](AsyncWebServerRequest *request) {
          serveWebUIFile(request, "index.js", "text/javascript", true, index_js, index_js_size);
      });
@@ -23209,7 +23607,7 @@ index a8679bd..2985fd3 100644
                      fs = &SD;
                  } else fs = &LittleFS;
  
-@@ -632,6 +3198,11 @@ void configureWebServer() {
+@@ -632,6 +3204,11 @@ void configureWebServer() {
                  } else {
                      if (strcmp(fileAction.c_str(), "download") == 0) {
                          request->send(*fs, fileName, "application/octet-stream", true);
@@ -23221,7 +23619,7 @@ index a8679bd..2985fd3 100644
                      } else if (strcmp(fileAction.c_str(), "image") == 0) {
                          String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
                          // https://www.iana.org/assignments/media-types/media-types.xhtml#image
-@@ -700,7 +3271,7 @@ void configureWebServer() {
+@@ -700,7 +3277,7 @@ void configureWebServer() {
  
                  File editFile = fs->open(fileName, FILE_WRITE);
                  if (editFile) {
@@ -23230,7 +23628,7 @@ index a8679bd..2985fd3 100644
                          request->send(200, "text/plain", "File edited: " + fileName);
                      } else {
                          request->send(500, "text/plain", "Failed to write to file: " + fileName);
-@@ -720,7 +3291,13 @@ void configureWebServer() {
+@@ -720,7 +3297,13 @@ void configureWebServer() {
      server->on(
          "/upload",
          HTTP_POST,
@@ -23245,7 +23643,7 @@ index a8679bd..2985fd3 100644
          handleUpload
      );
  
-@@ -730,13 +3307,436 @@ void configureWebServer() {
+@@ -730,13 +3313,436 @@ void configureWebServer() {
              if (request->hasArg("usr") && request->hasArg("pwd")) {
                  const char *usr = request->arg("usr").c_str();
                  const char *pwd = request->arg("pwd").c_str();
@@ -23686,7 +24084,7 @@ index a8679bd..2985fd3 100644
      server->begin();
      Serial.println("Webserver started");
  }
-@@ -745,25 +3745,78 @@ void configureWebServer() {
+@@ -745,25 +3751,78 @@ void configureWebServer() {
  **  Function: startWebUi
  **  Start the WebUI
  **********************************************************************/
@@ -23774,7 +24172,7 @@ index a8679bd..2985fd3 100644
          new (server) AsyncWebServer(default_webserverporthttp);
  
          configureWebServer();
-@@ -771,24 +3824,213 @@ void startWebUi(bool mode_ap) {
+@@ -771,24 +3830,213 @@ void startWebUi(bool mode_ap) {
          isWebUIActive = true;
      }
      tft.setLogging();
@@ -24002,7 +24400,7 @@ index a8679bd..2985fd3 100644
      }
  }
 diff --git a/src/core/wifi/webInterface.h b/src/core/wifi/webInterface.h
-index d14ae9f..38e411a 100644
+index d14ae9f0..38e411a2 100644
 --- a/src/core/wifi/webInterface.h
 +++ b/src/core/wifi/webInterface.h
 @@ -23,5 +23,21 @@ void serveWebUIFile(
@@ -24029,7 +24427,7 @@ index d14ae9f..38e411a 100644
  void cleanlyStopWebUiForWiFiFeature();
 diff --git a/src/core/wifi/web_navigation.h b/src/core/wifi/web_navigation.h
 new file mode 100644
-index 0000000..e5e30ea
+index 00000000..e5e30ea6
 --- /dev/null
 +++ b/src/core/wifi/web_navigation.h
 @@ -0,0 +1,37 @@
@@ -24071,7 +24469,7 @@ index 0000000..e5e30ea
 +    return true;
 +}
 diff --git a/src/core/wifi/wifi_common.cpp b/src/core/wifi/wifi_common.cpp
-index 0e32e4d..e992baf 100644
+index 0e32e4dd..e992baf6 100644
 --- a/src/core/wifi/wifi_common.cpp
 +++ b/src/core/wifi/wifi_common.cpp
 @@ -1,12 +1,15 @@
@@ -24223,7 +24621,7 @@ index 0e32e4d..e992baf 100644
          // Start timezone update in background if not already running
          if (timezoneTaskHandle == NULL) {
 diff --git a/src/core/wifi/wifi_common.h b/src/core/wifi/wifi_common.h
-index 8d97a20..e0d8453 100644
+index 8d97a20f..e0d84536 100644
 --- a/src/core/wifi/wifi_common.h
 +++ b/src/core/wifi/wifi_common.h
 @@ -11,6 +11,8 @@
@@ -24236,7 +24634,7 @@ index 8d97a20..e0d8453 100644
  /**
   * @brief Opens a menu to connect to a wifi
 diff --git a/src/main.cpp b/src/main.cpp
-index eebc4a9..c3d0478 100644
+index eebc4a91..860f80c3 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -1,3 +1,4 @@
@@ -24264,6 +24662,15 @@ index eebc4a9..c3d0478 100644
  #include <functional>
  #include <string>
  #include <vector>
+@@ -26,7 +36,7 @@ BruceConfig bruceConfig;
+ BruceConfigPins bruceConfigPins;
+ 
+ SerialCli serialCli;
+-USBSerial USBserial;
++BruceUSBSerial USBserial;
+ SerialDevice *serialDevice = &USBserial;
+ 
+ StartupApp startupApp;
 @@ -109,7 +119,7 @@ void __attribute__((weak)) taskInputHandler(void *parameter) {
              inputUnlock();
              timer = millis();
@@ -24730,7 +25137,7 @@ index eebc4a9..c3d0478 100644
      wakeUpScreen();
      if (bruceConfig.startupApp != "" && !startupApp.startApp(bruceConfig.startupApp)) {
 diff --git a/src/modules/NRF24/nrf_mousejack.cpp b/src/modules/NRF24/nrf_mousejack.cpp
-index 4f3082a..17154a0 100644
+index 4f3082a0..17154a0a 100644
 --- a/src/modules/NRF24/nrf_mousejack.cpp
 +++ b/src/modules/NRF24/nrf_mousejack.cpp
 @@ -10,6 +10,7 @@
@@ -24752,7 +25159,7 @@ index 4f3082a..17154a0 100644
  // ── Scanning function ───────────────────────────────────────────
 diff --git a/src/modules/badusb_ble/badusb_autorun.cpp b/src/modules/badusb_ble/badusb_autorun.cpp
 new file mode 100644
-index 0000000..5d50f8f
+index 00000000..5844ca93
 --- /dev/null
 +++ b/src/modules/badusb_ble/badusb_autorun.cpp
 @@ -0,0 +1,359 @@
@@ -24771,7 +25178,7 @@ index 0000000..5d50f8f
 +
 +#if defined(USB_as_HID)
 +#include "USB.h"
-+#include "USBHIDKeyboard.h"
++#include "BruceUSBHIDKeyboard.h"
 +extern "C" bool tud_mounted(void);
 +void badUsbAutoRunTestTask(void *param) {
 +    vTaskDelay(pdMS_TO_TICKS(300));
@@ -24871,7 +25278,7 @@ index 0000000..5d50f8f
 +#else
 +    if (s_usbInitialized && hid_usb) return true;
 +    if (!hid_usb) {
-+        hid_usb = new USBHIDKeyboard();
++        hid_usb = new BruceUSBHIDKeyboard();
 +        USB.begin();
 +        s_usbInitialized = true;
 +        vTaskDelay(pdMS_TO_TICKS(300));
@@ -25117,7 +25524,7 @@ index 0000000..5d50f8f
 +#endif
 diff --git a/src/modules/badusb_ble/badusb_autorun.h b/src/modules/badusb_ble/badusb_autorun.h
 new file mode 100644
-index 0000000..2779eda
+index 00000000..2779eda3
 --- /dev/null
 +++ b/src/modules/badusb_ble/badusb_autorun.h
 @@ -0,0 +1,25 @@
@@ -25147,7 +25554,7 @@ index 0000000..2779eda
 +
 +#endif
 diff --git a/src/modules/badusb_ble/ducky_typer.cpp b/src/modules/badusb_ble/ducky_typer.cpp
-index c6fd084..e2bf446 100644
+index c6fd084b..9f207c19 100644
 --- a/src/modules/badusb_ble/ducky_typer.cpp
 +++ b/src/modules/badusb_ble/ducky_typer.cpp
 @@ -1,4 +1,5 @@
@@ -25185,6 +25592,15 @@ index c6fd084..e2bf446 100644
      {"ALTCHAR",               0,                DuckyCommandType_AltChar           },
      {"ALTSTRING",             0,                DuckyCommandType_AltString         },
      {"ALTCODE",               0,                DuckyCommandType_AltString         },
+@@ -696,7 +703,7 @@ void ducky_startKb(HIDInterface *&hid, bool ble, int functionId) {
+             return;
+         } else {
+ #if defined(USB_as_HID)
+-            hid = new USBHIDKeyboard();
++            hid = new BruceUSBHIDKeyboard();
+             USB.begin();
+ 
+             while (!tud_mounted()) {
 @@ -853,10 +860,10 @@ EXIT:
  // KEY_INPUT - Main Ducky script parser
  // ============================================================================
@@ -25276,9 +25692,18 @@ index c6fd084..e2bf446 100644
  
      // Tuned for text size 4 at LW=6/LH=8 defaults; scaled proportionally for other boards.
 diff --git a/src/modules/badusb_ble/ducky_typer.h b/src/modules/badusb_ble/ducky_typer.h
-index bb5aeb4..f046012 100644
+index bb5aeb4f..3ac6cbaa 100644
 --- a/src/modules/badusb_ble/ducky_typer.h
 +++ b/src/modules/badusb_ble/ducky_typer.h
+@@ -7,7 +7,7 @@
+ #include <globals.h>
+ 
+ #ifdef USB_as_HID
+-#include <USBHIDKeyboard.h>
++#include <BruceUSBHIDKeyboard.h>
+ #else
+ #include <CH9329_Keyboard.h>
+ #endif
 @@ -16,6 +16,7 @@
  extern HIDInterface *hid_usb;
  extern HIDInterface *hid_ble;
@@ -25298,7 +25723,7 @@ index bb5aeb4..f046012 100644
  void key_input_from_string(const String &text);
 diff --git a/src/modules/badusb_ble/smart_badusb.cpp b/src/modules/badusb_ble/smart_badusb.cpp
 new file mode 100644
-index 0000000..b5be732
+index 00000000..0dce3a26
 --- /dev/null
 +++ b/src/modules/badusb_ble/smart_badusb.cpp
 @@ -0,0 +1,783 @@
@@ -25319,7 +25744,7 @@ index 0000000..b5be732
 +
 +#if defined(USB_as_HID) && CONFIG_TINYUSB_HID_ENABLED
 +#include <USB.h>
-+#include <USBHIDKeyboard.h>
++#include <BruceUSBHIDKeyboard.h>
 +#include <USBHIDMouse.h>
 +#include <esp_event.h>
 +#include <tusb.h>
@@ -25824,7 +26249,7 @@ index 0000000..b5be732
 +void smartBadUsbEnsureLedEvents() {
 +    if (s_ledEventRegistered) return;
 +    if (!s_ledQueue) s_ledQueue = xQueueCreate(128, sizeof(uint8_t));
-+    USBHIDKeyboard *kb = virtualMscKeyboard();
++    BruceUSBHIDKeyboard *kb = virtualMscKeyboard();
 +    if (!kb) return;
 +    kb->onEvent(ARDUINO_USB_HID_KEYBOARD_LED_EVENT, smartUsbLedEvent);
 +    s_ledEventRegistered = true;
@@ -26087,7 +26512,7 @@ index 0000000..b5be732
 +#endif
 diff --git a/src/modules/badusb_ble/smart_badusb.h b/src/modules/badusb_ble/smart_badusb.h
 new file mode 100644
-index 0000000..8df9cc8
+index 00000000..8df9cc85
 --- /dev/null
 +++ b/src/modules/badusb_ble/smart_badusb.h
 @@ -0,0 +1,40 @@
@@ -26133,7 +26558,7 @@ index 0000000..8df9cc8
 +#endif
 diff --git a/src/modules/badusb_ble/usb_identity.h b/src/modules/badusb_ble/usb_identity.h
 new file mode 100644
-index 0000000..bb2cef9
+index 00000000..bb2cef91
 --- /dev/null
 +++ b/src/modules/badusb_ble/usb_identity.h
 @@ -0,0 +1,26 @@
@@ -26164,7 +26589,7 @@ index 0000000..bb2cef9
 +    displayInfo(info, true);
 +}
 diff --git a/src/modules/bjs_interpreter/display_js.cpp b/src/modules/bjs_interpreter/display_js.cpp
-index 11423ba..5638ab0 100644
+index 11423ba3..5638ab00 100644
 --- a/src/modules/bjs_interpreter/display_js.cpp
 +++ b/src/modules/bjs_interpreter/display_js.cpp
 @@ -37,13 +37,13 @@ void native_sprite_finalizer(JSContext *ctx, void *opaque) {
@@ -26242,7 +26667,7 @@ index 11423ba..5638ab0 100644
      return JS_UNDEFINED;
  }
 diff --git a/src/modules/bjs_interpreter/ir_js.cpp b/src/modules/bjs_interpreter/ir_js.cpp
-index e23370d..fb1d66e 100644
+index e23370d7..fb1d66e0 100644
 --- a/src/modules/bjs_interpreter/ir_js.cpp
 +++ b/src/modules/bjs_interpreter/ir_js.cpp
 @@ -1,11 +1,24 @@
@@ -26280,7 +26705,7 @@ index e23370d..fb1d66e 100644
  
  #endif
 diff --git a/src/modules/bjs_interpreter/nrf24_js.cpp b/src/modules/bjs_interpreter/nrf24_js.cpp
-index a3015ff..c23e9d7 100644
+index a3015ffe..c23e9d77 100644
 --- a/src/modules/bjs_interpreter/nrf24_js.cpp
 +++ b/src/modules/bjs_interpreter/nrf24_js.cpp
 @@ -1,6 +1,24 @@
@@ -26316,7 +26741,7 @@ index a3015ff..c23e9d7 100644
  
  #endif
 diff --git a/src/modules/bjs_interpreter/protopirate_js.cpp b/src/modules/bjs_interpreter/protopirate_js.cpp
-index 09920d5..6f964a1 100644
+index 09920d59..6f964a12 100644
 --- a/src/modules/bjs_interpreter/protopirate_js.cpp
 +++ b/src/modules/bjs_interpreter/protopirate_js.cpp
 @@ -1,6 +1,20 @@
@@ -26347,7 +26772,7 @@ index 09920d5..6f964a1 100644
  #endif
 +#endif
 diff --git a/src/modules/bjs_interpreter/rfid_js.cpp b/src/modules/bjs_interpreter/rfid_js.cpp
-index 6c58542..54ffa9b 100644
+index 6c585422..54ffa9b0 100644
 --- a/src/modules/bjs_interpreter/rfid_js.cpp
 +++ b/src/modules/bjs_interpreter/rfid_js.cpp
 @@ -7,6 +7,28 @@
@@ -26387,7 +26812,7 @@ index 6c58542..54ffa9b 100644
  
  #endif
 diff --git a/src/modules/bjs_interpreter/subghz_js.cpp b/src/modules/bjs_interpreter/subghz_js.cpp
-index ffd58b4..0e2ad2b 100644
+index ffd58b47..0e2ad2bd 100644
 --- a/src/modules/bjs_interpreter/subghz_js.cpp
 +++ b/src/modules/bjs_interpreter/subghz_js.cpp
 @@ -1,11 +1,20 @@
@@ -26421,7 +26846,7 @@ index ffd58b4..0e2ad2b 100644
  
  #endif
 diff --git a/src/modules/ble/BLE_Suite.cpp b/src/modules/ble/BLE_Suite.cpp
-index 27c887d..62ce7df 100644
+index 27c887d0..62ce7df8 100644
 --- a/src/modules/ble/BLE_Suite.cpp
 +++ b/src/modules/ble/BLE_Suite.cpp
 @@ -14,13 +14,16 @@
@@ -26663,7 +27088,7 @@ index 27c887d..62ce7df 100644
                  int last = std::min((int)rows.size(), off + perPage);
                  String pos = String(off + 1) + "-" + String(last) + "/" + String((int)rows.size());
 diff --git a/src/modules/ble/BLE_Suite.h b/src/modules/ble/BLE_Suite.h
-index 538c342..0e605ae 100644
+index 538c342e..0e605aed 100644
 --- a/src/modules/ble/BLE_Suite.h
 +++ b/src/modules/ble/BLE_Suite.h
 @@ -611,8 +611,7 @@ void runFastPairHIDChain(NimBLEAddress target);
@@ -26678,7 +27103,7 @@ index 538c342..0e605ae 100644
  void showFastPairSubMenu(NimBLEAddress target);
 diff --git a/src/modules/ble/ble_audit_logic.h b/src/modules/ble/ble_audit_logic.h
 new file mode 100644
-index 0000000..ce6f7d2
+index 00000000..ce6f7d28
 --- /dev/null
 +++ b/src/modules/ble/ble_audit_logic.h
 @@ -0,0 +1,23 @@
@@ -26706,7 +27131,7 @@ index 0000000..ce6f7d2
 +    return selection == 2 && enabled;
 +}
 diff --git a/src/modules/ble/ble_common.cpp b/src/modules/ble/ble_common.cpp
-index 5494bfb..7d16fab 100644
+index 5494bfba..7d16fab8 100644
 --- a/src/modules/ble/ble_common.cpp
 +++ b/src/modules/ble/ble_common.cpp
 @@ -1,4 +1,5 @@
@@ -26786,7 +27211,7 @@ index 5494bfb..7d16fab 100644
  }
 diff --git a/src/modules/ble/ble_gatt_cloner.cpp b/src/modules/ble/ble_gatt_cloner.cpp
 new file mode 100644
-index 0000000..594ca01
+index 00000000..594ca01a
 --- /dev/null
 +++ b/src/modules/ble/ble_gatt_cloner.cpp
 @@ -0,0 +1,1101 @@
@@ -27893,7 +28318,7 @@ index 0000000..594ca01
 +#endif
 diff --git a/src/modules/ble/ble_gatt_cloner.h b/src/modules/ble/ble_gatt_cloner.h
 new file mode 100644
-index 0000000..a0ad8d2
+index 00000000..a0ad8d2e
 --- /dev/null
 +++ b/src/modules/ble/ble_gatt_cloner.h
 @@ -0,0 +1,12 @@
@@ -27911,7 +28336,7 @@ index 0000000..a0ad8d2
 +#endif
 diff --git a/src/modules/ble/ble_gatt_types.h b/src/modules/ble/ble_gatt_types.h
 new file mode 100644
-index 0000000..0f4c3c9
+index 00000000..0f4c3c93
 --- /dev/null
 +++ b/src/modules/ble/ble_gatt_types.h
 @@ -0,0 +1,44 @@
@@ -27961,7 +28386,7 @@ index 0000000..0f4c3c9
 +#endif
 diff --git a/src/modules/ble/ble_guard_logic.h b/src/modules/ble/ble_guard_logic.h
 new file mode 100644
-index 0000000..0cd2810
+index 00000000..0cd28104
 --- /dev/null
 +++ b/src/modules/ble/ble_guard_logic.h
 @@ -0,0 +1,34 @@
@@ -28001,7 +28426,7 @@ index 0000000..0cd2810
 +inline uint16_t bleGuardIncrement(uint16_t hits) { return hits == UINT16_MAX ? hits : hits + 1; }
 diff --git a/src/modules/ble/ble_security_audit.cpp b/src/modules/ble/ble_security_audit.cpp
 new file mode 100644
-index 0000000..15fa7aa
+index 00000000..15fa7aad
 --- /dev/null
 +++ b/src/modules/ble/ble_security_audit.cpp
 @@ -0,0 +1,785 @@
@@ -28792,7 +29217,7 @@ index 0000000..15fa7aa
 +#endif
 diff --git a/src/modules/ble/ble_security_audit.h b/src/modules/ble/ble_security_audit.h
 new file mode 100644
-index 0000000..bafd4e4
+index 00000000..bafd4e40
 --- /dev/null
 +++ b/src/modules/ble/ble_security_audit.h
 @@ -0,0 +1,29 @@
@@ -28826,7 +29251,7 @@ index 0000000..bafd4e4
 +
 +#endif
 diff --git a/src/modules/ble/ble_sniffer.cpp b/src/modules/ble/ble_sniffer.cpp
-index 496ff9a..b848f24 100644
+index 496ff9a7..b848f240 100644
 --- a/src/modules/ble/ble_sniffer.cpp
 +++ b/src/modules/ble/ble_sniffer.cpp
 @@ -1,5 +1,5 @@
@@ -28902,7 +29327,7 @@ index 496ff9a..b848f24 100644
 -
  #endif
 diff --git a/src/modules/ble/ble_sniffer.h b/src/modules/ble/ble_sniffer.h
-index a1c3936..bce93b3 100644
+index a1c3936b..bce93b31 100644
 --- a/src/modules/ble/ble_sniffer.h
 +++ b/src/modules/ble/ble_sniffer.h
 @@ -1,12 +1,12 @@
@@ -28922,7 +29347,7 @@ index a1c3936..bce93b3 100644
 +void BLE_SnifferMenu();
  #endif
 diff --git a/src/modules/ble/ble_spam.cpp b/src/modules/ble/ble_spam.cpp
-index a702b84..0a4fd96 100644
+index a702b848..0a4fd969 100644
 --- a/src/modules/ble/ble_spam.cpp
 +++ b/src/modules/ble/ble_spam.cpp
 @@ -569,7 +569,8 @@ enum BleSpamAttackType {
@@ -29080,7 +29505,7 @@ index a702b84..0a4fd96 100644
              if (deviceIndex < 0) break;
 diff --git a/src/modules/ble/ble_tracker_guard.cpp b/src/modules/ble/ble_tracker_guard.cpp
 new file mode 100644
-index 0000000..32c2f81
+index 00000000..32c2f812
 --- /dev/null
 +++ b/src/modules/ble/ble_tracker_guard.cpp
 @@ -0,0 +1,324 @@
@@ -29410,7 +29835,7 @@ index 0000000..32c2f81
 +}
 diff --git a/src/modules/ble/ble_tracker_guard.h b/src/modules/ble/ble_tracker_guard.h
 new file mode 100644
-index 0000000..1464a9e
+index 00000000..1464a9ef
 --- /dev/null
 +++ b/src/modules/ble/ble_tracker_guard.h
 @@ -0,0 +1,6 @@
@@ -29421,7 +29846,7 @@ index 0000000..1464a9e
 +
 +#endif
 diff --git a/src/modules/ir/ir_read.cpp b/src/modules/ir/ir_read.cpp
-index 0c609a3..749fe69 100644
+index 0c609a3f..749fe693 100644
 --- a/src/modules/ir/ir_read.cpp
 +++ b/src/modules/ir/ir_read.cpp
 @@ -233,7 +233,7 @@ void IrRead::display_btn_options() {
@@ -29434,7 +29859,7 @@ index 0c609a3..749fe69 100644
  
  void IrRead::read_signal() {
 diff --git a/src/modules/others/audio.cpp b/src/modules/others/audio.cpp
-index 89b670e..3ca98cf 100644
+index 89b670ea..3ca98cf5 100644
 --- a/src/modules/others/audio.cpp
 +++ b/src/modules/others/audio.cpp
 @@ -28,7 +28,12 @@ static const UBaseType_t AUDIO_TASK_PRIORITY = 1;
@@ -29465,7 +29890,7 @@ index 89b670e..3ca98cf 100644
      if (waveType == 0) {
          file->addAudioGenerators([volumeScale, hz, toneSec](const float time) {
 diff --git a/src/modules/others/mic.cpp b/src/modules/others/mic.cpp
-index 6409d53..291d78e 100644
+index 6409d539..291d78e8 100644
 --- a/src/modules/others/mic.cpp
 +++ b/src/modules/others/mic.cpp
 @@ -50,6 +50,9 @@ static void apply_gain_to_buffer(int16_t *buffer, size_t samples, float gain) {
@@ -29924,7 +30349,7 @@ index 6409d53..291d78e 100644
  bool mic_record_wav_to_path(
      FS *fs, const String &path, uint32_t max_ms, uint32_t *out_bytes, float gain,
 diff --git a/src/modules/others/mic.h b/src/modules/others/mic.h
-index ca5806a..18d2aa2 100644
+index ca5806a0..18d2aa25 100644
 --- a/src/modules/others/mic.h
 +++ b/src/modules/others/mic.h
 @@ -53,6 +53,7 @@ struct MicConfig {
@@ -29937,7 +30362,7 @@ index ca5806a..18d2aa2 100644
      std::function<bool(void)> onProgress = nullptr
 diff --git a/src/modules/others/sonar_guard.cpp b/src/modules/others/sonar_guard.cpp
 new file mode 100644
-index 0000000..9976780
+index 00000000..9976780c
 --- /dev/null
 +++ b/src/modules/others/sonar_guard.cpp
 @@ -0,0 +1,727 @@
@@ -30670,7 +31095,7 @@ index 0000000..9976780
 +#endif
 diff --git a/src/modules/others/sonar_guard.h b/src/modules/others/sonar_guard.h
 new file mode 100644
-index 0000000..028022a
+index 00000000..028022a3
 --- /dev/null
 +++ b/src/modules/others/sonar_guard.h
 @@ -0,0 +1,6 @@
@@ -30682,7 +31107,7 @@ index 0000000..028022a
 +#endif
 diff --git a/src/modules/others/sonar_signal.h b/src/modules/others/sonar_signal.h
 new file mode 100644
-index 0000000..2104303
+index 00000000..21043031
 --- /dev/null
 +++ b/src/modules/others/sonar_signal.h
 @@ -0,0 +1,46 @@
@@ -30733,7 +31158,7 @@ index 0000000..2104303
 +    }
 +};
 diff --git a/src/modules/others/timer.cpp b/src/modules/others/timer.cpp
-index 0681826..e7861b0 100644
+index 06818263..e7861b0c 100644
 --- a/src/modules/others/timer.cpp
 +++ b/src/modules/others/timer.cpp
 @@ -6,6 +6,7 @@
@@ -30754,7 +31179,7 @@ index 0681826..e7861b0 100644
      // Alarm pattern loop - continues until user stops it
      while (true) {
 diff --git a/src/modules/others/tururururu.cpp b/src/modules/others/tururururu.cpp
-index 4d2ea72..d11cf0f 100644
+index 4d2ea723..d11cf0f9 100644
 --- a/src/modules/others/tururururu.cpp
 +++ b/src/modules/others/tururururu.cpp
 @@ -1,33 +1,40 @@
@@ -31206,7 +31631,7 @@ index 4d2ea72..d11cf0f 100644
      Serial.println();
 diff --git a/src/modules/pwnagotchi/pet_layout.h b/src/modules/pwnagotchi/pet_layout.h
 new file mode 100644
-index 0000000..9df0a69
+index 00000000..9df0a69a
 --- /dev/null
 +++ b/src/modules/pwnagotchi/pet_layout.h
 @@ -0,0 +1,15 @@
@@ -31226,7 +31651,7 @@ index 0000000..9df0a69
 +            footer - 20, availableW};
 +}
 diff --git a/src/modules/pwnagotchi/pwnagotchi.cpp b/src/modules/pwnagotchi/pwnagotchi.cpp
-index f0eaee5..dbfc0ad 100644
+index f0eaee5d..dbfc0ad2 100644
 --- a/src/modules/pwnagotchi/pwnagotchi.cpp
 +++ b/src/modules/pwnagotchi/pwnagotchi.cpp
 @@ -318,6 +318,12 @@ static void advertisePhase(BruceState &s) {
@@ -31266,7 +31691,7 @@ index f0eaee5..dbfc0ad 100644
              lastUiUpdate = millis();
          }
 diff --git a/src/modules/pwnagotchi/ui.cpp b/src/modules/pwnagotchi/ui.cpp
-index ca1f9de..ea7be37 100644
+index ca1f9def..ea7be375 100644
 --- a/src/modules/pwnagotchi/ui.cpp
 +++ b/src/modules/pwnagotchi/ui.cpp
 @@ -9,6 +9,35 @@ Thanks to @bmorcelli for his help doing a better code.
@@ -31472,7 +31897,7 @@ index ca1f9de..ea7be37 100644
      tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
  #if defined(STACKCHAN)
 diff --git a/src/modules/pwnagotchi/ui.h b/src/modules/pwnagotchi/ui.h
-index 23e8e3c..697864a 100644
+index 23e8e3c4..697864a2 100644
 --- a/src/modules/pwnagotchi/ui.h
 +++ b/src/modules/pwnagotchi/ui.h
 @@ -12,6 +12,13 @@ Thanks to @bmorcelli for his help doing a better code.
@@ -31490,7 +31915,7 @@ index 23e8e3c..697864a 100644
  void drawMood(const String &face, const String &phrase, bool broken = false);
  void drawTime();
 diff --git a/src/modules/rf/rf_jammer.cpp b/src/modules/rf/rf_jammer.cpp
-index c0c0c5e..e61896c 100644
+index c0c0c5ed..e61896c5 100644
 --- a/src/modules/rf/rf_jammer.cpp
 +++ b/src/modules/rf/rf_jammer.cpp
 @@ -1,3 +1,4 @@
@@ -31518,7 +31943,7 @@ index c0c0c5e..e61896c 100644
  void RFJammer::update_display(uint32_t elapsedMs) {
 diff --git a/src/modules/wifi/chain_logic.h b/src/modules/wifi/chain_logic.h
 new file mode 100644
-index 0000000..819464c
+index 00000000..819464cc
 --- /dev/null
 +++ b/src/modules/wifi/chain_logic.h
 @@ -0,0 +1,554 @@
@@ -32078,7 +32503,7 @@ index 0000000..819464c
 +}
 diff --git a/src/modules/wifi/chain_orchestrator.cpp b/src/modules/wifi/chain_orchestrator.cpp
 new file mode 100644
-index 0000000..57148a3
+index 00000000..57148a3e
 --- /dev/null
 +++ b/src/modules/wifi/chain_orchestrator.cpp
 @@ -0,0 +1,1064 @@
@@ -33148,7 +33573,7 @@ index 0000000..57148a3
 +#endif
 diff --git a/src/modules/wifi/chain_orchestrator.h b/src/modules/wifi/chain_orchestrator.h
 new file mode 100644
-index 0000000..e2e699e
+index 00000000..e2e699e8
 --- /dev/null
 +++ b/src/modules/wifi/chain_orchestrator.h
 @@ -0,0 +1,40 @@
@@ -33193,7 +33618,7 @@ index 0000000..e2e699e
 +
 +#endif
 diff --git a/src/modules/wifi/channel_analyzer.cpp b/src/modules/wifi/channel_analyzer.cpp
-index 353b864..006bee3 100644
+index 353b8641..006bee36 100644
 --- a/src/modules/wifi/channel_analyzer.cpp
 +++ b/src/modules/wifi/channel_analyzer.cpp
 @@ -1,5 +1,6 @@
@@ -33814,7 +34239,7 @@ index 353b864..006bee3 100644
  
  #endif
 diff --git a/src/modules/wifi/evil_portal.cpp b/src/modules/wifi/evil_portal.cpp
-index 59ed80e..6464fbd 100644
+index 59ed80ed..6464fbd5 100644
 --- a/src/modules/wifi/evil_portal.cpp
 +++ b/src/modules/wifi/evil_portal.cpp
 @@ -8,12 +8,34 @@
@@ -34375,7 +34800,7 @@ index 59ed80e..6464fbd 100644
  
  String EvilPortal::getHtmlTemplate(const String &body) {
 diff --git a/src/modules/wifi/evil_portal.h b/src/modules/wifi/evil_portal.h
-index 4a8b438..3ed5bc8 100644
+index 4a8b438e..3ed5bc89 100644
 --- a/src/modules/wifi/evil_portal.h
 +++ b/src/modules/wifi/evil_portal.h
 @@ -6,6 +6,10 @@
@@ -34486,7 +34911,7 @@ index 4a8b438..3ed5bc8 100644
      void printDeauthStatus(void);
 diff --git a/src/modules/wifi/evil_twin_logic.h b/src/modules/wifi/evil_twin_logic.h
 new file mode 100644
-index 0000000..741a273
+index 00000000..741a273a
 --- /dev/null
 +++ b/src/modules/wifi/evil_twin_logic.h
 @@ -0,0 +1,343 @@
@@ -34835,7 +35260,7 @@ index 0000000..741a273
 +}
 diff --git a/src/modules/wifi/lan_auditor.cpp b/src/modules/wifi/lan_auditor.cpp
 new file mode 100644
-index 0000000..482d703
+index 00000000..482d7034
 --- /dev/null
 +++ b/src/modules/wifi/lan_auditor.cpp
 @@ -0,0 +1,776 @@
@@ -35617,7 +36042,7 @@ index 0000000..482d703
 +#endif
 diff --git a/src/modules/wifi/lan_auditor.h b/src/modules/wifi/lan_auditor.h
 new file mode 100644
-index 0000000..6c351d8
+index 00000000..6c351d84
 --- /dev/null
 +++ b/src/modules/wifi/lan_auditor.h
 @@ -0,0 +1,18 @@
@@ -35641,7 +36066,7 @@ index 0000000..6c351d8
 +#endif
 diff --git a/src/modules/wifi/lan_guard.cpp b/src/modules/wifi/lan_guard.cpp
 new file mode 100644
-index 0000000..04ec986
+index 00000000..04ec986b
 --- /dev/null
 +++ b/src/modules/wifi/lan_guard.cpp
 @@ -0,0 +1,433 @@
@@ -36080,7 +36505,7 @@ index 0000000..04ec986
 +#endif
 diff --git a/src/modules/wifi/lan_guard.h b/src/modules/wifi/lan_guard.h
 new file mode 100644
-index 0000000..38dfba0
+index 00000000..38dfba00
 --- /dev/null
 +++ b/src/modules/wifi/lan_guard.h
 @@ -0,0 +1,19 @@
@@ -36105,7 +36530,7 @@ index 0000000..38dfba0
 +#endif
 diff --git a/src/modules/wifi/lan_guard_logic.h b/src/modules/wifi/lan_guard_logic.h
 new file mode 100644
-index 0000000..662670e
+index 00000000..662670e5
 --- /dev/null
 +++ b/src/modules/wifi/lan_guard_logic.h
 @@ -0,0 +1,84 @@
@@ -36195,7 +36620,7 @@ index 0000000..662670e
 +}
 diff --git a/src/modules/wifi/napt_http_inspector.cpp b/src/modules/wifi/napt_http_inspector.cpp
 new file mode 100644
-index 0000000..e21d023
+index 00000000..e21d023e
 --- /dev/null
 +++ b/src/modules/wifi/napt_http_inspector.cpp
 @@ -0,0 +1,585 @@
@@ -36786,7 +37211,7 @@ index 0000000..e21d023
 +#endif
 diff --git a/src/modules/wifi/napt_http_inspector.h b/src/modules/wifi/napt_http_inspector.h
 new file mode 100644
-index 0000000..31ce051
+index 00000000..31ce051c
 --- /dev/null
 +++ b/src/modules/wifi/napt_http_inspector.h
 @@ -0,0 +1,20 @@
@@ -36812,7 +37237,7 @@ index 0000000..31ce051
 +#endif
 diff --git a/src/modules/wifi/napt_router.cpp b/src/modules/wifi/napt_router.cpp
 new file mode 100644
-index 0000000..26eb74c
+index 00000000..26eb74cc
 --- /dev/null
 +++ b/src/modules/wifi/napt_router.cpp
 @@ -0,0 +1,1096 @@
@@ -37914,7 +38339,7 @@ index 0000000..26eb74c
 +#endif
 diff --git a/src/modules/wifi/napt_router.h b/src/modules/wifi/napt_router.h
 new file mode 100644
-index 0000000..0b4fbc1
+index 00000000..0b4fbc17
 --- /dev/null
 +++ b/src/modules/wifi/napt_router.h
 @@ -0,0 +1,24 @@
@@ -37943,7 +38368,7 @@ index 0000000..0b4fbc1
 +
 +#endif
 diff --git a/src/modules/wifi/netcut.cpp b/src/modules/wifi/netcut.cpp
-index 08a2cad..db2a5a5 100644
+index 08a2cadc..db2a5a55 100644
 --- a/src/modules/wifi/netcut.cpp
 +++ b/src/modules/wifi/netcut.cpp
 @@ -851,8 +851,9 @@ DeviceListMenu:
@@ -37960,7 +38385,7 @@ index 08a2cad..db2a5a5 100644
                             netcutCutAll();
 diff --git a/src/modules/wifi/pmf_csa_test.cpp b/src/modules/wifi/pmf_csa_test.cpp
 new file mode 100644
-index 0000000..569e71f
+index 00000000..569e71f3
 --- /dev/null
 +++ b/src/modules/wifi/pmf_csa_test.cpp
 @@ -0,0 +1,549 @@
@@ -38515,7 +38940,7 @@ index 0000000..569e71f
 +#endif
 diff --git a/src/modules/wifi/pmf_csa_test.h b/src/modules/wifi/pmf_csa_test.h
 new file mode 100644
-index 0000000..4a8c9ae
+index 00000000..4a8c9ae8
 --- /dev/null
 +++ b/src/modules/wifi/pmf_csa_test.h
 @@ -0,0 +1,20 @@
@@ -38541,7 +38966,7 @@ index 0000000..4a8c9ae
 +#endif
 diff --git a/src/modules/wifi/pmkid_capture.cpp b/src/modules/wifi/pmkid_capture.cpp
 new file mode 100644
-index 0000000..9ddd550
+index 00000000..9ddd5502
 --- /dev/null
 +++ b/src/modules/wifi/pmkid_capture.cpp
 @@ -0,0 +1,769 @@
@@ -39316,7 +39741,7 @@ index 0000000..9ddd550
 +#endif
 diff --git a/src/modules/wifi/pmkid_capture.h b/src/modules/wifi/pmkid_capture.h
 new file mode 100644
-index 0000000..021ceb4
+index 00000000..021ceb4c
 --- /dev/null
 +++ b/src/modules/wifi/pmkid_capture.h
 @@ -0,0 +1,19 @@
@@ -39341,7 +39766,7 @@ index 0000000..021ceb4
 +#endif
 diff --git a/src/modules/wifi/portal_napt.cpp b/src/modules/wifi/portal_napt.cpp
 new file mode 100644
-index 0000000..e6864c3
+index 00000000..e6864c37
 --- /dev/null
 +++ b/src/modules/wifi/portal_napt.cpp
 @@ -0,0 +1,690 @@
@@ -40037,7 +40462,7 @@ index 0000000..e6864c3
 +#endif
 diff --git a/src/modules/wifi/portal_napt.h b/src/modules/wifi/portal_napt.h
 new file mode 100644
-index 0000000..f8d7595
+index 00000000..f8d75952
 --- /dev/null
 +++ b/src/modules/wifi/portal_napt.h
 @@ -0,0 +1,34 @@
@@ -40077,7 +40502,7 @@ index 0000000..f8d7595
 +#endif
 diff --git a/src/modules/wifi/probe_radar.cpp b/src/modules/wifi/probe_radar.cpp
 new file mode 100644
-index 0000000..f6f0d50
+index 00000000..f6f0d502
 --- /dev/null
 +++ b/src/modules/wifi/probe_radar.cpp
 @@ -0,0 +1,732 @@
@@ -40815,7 +41240,7 @@ index 0000000..f6f0d50
 +#endif
 diff --git a/src/modules/wifi/probe_radar.h b/src/modules/wifi/probe_radar.h
 new file mode 100644
-index 0000000..0a6c76a
+index 00000000..0a6c76ab
 --- /dev/null
 +++ b/src/modules/wifi/probe_radar.h
 @@ -0,0 +1,6 @@
@@ -40827,7 +41252,7 @@ index 0000000..0a6c76a
 +#endif
 diff --git a/src/modules/wifi/responder_plus.cpp b/src/modules/wifi/responder_plus.cpp
 new file mode 100644
-index 0000000..db9dba3
+index 00000000..db9dba33
 --- /dev/null
 +++ b/src/modules/wifi/responder_plus.cpp
 @@ -0,0 +1,467 @@
@@ -41300,7 +41725,7 @@ index 0000000..db9dba3
 +#endif
 diff --git a/src/modules/wifi/responder_plus.h b/src/modules/wifi/responder_plus.h
 new file mode 100644
-index 0000000..3264165
+index 00000000..3264165b
 --- /dev/null
 +++ b/src/modules/wifi/responder_plus.h
 @@ -0,0 +1,17 @@
@@ -41323,7 +41748,7 @@ index 0000000..3264165
 +#endif
 diff --git a/src/modules/wifi/wids_csi_ftm.cpp b/src/modules/wifi/wids_csi_ftm.cpp
 new file mode 100644
-index 0000000..001fad7
+index 00000000..001fad76
 --- /dev/null
 +++ b/src/modules/wifi/wids_csi_ftm.cpp
 @@ -0,0 +1,936 @@
@@ -42265,7 +42690,7 @@ index 0000000..001fad7
 +#endif
 diff --git a/src/modules/wifi/wids_csi_ftm.h b/src/modules/wifi/wids_csi_ftm.h
 new file mode 100644
-index 0000000..8585d75
+index 00000000..8585d75f
 --- /dev/null
 +++ b/src/modules/wifi/wids_csi_ftm.h
 @@ -0,0 +1,10 @@
@@ -42280,7 +42705,7 @@ index 0000000..8585d75
 +
 +#endif
 diff --git a/src/modules/wifi/wifi_atks.cpp b/src/modules/wifi/wifi_atks.cpp
-index 2e206e7..eb65d47 100644
+index 2e206e76..eb65d473 100644
 --- a/src/modules/wifi/wifi_atks.cpp
 +++ b/src/modules/wifi/wifi_atks.cpp
 @@ -4,6 +4,8 @@
@@ -42765,7 +43190,7 @@ index 2e206e7..eb65d47 100644
  }
  
 diff --git a/src/modules/wifi/wifi_atks.h b/src/modules/wifi/wifi_atks.h
-index 4133ebe..dd30d7a 100644
+index 4133ebed..dd30d7a6 100644
 --- a/src/modules/wifi/wifi_atks.h
 +++ b/src/modules/wifi/wifi_atks.h
 @@ -53,6 +53,19 @@ void capture_handshake(const String &tssid, const String &mac, uint8_t channel);
@@ -42790,7 +43215,7 @@ index 4133ebe..dd30d7a 100644
  // New enhanced deauth functions
 diff --git a/src/modules/wifi/wifi_observation_logic.h b/src/modules/wifi/wifi_observation_logic.h
 new file mode 100644
-index 0000000..297064f
+index 00000000..297064ff
 --- /dev/null
 +++ b/src/modules/wifi/wifi_observation_logic.h
 @@ -0,0 +1,110 @@
@@ -42905,7 +43330,7 @@ index 0000000..297064f
 +    return best;
 +}
 diff --git a/src/modules/wifi/wifi_recover.cpp b/src/modules/wifi/wifi_recover.cpp
-index fcc2675..0ba0c78 100644
+index fcc26758..0ba0c789 100644
 --- a/src/modules/wifi/wifi_recover.cpp
 +++ b/src/modules/wifi/wifi_recover.cpp
 @@ -26,6 +26,7 @@
@@ -42926,7 +43351,7 @@ index fcc2675..0ba0c78 100644
  
      uint64_t start_time = now_us();
 diff --git a/src/modules/wifi/wifite.cpp b/src/modules/wifi/wifite.cpp
-index 327074a..8cf95db 100644
+index 327074a1..8cf95db8 100644
 --- a/src/modules/wifi/wifite.cpp
 +++ b/src/modules/wifi/wifite.cpp
 @@ -129,9 +129,14 @@ class App {
@@ -42958,7 +43383,7 @@ index 327074a..8cf95db 100644
                      tft.setTextColor(bruceConfig.priColor,bruceConfig.bgColor);
 diff --git a/src/modules/wol/telegram_wol.cpp b/src/modules/wol/telegram_wol.cpp
 new file mode 100644
-index 0000000..1d0003e
+index 00000000..02c9e509
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.cpp
 @@ -0,0 +1,1067 @@
@@ -44031,7 +44456,7 @@ index 0000000..1d0003e
 +#endif // LITE_VERSION
 diff --git a/src/modules/wol/telegram_wol.h b/src/modules/wol/telegram_wol.h
 new file mode 100644
-index 0000000..ab36234
+index 00000000..4c2b1dca
 --- /dev/null
 +++ b/src/modules/wol/telegram_wol.h
 @@ -0,0 +1,134 @@
@@ -44171,7 +44596,7 @@ index 0000000..ab36234
 +#endif
 diff --git a/src/modules/wol/wol.cpp b/src/modules/wol/wol.cpp
 new file mode 100644
-index 0000000..a8e7d93
+index 00000000..a8e7d930
 --- /dev/null
 +++ b/src/modules/wol/wol.cpp
 @@ -0,0 +1,233 @@
@@ -44410,7 +44835,7 @@ index 0000000..a8e7d93
 +#endif // LITE_VERSION
 diff --git a/src/modules/wol/wol.h b/src/modules/wol/wol.h
 new file mode 100644
-index 0000000..0d5acfb
+index 00000000..0d5acfb8
 --- /dev/null
 +++ b/src/modules/wol/wol.h
 @@ -0,0 +1,75 @@
@@ -44491,7 +44916,7 @@ index 0000000..0d5acfb
 +#endif
 diff --git a/src/modules/wol/wol_hosts.cpp b/src/modules/wol/wol_hosts.cpp
 new file mode 100644
-index 0000000..5da7864
+index 00000000..5da7864f
 --- /dev/null
 +++ b/src/modules/wol/wol_hosts.cpp
 @@ -0,0 +1,195 @@
@@ -44692,7 +45117,7 @@ index 0000000..5da7864
 +#endif // LITE_VERSION
 diff --git a/src/modules/wol/wol_hosts.h b/src/modules/wol/wol_hosts.h
 new file mode 100644
-index 0000000..6ccc6e3
+index 00000000..6ccc6e3b
 --- /dev/null
 +++ b/src/modules/wol/wol_hosts.h
 @@ -0,0 +1,102 @@
@@ -44798,278 +45223,3 @@ index 0000000..6ccc6e3
 +
 +#endif // LITE_VERSION
 +#endif
-diff --git a/boards/dsolution-183-2mic/libsodium_compat.h b/boards/dsolution-183-2mic/libsodium_compat.h
-new file mode 100644
-index 0000000..0000000
---- /dev/null
-+++ b/boards/dsolution-183-2mic/libsodium_compat.h
-@@ -0,0 +1,10 @@
-+#ifndef DSOLUTION_LIBSODIUM_COMPAT_H
-+#define DSOLUTION_LIBSODIUM_COMPAT_H
-+#ifdef __cplusplus
-+extern "C" {
-+#endif
-+void sodium_misuse(void) __attribute__((noreturn));
-+#ifdef __cplusplus
-+}
-+#endif
-+#endif
-diff --git a/boards/dsolution-183-2mic/include_libdeps.py b/boards/dsolution-183-2mic/include_libdeps.py
-new file mode 100644
-index 0000000..0000000
---- /dev/null
-+++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,93 @@
-+"""Expose installed library include roots missed by the dependency scanner.
-+
-+Bruce reaches several libraries through shared headers, so chain scanning does
-+not register them for every translation unit. Only add each package's root,
-+src, and include directories (not nested dirs): LovyanGFX has an internal
-+lgfx/internal/limits.h that would shadow the toolchain's standard <limits>.
-+"""
-+import os
-+
-+Import("env")
-+project_dir = env.subst("$PROJECT_DIR")
-+pio_env = env.subst("$PIOENV")
-+roots = [os.path.join(project_dir, ".pio", "libdeps", pio_env), os.path.join(project_dir, "lib")]
-+include_dirs = set()
-+for root in roots:
-+    if not os.path.isdir(root):
-+        continue
-+    for entry in os.scandir(root):
-+        if not entry.is_dir():
-+            continue
-+        for candidate in (entry.path, os.path.join(entry.path, "src"), os.path.join(entry.path, "include")):
-+            if os.path.isdir(candidate) and any(name.endswith((".h", ".hpp")) for name in os.listdir(candidate) if os.path.isfile(os.path.join(candidate, name))):
-+                # TFT_eSPI_QRcode ships its own qrcode.h, which shadows Espressif's qrcode.h
-+                # in framework sources that use __has_include("qrcode.h") (RainMaker/WiFiProv).
-+                if candidate.endswith(os.path.join("TFT_eSPI_QRcode", "src")):
-+                    continue
-+                include_dirs.add(candidate)
-+arduino_framework_dir = env.PioPlatform().get_package_dir("framework-arduinoespressif32")
-+if arduino_framework_dir:
-+    arduino_include_dirs = [
-+        os.path.join(arduino_framework_dir, "cores/esp32"),
-+        os.path.join(arduino_framework_dir, "variants/esp32s3"),
-+    ]
-+    arduino_include_dirs.extend(os.path.join(arduino_framework_dir, "libraries", library, "src") for library in ("Network", "FS", "SPI", "USB"))
-+    include_dirs.update(path for path in arduino_include_dirs if os.path.isdir(path))
-+framework_dir = env.PioPlatform().get_package_dir("framework-espidf")
-+if not framework_dir:
-+    raise RuntimeError("PlatformIO framework-espidf package was not resolved")
-+arduino_libs_dir = env.PioPlatform().get_package_dir("framework-arduinoespressif32-libs")
-+if arduino_libs_dir:
-+    tinyusb_root = os.path.join(arduino_libs_dir, "esp32s3", "include", "arduino_tinyusb")
-+    for candidate in (tinyusb_root, os.path.join(tinyusb_root, "include"), os.path.join(tinyusb_root, "tinyusb", "src")):
-+        if os.path.isdir(candidate):
-+            include_dirs.add(candidate)
-+            print("[dsolution] TinyUSB include root: " + candidate)
-+managed_roots = (
-+    os.path.join(project_dir, "managed_components"),
-+    os.path.join(project_dir, ".pio", "build", pio_env, "managed_components"),
-+    framework_dir,
-+    arduino_framework_dir or "",
-+)
-+for search_root in managed_roots:
-+    if not os.path.isdir(search_root):
-+        continue
-+    for directory, _, filenames in os.walk(search_root, followlinks=True):
-+        if "tusb.h" in filenames and os.path.isfile(os.path.join(directory, "class/hid/hid.h")):
-+            include_dirs.add(directory)
-+            print("[dsolution] TinyUSB include root: " + directory)
-+            break
-+    else:
-+        continue
-+    break
-+source = os.path.join(framework_dir, "components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c")
-+if not os.path.isfile(source):
-+    raise RuntimeError("Pinned NimBLE source file was not found: " + source)
-+if os.path.isfile(source):
-+        with open(source, encoding="utf-8") as f:
-+            text = f.read()
-+        opening = "#if MYNEWT_VAL(BLE_GATTS) || MYNEWT_VAL(BLE_GATTC)\nstatic void\nble_gattc_process_status"
-+        closing = "\n#endif\n\n#if MYNEWT_VAL(BLE_GATTC)\n/**\n * Processes the return code that results from an attempt to resume a"
-+        if text.count(opening) == 1 and text.count(closing) == 1:
-+            text = text.replace(opening, "static void\nble_gattc_process_status", 1)
-+            text = text.replace(closing, "\n\n#if MYNEWT_VAL(BLE_GATTC)\n/**\n * Processes the return code that results from an attempt to resume a", 1)
-+            with open(source, "w", encoding="utf-8") as f:
-+                f.write(text)
-+            print("[dsolution] enabled the NimBLE GATT status helper referenced by GATTS")
-+        elif "static void\nble_gattc_process_status" not in text:
-+            raise RuntimeError("Unexpected NimBLE ble_gattc.c layout: " + source)
-+wpa_crypto_dir = os.path.join(framework_dir, "components/wpa_supplicant/esp_supplicant/src/crypto")
-+for name in ("crypto_mbedtls.c", "crypto_mbedtls-bignum.c", "crypto_mbedtls-ec.c"):
-+    source = os.path.join(wpa_crypto_dir, name)
-+    with open(source, encoding="utf-8") as f:
-+        text = f.read()
-+    wrong_include = '#include "crypto.h"'
-+    correct_include = '#include "../../../src/crypto/crypto.h"'
-+    if wrong_include in text:
-+        text = text.replace(wrong_include, correct_include)
-+    elif correct_include not in text:
-+        raise RuntimeError("Expected WPA crypto header include in " + source)
-+    with open(source, "w", encoding="utf-8") as f:
-+        f.write(text)
-+env.Append(CPPPATH=sorted(include_dirs))
-+print("[dsolution] added %d library include roots" % len(include_dirs))
-diff --git a/include/globals.h b/include/globals.h
-index 180e105..d7de8b4 100644
---- a/include/globals.h
-+++ b/include/globals.h
-@@ -53,7 +53,7 @@ extern BruceConfig bruceConfig;
- extern BruceConfigPins bruceConfigPins;
- extern SerialCli serialCli;
- extern SerialDevice *serialDevice;
--extern USBSerial USBserial;
-+extern BruceUSBSerial USBserial;
- extern StartupApp startupApp;
- 
- extern char timeStr[16];
-diff --git a/src/core/USBSerial/USBSerial.h b/src/core/USBSerial/USBSerial.h
-index 81083aa..5882d62 100644
---- a/src/core/USBSerial/USBSerial.h
-+++ b/src/core/USBSerial/USBSerial.h
-@@ -4,7 +4,10 @@
- #include "SerialDevice.h"
-+#if ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE
-+#include <USBCDC.h>
-+#endif
- #include <Arduino.h>
- 
--class USBSerial : public SerialDevice {
-+class BruceUSBSerial : public SerialDevice {
- public:
-     size_t println(const String &s) override { return out->println(s); }
-     size_t print(const String &s) override { return out->print(s); }
-@@ -21,8 +21,8 @@ public:
-     int read() override { return out->read(); }
-     void setSerialOutput(Stream *in) { out = in; }
-     Stream *getSerialOutput() { return out; }
--    USBSerial(Stream *in = &Serial) { out = in; }
--    ~USBSerial() override = default;
-+    BruceUSBSerial(Stream *in = &Serial) { out = in; }
-+    ~BruceUSBSerial() override = default;
- 
- private:
-     Stream *out;
-diff --git a/src/main.cpp b/src/main.cpp
-index eebc4a9..e60db68 100644
---- a/src/main.cpp
-+++ b/src/main.cpp
-@@ -26,7 +26,7 @@ BruceConfig bruceConfig;
- BruceConfigPins bruceConfigPins;
- 
- SerialCli serialCli;
--USBSerial USBserial;
-+BruceUSBSerial USBserial;
- SerialDevice *serialDevice = &USBserial;
- 
- StartupApp startupApp;
-
-diff --git a/lib/Bad_Usb_Lib/BleKeyboard.cpp b/lib/Bad_Usb_Lib/BleKeyboard.cpp
-index c4980fa5..cddaa6b3 100644
---- a/lib/Bad_Usb_Lib/BleKeyboard.cpp
-+++ b/lib/Bad_Usb_Lib/BleKeyboard.cpp
-@@ -256,10 +256,10 @@ static bool bleKbNotifyRetry(BLECharacteristic *chr, const uint8_t *value, size_
-     return false;
- }
- 
--void BleKeyboard::sendReport(KeyReport *keys) {
-+void BleKeyboard::sendReport(BruceKeyReport *keys) {
-     if (this->isConnected() && this->getSubscribedCount() > 0) {
--        this->inputKeyboard->setValue((uint8_t *)keys, sizeof(KeyReport));
--        bleKbNotifyRetry(this->inputKeyboard, (uint8_t *)keys, sizeof(KeyReport));
-+        this->inputKeyboard->setValue((uint8_t *)keys, sizeof(BruceKeyReport));
-+        bleKbNotifyRetry(this->inputKeyboard, (uint8_t *)keys, sizeof(BruceKeyReport));
-         this->delay_ms(_delay_ms);
-     }
- }
-diff --git a/lib/Bad_Usb_Lib/BleKeyboard.h b/lib/Bad_Usb_Lib/BleKeyboard.h
-index 55d23b33..8c06f164 100644
---- a/lib/Bad_Usb_Lib/BleKeyboard.h
-+++ b/lib/Bad_Usb_Lib/BleKeyboard.h
-@@ -36,7 +36,7 @@ private:
-     BLEAdvertising *advertising;
-     NimBLEConnInfo *activeConnection = nullptr;
-     NimBLEServer *pServer;
--    KeyReport _keyReport;
-+    BruceKeyReport _keyReport;
-     MediaKeyReport _mediaKeyReport;
-     String deviceName;
-     String deviceManufacturer;
-@@ -63,7 +63,7 @@ public:
-     void begin(const uint8_t *layout, uint16_t showAs);
-     void setLayout(const uint8_t *layout = KeyboardLayout_en_US) { _asciimap = layout; }
-     void end(void) override;
--    void sendReport(KeyReport *keys);
-+    void sendReport(BruceKeyReport *keys);
-     void sendReport(MediaKeyReport *keys);
-     size_t press(uint8_t k) override;
-     size_t press(const MediaKeyReport k);
-diff --git a/lib/Bad_Usb_Lib/USBHIDKeyboard.cpp b/lib/Bad_Usb_Lib/USBHIDKeyboard.cpp
-index 71117c68..f2e3dd66 100644
---- a/lib/Bad_Usb_Lib/USBHIDKeyboard.cpp
-+++ b/lib/Bad_Usb_Lib/USBHIDKeyboard.cpp
-@@ -44,7 +44,7 @@ USBHIDKeyboard::USBHIDKeyboard()
-     static bool initialized = false;
-     if (!initialized) {
-         initialized = true;
--        memset(&_keyReport, 0, sizeof(KeyReport));
-+        memset(&_keyReport, 0, sizeof(BruceKeyReport));
-         memset(_keySlotMap, 0, sizeof(_keySlotMap));
-         memset(_shiftCache, 0, sizeof(_shiftCache));
-         _buildShiftCache();
-@@ -87,7 +87,7 @@ void USBHIDKeyboard::_onOutput(uint8_t report_id, const uint8_t *buffer, uint16_
-     }
- }
- 
--void USBHIDKeyboard::sendReport(KeyReport *keys) {
-+void USBHIDKeyboard::sendReport(BruceKeyReport *keys) {
-     hid_keyboard_report_t report;
-     report.reserved = 0;
-     report.modifier = keys->modifiers;
-@@ -214,7 +214,7 @@ size_t USBHIDKeyboard::release(uint8_t k) {
- }
- 
- void USBHIDKeyboard::releaseAll(void) {
--    memset(&_keyReport, 0, sizeof(KeyReport));
-+    memset(&_keyReport, 0, sizeof(BruceKeyReport));
-     memset(_keySlotMap, 0, sizeof(_keySlotMap));
-     sendReport(&_keyReport);
- }
-diff --git a/lib/Bad_Usb_Lib/USBHIDKeyboard.h b/lib/Bad_Usb_Lib/USBHIDKeyboard.h
-index 04592e7d..3bc13cdb 100644
---- a/lib/Bad_Usb_Lib/USBHIDKeyboard.h
-+++ b/lib/Bad_Usb_Lib/USBHIDKeyboard.h
-@@ -51,7 +51,7 @@ typedef union {
- class USBHIDKeyboard : public USBHIDDevice, public HIDInterface {
- private:
-     USBHID hid;
--    KeyReport _keyReport;
-+    BruceKeyReport _keyReport;
-     const uint8_t *_asciimap;
-     bool shiftKeyReports;
-     uint32_t _delay_ms = 10; // Default delay between keystrokes - actual value loaded from config
-@@ -73,7 +73,7 @@ public:
-         _cacheValid = false;
-         _buildShiftCache();
-     };
--    void sendReport(KeyReport *keys);
-+    void sendReport(BruceKeyReport *keys);
-     void setShiftKeyReports(bool set);
- 
-     // raw functions work with TinyUSB's HID_KEY_* macros
-diff --git a/lib/Bad_Usb_Lib/keys.h b/lib/Bad_Usb_Lib/keys.h
-index 8517cfe3..595a14e7 100644
---- a/lib/Bad_Usb_Lib/keys.h
-+++ b/lib/Bad_Usb_Lib/keys.h
-@@ -102,7 +102,7 @@ typedef struct {
-     uint8_t modifiers;
-     uint8_t reserved;
-     uint8_t keys[6];
--} KeyReport;
-+} BruceKeyReport;
- 
- typedef uint8_t MediaKeyReport[2];
- 
