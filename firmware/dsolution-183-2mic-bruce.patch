@@ -436,7 +436,7 @@ new file mode 100644
 index 0000000..77a421d
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/dsolution-183-2mic.ini
-@@ -0,0 +1,232 @@
+@@ -0,0 +1,233 @@
 +; =====================================================================================
 +;  DSolution 1.83" 2-Mic  --  ESP32-S3 / NV3023 / ES7210 + ES8311
 +;
@@ -523,6 +523,7 @@ index 0000000..77a421d
 +	${env.build_flags}
 +	-Isrc
 +	-Iboards/dsolution-183-2mic
++	-include libsodium_compat.h
 +
 +	; ==================== Framework control ====================
 +	-DCORE_DEBUG_LEVEL=1
@@ -44789,6 +44790,22 @@ index 0000000..6ccc6e3
 +} // namespace wolhosts
 +
 +#endif // LITE_VERSION
++#endif
+diff --git a/boards/dsolution-183-2mic/libsodium_compat.h b/boards/dsolution-183-2mic/libsodium_compat.h
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/boards/dsolution-183-2mic/libsodium_compat.h
+@@ -0,0 +1,10 @@
++#ifndef DSOLUTION_LIBSODIUM_COMPAT_H
++#define DSOLUTION_LIBSODIUM_COMPAT_H
++#ifdef __cplusplus
++extern "C" {
++#endif
++void sodium_misuse(void) __attribute__((noreturn));
++#ifdef __cplusplus
++}
++#endif
 +#endif
 diff --git a/boards/dsolution-183-2mic/include_libdeps.py b/boards/dsolution-183-2mic/include_libdeps.py
 new file mode 100644

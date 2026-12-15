@@ -206,46 +206,6 @@ jobs:
           export PYTHONPATH="$SCONS_LIB_DIR${PYTHONPATH:+:$PYTHONPATH}"
           pio run -v -e dsolution-183-2mic 2>&1 | tee build.log
           RC=${PIPESTATUS[0]}
-          if [ "$RC" -ne 0 ] && grep -q 'sodium_misuse' build.log; then
-            echo "::notice title=libsodium retry::Patching the managed component declaration and retrying once"
-            python - <<'PY' | tee -a build.log
-          from pathlib import Path
-          import os
-          import re
-
-          root = Path(".pio/build/dsolution-183-2mic/managed_components/espressif__libsodium/libsodium/src/libsodium")
-          if not root.is_dir():
-              raise SystemExit(f"libsodium source tree not found: {root}")
-          patched = []
-          found = 0
-          for directory, _, filenames in os.walk(root, followlinks=True):
-              for filename in filenames:
-                  if not filename.endswith(".c"):
-                      continue
-                  source = Path(directory) / filename
-                  text = source.read_text()
-                  if "sodium_misuse(" not in text:
-                      continue
-                  found += 1
-                  if re.search(r"\b(?:extern\s+)?void\s+sodium_misuse\s*\(", text):
-                      continue
-                  source.write_text("extern void sodium_misuse(void) __attribute__((noreturn));\n" + text)
-                  patched.append(str(source))
-          if not found:
-              raise SystemExit("No libsodium sodium_misuse call sites found")
-          if not patched:
-              raise SystemExit(f"Found {found} sodium_misuse call sites, but no declarations were inserted")
-          print(f"Inserted noreturn declarations in {len(patched)} of {found} libsodium sources")
-          print("::notice title=libsodium source fix::Patched " + str(len(patched)) + " call sites")
-          PY
-            PATCH_RC=${PIPESTATUS[0]}
-            if [ "$PATCH_RC" -ne 0 ]; then
-              echo "::error title=libsodium repair::Managed source repair failed; see build.log"
-              exit "$PATCH_RC"
-            fi
-            pio run -v -e dsolution-183-2mic 2>&1 | tee -a build.log
-            RC=${PIPESTATUS[0]}
-          fi
           if [ "$RC" -ne 0 ]; then
             DIAG=$(python -c 'import importlib.util,sys,site; print(f"python={sys.executable}; site={site.getsitepackages()}; SCons={importlib.util.find_spec(\"SCons\")}")')
             DIAG+="; pio=$(pio --version 2>&1)"
@@ -294,7 +254,6 @@ jobs:
             fi
             echo "WPA compile command: $(grep -m1 -E 'crypto_mbedtls\.c' build.log | cut -c1-1200)"
             echo "QRCode compile command: $(grep -m1 -E 'esp_qrcode_main\.c' build.log | grep -oE -- '-include [^ ]+|-I[^ ]+' | tr '\n' ' ')"
-            echo "libsodium repair: $(grep -E 'libsodium retry|libsodium source fix|Ensured the public core declaration|Unexpected libsodium|libsodium core API header|No libsodium sodium_misuse|source tree not found' build.log | tail -8 | tr '\n' ' ')"
           } > report.txt
           cat report.txt
           if [ ! -f "$BIN" ] || [ ! -f "$FACTORY" ]; then
