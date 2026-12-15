@@ -436,7 +436,7 @@ new file mode 100644
 index 0000000..77a421d
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/dsolution-183-2mic.ini
-@@ -0,0 +1,232 @@
+@@ -0,0 +1,235 @@
 +; =====================================================================================
 +;  DSolution 1.83" 2-Mic  --  ESP32-S3 / NV3023 / ES7210 + ES8311
 +;
@@ -472,6 +472,9 @@ index 0000000..77a421d
 +    CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 +    CONFIG_FMB_MASTER_MAX_API_BLOCKING_TIME_MS=10000
 +    CONFIG_BLE_MESH=n
++    CONFIG_BT_NIMBLE_ENABLED=y
++    CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
++    CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
 +    CONFIG_BT_NIMBLE_GATT_CLIENT=y
 +    CONFIG_BT_NIMBLE_GATT_SERVER=y
 +    CONFIG_TINYUSB_ENABLED=y
