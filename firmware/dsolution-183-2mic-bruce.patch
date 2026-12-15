@@ -44859,7 +44859,7 @@ index 0000000..0000000
 +arduino_libs_dir = env.PioPlatform().get_package_dir("framework-arduinoespressif32-libs")
 +if arduino_libs_dir:
 +    tinyusb_root = os.path.join(arduino_libs_dir, "esp32s3", "include", "arduino_tinyusb")
-+    for candidate in (tinyusb_root, os.path.join(tinyusb_root, "tinyusb", "src")):
++    for candidate in (tinyusb_root, os.path.join(tinyusb_root, "include"), os.path.join(tinyusb_root, "tinyusb", "src")):
 +        if os.path.isdir(candidate):
 +            include_dirs.add(candidate)
 +            print("[dsolution] TinyUSB include root: " + candidate)
