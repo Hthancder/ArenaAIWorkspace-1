@@ -436,7 +436,7 @@ new file mode 100644
 index 0000000..77a421d
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/dsolution-183-2mic.ini
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,232 @@
 +; =====================================================================================
 +;  DSolution 1.83" 2-Mic  --  ESP32-S3 / NV3023 / ES7210 + ES8311
 +;
@@ -474,6 +474,8 @@ index 0000000..77a421d
 +    CONFIG_BLE_MESH=n
 +    CONFIG_BT_NIMBLE_GATT_CLIENT=y
 +    CONFIG_BT_NIMBLE_GATT_SERVER=y
++    CONFIG_TINYUSB_ENABLED=y
++    CONFIG_TINYUSB_CDC_ENABLED=y
 +
 +; Compiles this folder's interface.cpp and excludes external radio/sensor modules
 +; that have no hardware on this board (RF/CC1101, NRF24, LoRa, FM, IR, RFID, GPS,
@@ -654,7 +656,6 @@ index 0000000..77a421d
 +	bblanchon/ArduinoJson@^7.4.2
 +	ESP8266Audio@^2.4.1
 +	earlephilhower/ESP8266SAM@^1.1.0
-+	lovyan03/LovyanGFX@^1.2.7
 +	tinyu-zhao/FFT@^0.0.1
 +	h2zero/NimBLE-Arduino@2.5.1
 +	Bodmer/JPEGDecoder
