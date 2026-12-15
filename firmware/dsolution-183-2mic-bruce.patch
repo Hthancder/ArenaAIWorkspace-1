@@ -11783,7 +11783,7 @@ index f67b633..9dd4164 100644
 +//
 +//   dsolution-183-2mic : NewVision NV3023, 240x284 IPS  (not an ST7789)
 +// ---------------------------------------------------------------------------
-+#if defined(USE_LOVYANGFX) && defined(DSOLUTION_183_2MIC)
++#if defined(__cplusplus) && defined(USE_LOVYANGFX) && defined(DSOLUTION_183_2MIC)
 +#include <NV3023_Panel.h>
 +#endif
 +
@@ -44795,7 +44795,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,61 @@
 +"""Expose installed library include roots missed by the dependency scanner.
 +
 +Bruce reaches several libraries through shared headers, so chain scanning does
@@ -44818,6 +44818,10 @@ index 0000000..0000000
 +            continue
 +        for candidate in (entry.path, os.path.join(entry.path, "src"), os.path.join(entry.path, "include")):
 +            if os.path.isdir(candidate) and any(name.endswith((".h", ".hpp")) for name in os.listdir(candidate) if os.path.isfile(os.path.join(candidate, name))):
++                # TFT_eSPI_QRcode ships its own qrcode.h, which shadows Espressif's qrcode.h
++                # in framework sources that use __has_include("qrcode.h") (RainMaker/WiFiProv).
++                if candidate.endswith(os.path.join("TFT_eSPI_QRcode", "src")):
++                    continue
 +                include_dirs.add(candidate)
 +framework_dir = env.PioPlatform().get_package_dir("framework-espidf")
 +if not framework_dir:

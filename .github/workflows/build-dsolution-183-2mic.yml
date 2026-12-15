@@ -243,6 +243,11 @@ jobs:
           print(f"Ensured the public core declaration reaches {found} sodium_misuse call sites")
           print("::notice title=libsodium source fix::Patched " + str(len(patched)) + " call sites")
           PY
+            PATCH_RC=${PIPESTATUS[0]}
+            if [ "$PATCH_RC" -ne 0 ]; then
+              echo "::error title=libsodium repair::Managed source repair failed; see build.log"
+              exit "$PATCH_RC"
+            fi
             pio run -v -e dsolution-183-2mic 2>&1 | tee -a build.log
             RC=${PIPESTATUS[0]}
           fi
@@ -294,6 +299,7 @@ jobs:
             fi
             echo "WPA compile command: $(grep -m1 -E 'crypto_mbedtls\.c' build.log | cut -c1-1200)"
             echo "QRCode compile command: $(grep -m1 -E 'esp_qrcode_main\.c' build.log | grep -oE -- '-include [^ ]+|-I[^ ]+' | tr '\n' ' ')"
+            echo "libsodium repair: $(grep -E 'libsodium retry|libsodium source fix|Ensured the public core declaration|Unexpected libsodium|libsodium core API header|No libsodium sodium_misuse|source tree not found' build.log | tail -8 | tr '\n' ' ')"
           } > report.txt
           cat report.txt
           if [ ! -f "$BIN" ] || [ ! -f "$FACTORY" ]; then
