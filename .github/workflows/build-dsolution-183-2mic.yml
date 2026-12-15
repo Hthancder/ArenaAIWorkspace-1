@@ -195,6 +195,23 @@ jobs:
           # its configured filename relative to the project root.
           cp boards/dsolution-183-2mic/partitions_16Mb_ota.csv partitions.csv
 
+      - name: Fix NimBLE GATT status helper guard
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          source = Path.home() / ".platformio/packages/framework-espidf/components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c"
+          text = source.read_text()
+          opening = "#if MYNEWT_VAL(BLE_GATTS) || MYNEWT_VAL(BLE_GATTC)\nstatic void\nble_gattc_process_status"
+          closing = "\n#endif\n\n#if MYNEWT_VAL(BLE_GATTC)\n/**\n * Processes the return code that results from an attempt to resume a"
+          if text.count(opening) != 1 or text.count(closing) != 1:
+              raise SystemExit(f"Unexpected NimBLE source layout at {source}")
+          text = text.replace(opening, "static void\nble_gattc_process_status", 1)
+          text = text.replace(closing, "\n\n#if MYNEWT_VAL(BLE_GATTC)\n/**\n * Processes the return code that results from an attempt to resume a", 1)
+          source.write_text(text)
+          print(f"Removed the stale GATT status helper feature guard in {source}")
+          PY
+
       - name: Build dsolution-183-2mic
         working-directory: /tmp/Bruce
         env:
