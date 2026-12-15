@@ -11817,7 +11817,7 @@ index 86b5f07..716b826 100644
  /*                Only PreCompiler code must be set in this file                    */
  
 -#include <pins_arduino.h>
-+#if __has_include(<pins_arduino.h>)
++#if defined(__cplusplus) && __has_include(<pins_arduino.h>)
 +#include <pins_arduino.h>
 +#endif
  
@@ -44812,7 +44812,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,69 @@
 +"""Expose installed library include roots missed by the dependency scanner.
 +
 +Bruce reaches several libraries through shared headers, so chain scanning does
@@ -44842,10 +44842,12 @@ index 0000000..0000000
 +                include_dirs.add(candidate)
 +arduino_framework_dir = env.PioPlatform().get_package_dir("framework-arduinoespressif32")
 +if arduino_framework_dir:
-+    for library in ("Network", "FS"):
-+        candidate = os.path.join(arduino_framework_dir, "libraries", library, "src")
-+        if os.path.isdir(candidate):
-+            include_dirs.add(candidate)
++    arduino_include_dirs = [
++        os.path.join(arduino_framework_dir, "cores/esp32"),
++        os.path.join(arduino_framework_dir, "variants/esp32s3"),
++    ]
++    arduino_include_dirs.extend(os.path.join(arduino_framework_dir, "libraries", library, "src") for library in ("Network", "FS", "SPI", "USB"))
++    include_dirs.update(path for path in arduino_include_dirs if os.path.isdir(path))
 +framework_dir = env.PioPlatform().get_package_dir("framework-espidf")
 +if not framework_dir:
 +    raise RuntimeError("PlatformIO framework-espidf package was not resolved")
