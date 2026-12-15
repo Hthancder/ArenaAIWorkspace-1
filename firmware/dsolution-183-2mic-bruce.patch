@@ -44817,7 +44817,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,93 @@
 +"""Expose installed library include roots missed by the dependency scanner.
 +
 +Bruce reaches several libraries through shared headers, so chain scanning does
@@ -44857,12 +44857,17 @@ index 0000000..0000000
 +if not framework_dir:
 +    raise RuntimeError("PlatformIO framework-espidf package was not resolved")
 +arduino_libs_dir = env.PioPlatform().get_package_dir("framework-arduinoespressif32-libs")
++if arduino_libs_dir:
++    tinyusb_root = os.path.join(arduino_libs_dir, "esp32s3", "include", "arduino_tinyusb")
++    for candidate in (tinyusb_root, os.path.join(tinyusb_root, "tinyusb", "src")):
++        if os.path.isdir(candidate):
++            include_dirs.add(candidate)
++            print("[dsolution] TinyUSB include root: " + candidate)
 +managed_roots = (
 +    os.path.join(project_dir, "managed_components"),
 +    os.path.join(project_dir, ".pio", "build", pio_env, "managed_components"),
 +    framework_dir,
 +    arduino_framework_dir or "",
-+    arduino_libs_dir or "",
 +)
 +for search_root in managed_roots:
 +    if not os.path.isdir(search_root):
