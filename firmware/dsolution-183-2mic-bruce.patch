@@ -471,6 +471,7 @@ index 0000000..77a421d
 +    CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y
 +    CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 +    CONFIG_FMB_MASTER_MAX_API_BLOCKING_TIME_MS=10000
++    CONFIG_BLE_MESH=n
 +
 +; Compiles this folder's interface.cpp and excludes external radio/sensor modules
 +; that have no hardware on this board (RF/CC1101, NRF24, LoRa, FM, IR, RFID, GPS,
@@ -44823,9 +44824,12 @@ diff --git a/src/core/USBSerial/USBSerial.h b/src/core/USBSerial/USBSerial.h
 index 81083aa..5882d62 100644
 --- a/src/core/USBSerial/USBSerial.h
 +++ b/src/core/USBSerial/USBSerial.h
-@@ -4,7 +4,7 @@
+@@ -4,7 +4,10 @@
  #include "SerialDevice.h"
  #include <Arduino.h>
++#if ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE
++#include <USB.h>
++#endif
  
 -class USBSerial : public SerialDevice {
 +class BruceUSBSerial : public SerialDevice {
