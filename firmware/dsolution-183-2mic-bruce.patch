@@ -44812,7 +44812,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,67 @@
 +"""Expose installed library include roots missed by the dependency scanner.
 +
 +Bruce reaches several libraries through shared headers, so chain scanning does
@@ -44840,6 +44840,12 @@ index 0000000..0000000
 +                if candidate.endswith(os.path.join("TFT_eSPI_QRcode", "src")):
 +                    continue
 +                include_dirs.add(candidate)
++arduino_framework_dir = env.PioPlatform().get_package_dir("framework-arduinoespressif32")
++if arduino_framework_dir:
++    for library in ("Network", "FS"):
++        candidate = os.path.join(arduino_framework_dir, "libraries", library, "src")
++        if os.path.isdir(candidate):
++            include_dirs.add(candidate)
 +framework_dir = env.PioPlatform().get_package_dir("framework-espidf")
 +if not framework_dir:
 +    raise RuntimeError("PlatformIO framework-espidf package was not resolved")
