@@ -44785,7 +44785,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,57 @@
 +"""Expose installed library include roots missed by the dependency scanner.
 +
 +Bruce reaches several libraries through shared headers, so chain scanning does
@@ -44833,9 +44833,12 @@ index 0000000..0000000
 +    source = os.path.join(wpa_crypto_dir, name)
 +    with open(source, encoding="utf-8") as f:
 +        text = f.read()
-+    if '#include "crypto.h"' not in text:
++    wrong_include = '#include "crypto.h"'
++    correct_include = '#include "../../../src/crypto/crypto.h"'
++    if wrong_include in text:
++        text = text.replace(wrong_include, correct_include)
++    elif correct_include not in text:
 +        raise RuntimeError("Expected WPA crypto header include in " + source)
-+    text = text.replace('#include "crypto.h"', '#include "../../../src/crypto/crypto.h"')
 +    with open(source, "w", encoding="utf-8") as f:
 +        f.write(text)
 +env.Append(CPPPATH=sorted(include_dirs))

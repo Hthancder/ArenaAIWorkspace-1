@@ -215,15 +215,19 @@ jobs:
           if not root.is_dir():
               raise SystemExit(f"libsodium source tree not found: {root}")
           patched = []
+          found = 0
           for source in root.rglob("*.c"):
               text = source.read_text()
-              if "sodium_misuse(" not in text or re.search(r"\b(?:extern\s+)?void\s+sodium_misuse\s*\(", text):
+              if "sodium_misuse(" not in text:
+                  continue
+              found += 1
+              if re.search(r"\b(?:extern\s+)?void\s+sodium_misuse\s*\(", text):
                   continue
               source.write_text("extern void sodium_misuse(void);\n" + text)
               patched.append(str(source))
-          if not patched:
-              raise SystemExit("No libsodium sodium_misuse call sites were patched")
-          print("Added missing libsodium sodium_misuse declarations to:")
+          if not found:
+              raise SystemExit("No libsodium sodium_misuse call sites found")
+          print(f"Added declarations to {len(patched)} of {found} libsodium call sites")
           print("\n".join(patched))
           PY
             pio run -v -e dsolution-183-2mic 2>&1 | tee -a build.log
@@ -276,7 +280,7 @@ jobs:
               echo "BLE/USB sdkconfig: NOT FOUND"
             fi
             echo "WPA compile command: $(grep -m1 -E 'crypto_mbedtls\.c' build.log | cut -c1-1200)"
-            echo "QRCode compile command: $(grep -m1 -E 'esp_qrcode_main\.c' build.log | cut -c1-1200)"
+            echo "QRCode compile command: $(grep -m1 -E 'esp_qrcode_main\.c' build.log | grep -oE -- '-include [^ ]+|-I[^ ]+' | tr '\n' ' ')"
           } > report.txt
           cat report.txt
           if [ ! -f "$BIN" ] || [ ! -f "$FACTORY" ]; then
