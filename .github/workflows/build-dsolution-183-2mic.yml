@@ -206,7 +206,7 @@ jobs:
           export PYTHONPATH="$SCONS_LIB_DIR${PYTHONPATH:+:$PYTHONPATH}"
           pio run -v -e dsolution-183-2mic 2>&1 | tee build.log
           RC=${PIPESTATUS[0]}
-          if [ "$RC" -ne 0 ] && grep -q "implicit declaration of function 'sodium_misuse'" build.log; then
+          if [ "$RC" -ne 0 ] && grep -q 'sodium_misuse' build.log; then
             python - <<'PY'
           from pathlib import Path
           import re
