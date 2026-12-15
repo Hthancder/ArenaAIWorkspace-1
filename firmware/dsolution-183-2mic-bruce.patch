@@ -44817,7 +44817,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,88 @@
 +"""Expose installed library include roots missed by the dependency scanner.
 +
 +Bruce reaches several libraries through shared headers, so chain scanning does
@@ -44856,11 +44856,13 @@ index 0000000..0000000
 +framework_dir = env.PioPlatform().get_package_dir("framework-espidf")
 +if not framework_dir:
 +    raise RuntimeError("PlatformIO framework-espidf package was not resolved")
++arduino_libs_dir = env.PioPlatform().get_package_dir("framework-arduinoespressif32-libs")
 +managed_roots = (
 +    os.path.join(project_dir, "managed_components"),
 +    os.path.join(project_dir, ".pio", "build", pio_env, "managed_components"),
 +    framework_dir,
 +    arduino_framework_dir or "",
++    arduino_libs_dir or "",
 +)
 +for search_root in managed_roots:
 +    if not os.path.isdir(search_root):
