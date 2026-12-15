@@ -44817,7 +44817,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,86 @@
 +"""Expose installed library include roots missed by the dependency scanner.
 +
 +Bruce reaches several libraries through shared headers, so chain scanning does
@@ -44853,14 +44853,26 @@ index 0000000..0000000
 +    ]
 +    arduino_include_dirs.extend(os.path.join(arduino_framework_dir, "libraries", library, "src") for library in ("Network", "FS", "SPI", "USB"))
 +    include_dirs.update(path for path in arduino_include_dirs if os.path.isdir(path))
-+managed_components = os.path.join(project_dir, "managed_components")
-+for directory, _, filenames in os.walk(managed_components):
-+    if "tusb.h" in filenames and os.path.isfile(os.path.join(directory, "class/hid/hid.h")):
-+        include_dirs.add(directory)
-+        break
 +framework_dir = env.PioPlatform().get_package_dir("framework-espidf")
 +if not framework_dir:
 +    raise RuntimeError("PlatformIO framework-espidf package was not resolved")
++managed_roots = (
++    os.path.join(project_dir, "managed_components"),
++    os.path.join(project_dir, ".pio", "build", pio_env, "managed_components"),
++    framework_dir,
++    arduino_framework_dir or "",
++)
++for search_root in managed_roots:
++    if not os.path.isdir(search_root):
++        continue
++    for directory, _, filenames in os.walk(search_root, followlinks=True):
++        if "tusb.h" in filenames and os.path.isfile(os.path.join(directory, "class/hid/hid.h")):
++            include_dirs.add(directory)
++            print("[dsolution] TinyUSB include root: " + directory)
++            break
++    else:
++        continue
++    break
 +source = os.path.join(framework_dir, "components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c")
 +if not os.path.isfile(source):
 +    raise RuntimeError("Pinned NimBLE source file was not found: " + source)
