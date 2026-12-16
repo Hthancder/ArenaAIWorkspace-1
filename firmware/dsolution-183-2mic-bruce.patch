@@ -20957,23 +20957,17 @@ index 00000000..147cd1fe
 +    return size - 1;
 +}
 diff --git a/src/core/tftLogger/tftLogger.cpp b/src/core/tftLogger/tftLogger.cpp
-index 85b9dbe9..43b40406 100644
+index 85b9dbe9..8bfa3faf 100644
 --- a/src/core/tftLogger/tftLogger.cpp
 +++ b/src/core/tftLogger/tftLogger.cpp
-@@ -2,6 +2,10 @@
- #include <esp32-hal-psram.h>
- #include <globals.h>
+@@ -4,2 +4,6 @@
  #include <tftLogger.h>
 +#include "legacy_text_packet.h"
 +
 +// TFT drawing and AsyncWebServer run on different tasks/cores.
 +static portMUX_TYPE s_tftLogMux = portMUX_INITIALIZER_UNLOCKED;
  
- /*
- AUXILIARY FUNCTIONS TO CREATE THE JSONS
-@@ -18,10 +22,16 @@ tft_logger::~tft_logger() {
- }
- 
+@@ -20,6 +24,12 @@ tft_logger::~tft_logger() {
  void tft_logger::clearLog() {
 -    if (log) memset(log, 0, sizeof(tftLog) * MAX_LOG_ENTRIES);
 -    if (images) memset(images, 0, MAX_LOG_IMAGES * MAX_LOG_IMG_PATH);
@@ -20988,11 +20982,7 @@ index 85b9dbe9..43b40406 100644
 +    logUnmappedPixels = false;
 +    portEXIT_CRITICAL(&s_tftLogMux);
  }
- 
- void tft_logger::addLogEntry(const uint8_t *buffer, uint8_t size) {
-@@ -42,42 +52,40 @@ void tft_logger::writeUint16(uint8_t *buffer, uint8_t &pos, uint16_t value) {
-     buffer[pos++] = value & 0xFF;
- }
+@@ -44,38 +54,36 @@ void tft_logger::writeUint16(uint8_t *buffer, uint8_t &pos, uint16_t value) {
  
 -void tft_logger::setLogging(bool _log) {
 -    clearLog();
@@ -21061,11 +21051,7 @@ index 85b9dbe9..43b40406 100644
 +    free(oldImages);
 +}
  void tft_logger::asyncSerialTaskFunc(void *pv) {
-     tft_logger *logger = static_cast<tft_logger *>(pv);
-     tftLog item;
-@@ -86,49 +94,63 @@ void tft_logger::asyncSerialTaskFunc(void *pv) {
-             uint8_t *entry = item.data;
-             uint8_t fn = entry[2];
+@@ -88,17 +96,22 @@ void tft_logger::asyncSerialTaskFunc(void *pv) {
              if (fn == DRAWIMAGE) {
 -                if (!logger->images) {
 -                    uint8_t size = entry[1];
@@ -21099,21 +21085,16 @@ index 85b9dbe9..43b40406 100644
 +                size_t size = legacyTextPacket(entry, entry[1], packet);
 +                if (size) serialDevice->write(packet, size);
              } else {
-                 uint8_t size = entry[1];
-                 serialDevice->write(entry, size);
-             }
-         }
+@@ -109,3 +122,2 @@ void tft_logger::asyncSerialTaskFunc(void *pv) {
      }
 -    logger->asyncSerialTask = NULL;
      if (logger->asyncSerialQueue) {
-         vQueueDelete(logger->asyncSerialQueue);
-         logger->asyncSerialQueue = NULL;
+@@ -114,2 +126,4 @@ void tft_logger::asyncSerialTaskFunc(void *pv) {
      }
 +    // Publish completion only after the old queue is fully retired.
 +    logger->asyncSerialTask = NULL;
      vTaskDelete(NULL);
- }
- 
+@@ -118,9 +132,17 @@ void tft_logger::asyncSerialTaskFunc(void *pv) {
  void tft_logger::startAsyncSerial() {
 -    if (async_serial) return;
 +    // A previous task must finish draining before its queue is replaced.
@@ -21135,74 +21116,92 @@ index 85b9dbe9..43b40406 100644
 -    // Can it work with 2048 bytes of heap??
 -    xTaskCreate(asyncSerialTaskFunc, "async_serial", 4096, this, 1, &asyncSerialTask);
  }
- 
- void tft_logger::stopAsyncSerial() {
-     if (!async_serial) return;
+@@ -130,3 +152,3 @@ void tft_logger::stopAsyncSerial() {
      async_serial = false;
 -    setLogging(false);
 +    if (!isWebUIActive) setLogging(false);
      // task will exit on its own and clear handle
- }
- void tft_logger::getTftInfo() {
-@@ -145,7 +167,7 @@ void tft_logger::getTftInfo() {
-     memcpy(l.data, buffer, pos);
-     pushLogIfUnique(l);
+@@ -147,3 +169,3 @@ void tft_logger::getTftInfo() {
  }
 -void tft_logger::getBinLog(uint8_t *outBuffer, size_t &outSize) {
 +void tft_logger::getBinLog(uint8_t *outBuffer, size_t &outSize, bool *active, bool *truncated, bool *base, bool *unmapped) {
      outSize = 0;
-     // add Screen Info at the beginning of the Bin packet
-     uint8_t buffer[16];
-@@ -161,20 +183,27 @@ void tft_logger::getBinLog(uint8_t *outBuffer, size_t &outSize) {
-     memcpy(outBuffer + outSize, buffer, pos);
-     outSize += pos;
+@@ -163,16 +185,50 @@ void tft_logger::getBinLog(uint8_t *outBuffer, size_t &outSize) {
  
 -    if (!log) return;
 -    for (int i = 0; i < logCount; i++) {
 -        if (log[i].data[0] != LOG_PACKET_HEADER) continue;
 -        uint8_t *entry = log[i].data;
+-        uint8_t fn = entry[2];
++    uint16_t entryCount = 0;
++    uint16_t oldest = 0;
 +    portENTER_CRITICAL(&s_tftLogMux);
 +    if (active) *active = _logging;
 +    if (truncated) *truncated = logTruncated;
 +    if (base) *base = logHasBase;
 +    if (unmapped) *unmapped = logUnmappedPixels;
-+    if (!log) { portEXIT_CRITICAL(&s_tftLogMux); return; }
-+    const uint16_t oldest = logCount == MAX_LOG_ENTRIES ? logWriteIndex : 0;
-+    for (uint16_t i = 0; i < logCount; i++) {
-+        uint8_t *entry = log[(oldest + i) % MAX_LOG_ENTRIES].data;
-+        if (entry[0] != LOG_PACKET_HEADER) continue;
-         uint8_t fn = entry[2];
++    if (log) {
++        entryCount = logCount;
++        oldest = logCount == MAX_LOG_ENTRIES ? logWriteIndex : 0;
++    }
++    portEXIT_CRITICAL(&s_tftLogMux);
++
++    // Copy one small, fixed-size record per critical section. Do all packet
++    // assembly, bounds checks, and string processing with interrupts enabled;
++    // holding the portMUX across the whole ring-buffer walk can trip the
++    // interrupt watchdog as soon as a browser requests /getscreen.
++    for (uint16_t i = 0; i < entryCount; i++) {
++        tftLog snapshot;
++        char imagePath[MAX_LOG_IMG_PATH] = {0};
++        const uint16_t slot = (oldest + i) % MAX_LOG_ENTRIES;
++
++        portENTER_CRITICAL(&s_tftLogMux);
++        if (!log) {
++            portEXIT_CRITICAL(&s_tftLogMux);
++            break;
++        }
++        memcpy(snapshot.data, log[slot].data, sizeof(snapshot.data));
++        if (snapshot.data[0] == LOG_PACKET_HEADER && snapshot.data[1] >= 13 &&
++            snapshot.data[2] == DRAWIMAGE && images) {
++            const uint8_t imageSlot = snapshot.data[12];
++            if (imageSlot < MAX_LOG_IMAGES) {
++                memcpy(imagePath, images[imageSlot], sizeof(imagePath) - 1);
++            }
++        }
++        portEXIT_CRITICAL(&s_tftLogMux);
++
++        uint8_t *entry = snapshot.data;
++        const uint8_t size = entry[1];
++        if (entry[0] != LOG_PACKET_HEADER || size < 3 || size > MAX_LOG_SIZE) continue;
++        const uint8_t fn = entry[2];
  
          if (fn == DRAWIMAGE) {
-             if (!images) continue;
-             uint8_t imageSlot = entry[12]; // AA SS FN XX XX YY YY Ce Ce Ms Ms FS SLOT
-                                            // 0  1  2  3  4  5  6  7  8  9  10 11 12
-+            if (imageSlot >= MAX_LOG_IMAGES) continue;
-             const char *imgPath = images[imageSlot];
-             size_t baseLen = 12; // AA SS FN XX XX YY YY Ce Ce Ms Ms FS + PATH
-             size_t imgLen = strlen(imgPath);
+-            if (!images) continue;
+-            uint8_t imageSlot = entry[12]; // AA SS FN XX XX YY YY Ce Ce Ms Ms FS SLOT
+-                                           // 0  1  2  3  4  5  6  7  8  9  10 11 12
+-            const char *imgPath = images[imageSlot];
+-            size_t baseLen = 12; // AA SS FN XX XX YY YY Ce Ce Ms Ms FS + PATH
+-            size_t imgLen = strlen(imgPath);
 -            if (outSize + baseLen + imgLen > MAX_LOG_SIZE * MAX_LOG_ENTRIES) continue;
++            const size_t baseLen = 12; // AA SS FN XX XX YY YY Ce Ce Ms Ms FS + PATH
++            size_t imgLen = 0;
++            while (imgLen < sizeof(imagePath) && imagePath[imgLen]) ++imgLen;
++            if (!imgLen || size < baseLen) continue;
 +            if (outSize + baseLen + imgLen > MAX_BIN_LOG_SIZE) continue;
  
-             memcpy(outBuffer + outSize, entry, baseLen);
+@@ -180,9 +236,7 @@ void tft_logger::getBinLog(uint8_t *outBuffer, size_t &outSize) {
              outSize += baseLen;
-@@ -184,11 +213,12 @@ void tft_logger::getBinLog(uint8_t *outBuffer, size_t &outSize) {
+-            memcpy(outBuffer + outSize, imgPath, imgLen);
++            memcpy(outBuffer + outSize, imagePath, imgLen);
+             outSize += imgLen;
+-
              outBuffer[outSize - imgLen - baseLen + 1] = baseLen + imgLen; // update packet size
          } else {
-             uint8_t size = entry[1];
+-            uint8_t size = entry[1];
 -            if (outSize + size > MAX_LOG_SIZE * MAX_LOG_ENTRIES) continue;
-+            if (size < 3 || size > MAX_LOG_SIZE || outSize + size > MAX_BIN_LOG_SIZE) continue;
++            if (outSize + size > MAX_BIN_LOG_SIZE) continue;
              memcpy(outBuffer + outSize, entry, size);
-             outSize += size;
-         }
-     }
-+    portEXIT_CRITICAL(&s_tftLogMux);
- }
- 
- void tft_logger::restoreLogger() {
-@@ -203,15 +233,16 @@ bool tft_logger::isLogEqual(const tftLog &a, const tftLog &b) {
- }
- 
+@@ -205,8 +259,8 @@ bool tft_logger::isLogEqual(const tftLog &a, const tftLog &b) {
  void tft_logger::pushLogIfUnique(const tftLog &l) {
 -    if (!log) return;
 -    for (int i = 0; i < logCount; i++) {
@@ -21217,20 +21216,15 @@ index 85b9dbe9..43b40406 100644
 +    if (logCount == MAX_LOG_ENTRIES) logTruncated = true;
 +    if (l.data[2] == FILLSCREEN) logHasBase = true;
      memcpy(log[logWriteIndex].data, l.data, l.data[1]);
-     logWriteIndex = (logWriteIndex + 1) % MAX_LOG_ENTRIES;
+@@ -214,2 +268,3 @@ void tft_logger::pushLogIfUnique(const tftLog &l) {
      if (logCount < MAX_LOG_ENTRIES) ++logCount;
 +    portEXIT_CRITICAL(&s_tftLogMux);
      if (async_serial && asyncSerialQueue) { xQueueSend(asyncSerialQueue, &l, 0); }
- }
- 
-@@ -260,13 +291,14 @@ void tft_logger::fillScreen(int32_t color) {
-     }
-     if (isSleeping) return;
+@@ -262,2 +317,3 @@ void tft_logger::fillScreen(int32_t color) {
      BRUCE_TFT_DRIVER::fillScreen(color);
 +    restoreLogger();
  }
- 
- void tft_logger::imageToBin(uint8_t fs, String file, int x, int y, bool center, int Ms) {
+@@ -266,5 +322,5 @@ void tft_logger::imageToBin(uint8_t fs, String file, int x, int y, bool center,
      if (!logging) return;
 -    if (!log || !images) return;
 -
@@ -21239,11 +21233,7 @@ index 85b9dbe9..43b40406 100644
 +    portENTER_CRITICAL(&s_tftLogMux);
 +    if (!log || !images) { portEXIT_CRITICAL(&s_tftLogMux); return; }
  
-     // Try to find or store in images[MAX_LOG_IMAGES][MAX_LOG_IMG_PATH];
-     uint8_t imageSlot = 0xFF;
-@@ -287,6 +319,15 @@ void tft_logger::imageToBin(uint8_t fs, String file, int x, int y, bool center,
-         }
-     }
+@@ -289,2 +345,11 @@ void tft_logger::imageToBin(uint8_t fs, String file, int x, int y, bool center,
  
 +    // 0xff means the image table is full. Never index it or send a malformed
 +    // packet. Paths must fit the 8-bit wire packet without silent truncation.
@@ -21255,11 +21245,7 @@ index 85b9dbe9..43b40406 100644
 +    portEXIT_CRITICAL(&s_tftLogMux);
 +
      // Use image path as identifier in log.data
-     uint8_t buffer[MAX_LOG_SIZE];
-     uint8_t pos = 0;
-@@ -299,13 +340,6 @@ void tft_logger::imageToBin(uint8_t fs, String file, int x, int y, bool center,
-     buffer[pos++] = fs; // 0=SD and 2=LittleFS
-     buffer[pos++] = imageSlot;
+@@ -301,9 +366,2 @@ void tft_logger::imageToBin(uint8_t fs, String file, int x, int y, bool center,
  
 -    // Store the file path string in the remainder of the buffer
 -    size_t fileLen = strlen(images[imageSlot]);
@@ -21269,11 +21255,7 @@ index 85b9dbe9..43b40406 100644
 -    pos += fileLen;
 -
      buffer[1] = pos; // update size
- 
-     tftLog l;
-@@ -315,6 +349,29 @@ void tft_logger::imageToBin(uint8_t fs, String file, int x, int y, bool center,
-     restoreLogger();
- }
+@@ -317,2 +375,25 @@ void tft_logger::imageToBin(uint8_t fs, String file, int x, int y, bool center,
  
 +void tft_logger::markUnmappedPixels() {
 +    portENTER_CRITICAL(&s_tftLogMux);
@@ -21299,27 +21281,15 @@ index 85b9dbe9..43b40406 100644
 +}
 +
  void tft_logger::drawLine(int32_t x, int32_t y, int32_t x1, int32_t y1, int32_t color) {
-     if (logging) checkAndLog(DRAWLINE, x, y, x1, y1, color);
-     if (isSleeping) return;
-@@ -331,7 +388,6 @@ void tft_logger::drawRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t co
- 
- void tft_logger::fillRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t color) {
+@@ -333,3 +414,2 @@ void tft_logger::fillRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t co
      if (logging) {
 -        if (w > 4 && h > 4) removeLogEntriesInsideRect(x, y, w, h);
          checkAndLog(FILLRECT, x, y, w, h, color);
-     }
-     if (isSleeping) return;
-@@ -348,7 +404,6 @@ void tft_logger::drawRoundRect(int32_t x, int32_t y, int32_t w, int32_t h, int32
- 
- void tft_logger::fillRoundRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, int32_t color) {
+@@ -350,3 +430,2 @@ void tft_logger::fillRoundRect(int32_t x, int32_t y, int32_t w, int32_t h, int32
      if (logging) {
 -        removeLogEntriesInsideRect(x, y, w, h);
          checkAndLog(FILLROUNDRECT, x, y, w, h, r, color);
-     }
-     if (isSleeping) return;
-@@ -441,22 +496,25 @@ void tft_logger::drawFastHLine(int32_t x, int32_t y, int32_t w, int32_t fg) {
- void tft_logger::log_drawString(String s, tftFuncs fn, int32_t x, int32_t y) {
-     if (!logging) return;
+@@ -443,12 +522,7 @@ void tft_logger::log_drawString(String s, tftFuncs fn, int32_t x, int32_t y) {
      if (!log) return;
 -    if (removeLogEntriesInsideRect(
 -            x, y, s.length() * LW * currentTextSize(), s.length() * LH * currentTextSize()
@@ -21335,10 +21305,7 @@ index 85b9dbe9..43b40406 100644
 +    // drawString uses the current datum, which must travel with each command.
 +    logWriteHeader(buffer, pos, fn == DRAWSTRING ? DRAWSTRING_DATUM : fn);
  
-     writeUint16(buffer, pos, x);
-     writeUint16(buffer, pos, y);
-     writeUint16(buffer, pos, currentTextSize());
-     writeUint16(buffer, pos, currentTextColor());
+@@ -459,2 +533,10 @@ void tft_logger::log_drawString(String s, tftFuncs fn, int32_t x, int32_t y) {
      writeUint16(buffer, pos, currentTextBgColor());
 +    if (fn == DRAWSTRING) {
 +        uint8_t datum = getTextDatum();
@@ -21349,20 +21316,12 @@ index 85b9dbe9..43b40406 100644
 +        buffer[pos++] = datum;
 +    }
  
-     size_t maxLen = MAX_LOG_SIZE - pos - 1;
-     size_t len = s.length();
-@@ -469,7 +527,7 @@ void tft_logger::log_drawString(String s, tftFuncs fn, int32_t x, int32_t y) {
-     tftLog l;
-     memcpy(l.data, buffer, pos);
+@@ -471,3 +553,3 @@ void tft_logger::log_drawString(String s, tftFuncs fn, int32_t x, int32_t y) {
      pushLogIfUnique(l);
 -    logging = false;
 +    if (!isSleeping) logging = false;
  }
- 
- int16_t tft_logger::drawString(const String &string, int32_t x, int32_t y, uint8_t font) {
-@@ -503,13 +561,6 @@ void tft_logger::log_print(String s) {
-     if (!logging) return;
-     if (!log) return;
+@@ -505,9 +587,2 @@ void tft_logger::log_print(String s) {
  
 -    removeLogEntriesInsideRect(
 -        getCursorX() - 1,
@@ -21372,8 +21331,6 @@ index 85b9dbe9..43b40406 100644
 -    );
 -
      uint8_t buffer[MAX_LOG_SIZE];
-     uint8_t pos = 0;
-     logWriteHeader(buffer, pos, PRINT);
 diff --git a/src/core/theme.cpp b/src/core/theme.cpp
 index c32e8644..0ba5698f 100644
 --- a/src/core/theme.cpp

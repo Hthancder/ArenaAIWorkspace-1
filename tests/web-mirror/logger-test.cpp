@@ -2,6 +2,8 @@
 #include <cstdio>
 #include <vector>
 #include <string>
+#include <thread>
+#include <atomic>
 #include "globals.h"
 #include "tftLogger.h"
 #include "core/tftLogger/legacy_text_packet.h"
@@ -78,6 +80,24 @@ int main() {
     p=snapshot(t); assert(p.size()==MAX_LOG_IMAGES+2 && p[2].fn == DRAWIMAGE);
     assert(std::string(p[2].bytes.begin()+12,p[2].bytes.end())=="/image0.png");
     t.imageToBin(2, "/overflow.png", 0, 0, false, 0); assert(t.isLogTruncated());
+
+    // Browser screen polling and TFT drawing run concurrently on the device.
+    // Exercise repeated snapshots while the ring buffer is being overwritten.
+    std::atomic<bool> writerDone{false};
+    std::thread writer([&]() {
+        for (int i = 0; i < MAX_LOG_ENTRIES * 20; ++i) t.drawPixel(i, i, i);
+        writerDone.store(true, std::memory_order_release);
+    });
+    size_t snapshots = 0;
+    while (!writerDone.load(std::memory_order_acquire)) {
+        p = snapshot(t);
+        ++snapshots;
+    }
+    writer.join();
+    assert(snapshots > 0);
+    p = snapshot(t);
+    assert(!p.empty());
+
     t.setLogging(false); assert(!t.getLogging());
     {
         std::vector<uint8_t> buf(MAX_BIN_LOG_SIZE);

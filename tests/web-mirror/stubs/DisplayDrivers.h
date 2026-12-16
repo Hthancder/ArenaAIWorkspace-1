@@ -6,15 +6,16 @@
 #include <cstdarg>
 #include <cstdio>
 #include <string>
+#include <mutex>
 #define TFT_WIDTH 284
 #define TFT_HEIGHT 240
 #define LW 6
 #define LH 8
 #define DEC 10
-using portMUX_TYPE = int;
-#define portMUX_INITIALIZER_UNLOCKED 0
-#define portENTER_CRITICAL(p) ((void)(p))
-#define portEXIT_CRITICAL(p) ((void)(p))
+using portMUX_TYPE = std::mutex;
+#define portMUX_INITIALIZER_UNLOCKED {}
+#define portENTER_CRITICAL(p) (p)->lock()
+#define portEXIT_CRITICAL(p) (p)->unlock()
 using TaskHandle_t = void*;
 using QueueHandle_t = void*;
 #define pdMS_TO_TICKS(x) (x)
