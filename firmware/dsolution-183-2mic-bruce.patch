@@ -680,10 +680,10 @@ index 00000000..5e0823cd
 +	https://github.com/lovyan03/LovyanGFX#develop
 diff --git a/boards/dsolution-183-2mic/include_libdeps.py b/boards/dsolution-183-2mic/include_libdeps.py
 new file mode 100644
-index 00000000..f024478b
+index 00000000..91a7e651
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/include_libdeps.py
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,99 @@
 +"""Expose installed library include roots missed by the dependency scanner.
 +
 +Bruce reaches several libraries through shared headers, so chain scanning does
@@ -717,7 +717,7 @@ index 00000000..f024478b
 +        os.path.join(arduino_framework_dir, "cores/esp32"),
 +        os.path.join(arduino_framework_dir, "variants/esp32s3"),
 +    ]
-+    arduino_include_dirs.extend(os.path.join(arduino_framework_dir, "libraries", library, "src") for library in ("Network", "FS", "SPI", "USB"))
++    arduino_include_dirs.extend(os.path.join(arduino_framework_dir, "libraries", library, "src") for library in ("WiFi", "Network", "FS", "SPI", "USB"))
 +    include_dirs.update(path for path in arduino_include_dirs if os.path.isdir(path))
 +framework_dir = env.PioPlatform().get_package_dir("framework-espidf")
 +if not framework_dir:
@@ -775,6 +775,12 @@ index 00000000..f024478b
 +        raise RuntimeError("Expected WPA crypto header include in " + source)
 +    with open(source, "w", encoding="utf-8") as f:
 +        f.write(text)
++# Arduino framework sources (WiFiProv, HTTPUpdate, DNSServer) include WiFi.h
++# by basename. Prefer the matching framework API over third-party headers with
++# the same name in the broad transitive include path list.
++wifi_include = os.path.join(arduino_framework_dir or "", "libraries", "WiFi", "src")
++if os.path.isdir(wifi_include):
++    env.Prepend(CPPPATH=[wifi_include])
 +env.Append(CPPPATH=sorted(include_dirs))
 +print("[dsolution] added %d library include roots" % len(include_dirs))
 diff --git a/boards/dsolution-183-2mic/interface.cpp b/boards/dsolution-183-2mic/interface.cpp
