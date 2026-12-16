@@ -14615,6 +14615,14 @@ index aae452c5..3d9adf21 100644
  else:
 +    env.Replace(SRC_FILTER=["+<*>"])
      env.Append(CCFLAGS=["-I" + str(root / 'vendor/include'),"-I" + str(root / 'vendor/port/include'),"-I" + str(root / 'vendor/esp_supplicant/include'),"-I" + str(root / 'vendor/src'),"-I" + str(root / 'vendor/src/utils'),"-I" + str(root / 'vendor/src/crypto'),"-I" + str(root / 'vendor/esp_supplicant/src'),'-D__ets__','-DESP_SUPPLICANT','-DIEEE8021X_EAPOL','-DEAP_PEER_METHOD','-DEAP_MSCHAPv2','-DEAP_TTLS','-DEAP_TLS','-DEAP_PEAP','-DUSE_WPA2_TASK','-DCONFIG_WPS','-DESPRESSIF_USE','-DCONFIG_ECC','-DCONFIG_IEEE80211W','-DCONFIG_SHA256','-DCONFIG_NO_RADIUS'])
+diff --git a/lib/BruceWifite/library.json b/lib/BruceWifite/library.json
+index 73b9a133..7ee51a89 100644
+--- a/lib/BruceWifite/library.json
++++ b/lib/BruceWifite/library.json
+@@ -1 +1 @@
+-{"name": "BruceWifite", "version": "0.8.1-bruce", "build": {"extraScript": "build_private.py"}, "dependencies": {"WiFi": "*", "Networking": "*", "FS": "*", "SPI": "*", "BruceHAL": "*"}}
+\ No newline at end of file
++{"name": "BruceWifite", "version": "0.8.1-bruce", "build": {"extraScript": "build_private.py"}}
 diff --git a/platformio.ini b/platformio.ini
 index d8ec5e0b..d1c5953f 100644
 --- a/platformio.ini
