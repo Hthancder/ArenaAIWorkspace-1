@@ -22612,21 +22612,20 @@ index 00000000..b6c4cb43
 +
 +#endif
 diff --git a/src/core/wifi/webInterface.cpp b/src/core/wifi/webInterface.cpp
-index a8679bd6..3175c6f1 100644
+index a8679bd6..96b2c446 100644
 --- a/src/core/wifi/webInterface.cpp
 +++ b/src/core/wifi/webInterface.cpp
-@@ -1,19 +1,54 @@
+@@ -1,2 +1,4 @@
  #include "webInterface.h"
 +#include "web_navigation.h"
 +#include "core/dsolution_ux.h"
  #include "core/display.h"    // using displayRedStripe as error msg
- #include "core/mykeyboard.h" // using keyboard when calling rename
+@@ -4,2 +6,4 @@
  #include "core/passwords.h"
 +#include "core/powerSave.h"
 +#include "core/radio_mem.h"
  #include "core/ram_profile.h"
- #include "core/sd_functions.h" // using sd functions called to rename and manage sd files
- #include "core/serialcmds.h"
+@@ -8,7 +12,35 @@
  #include "core/settings.h"
 +#include "core/seclab_util.h"
  #include "core/utils.h"
@@ -22662,17 +22661,13 @@ index a8679bd6..3175c6f1 100644
 +#include <atomic>
 +#include <memory>
  #include <cstddef>
- #include <esp32-hal-psram.h>
+@@ -16,2 +48,5 @@
  #include <esp_heap_caps.h>
 +#include <freertos/idf_additions.h>
 +#include <esp_ota_ops.h>
 +#include <esp_system.h>
  #include <globals.h>
- 
- File uploadFile;
-@@ -22,12 +57,801 @@ FS _webFS = LittleFS;
- const int default_webserverporthttp = 80;
- 
+@@ -24,8 +59,797 @@ const int default_webserverporthttp = 80;
  // WiFi as an Access Point
 -IPAddress AP_GATEWAY(172, 0, 0, 1); // Gateway
 +IPAddress AP_GATEWAY(192, 168, 4, 1); // Gateway
@@ -23472,11 +23467,7 @@ index a8679bd6..3175c6f1 100644
 +</body>
 +</html>)rawliteral";
  
- // Generate random token
- String generateToken(int length = 24) {
-@@ -42,36 +866,73 @@ String generateToken(int length = 24) {
- **  Turn off the WebUI
- **********************************************************************/
+@@ -44,8 +868,12 @@ String generateToken(int length = 24) {
  void stopWebUi() {
 -    tft.setLogging(false);
 +    bool hadResources = (server != nullptr || mdnsRunning);
@@ -23494,8 +23485,7 @@ index a8679bd6..3175c6f1 100644
 +        server = nullptr;
 +    }
      if (mdnsRunning) {
-         MDNS.end();
-         mdnsRunning = false;
+@@ -54,2 +882,35 @@ void stopWebUi() {
      }
 +    if (hadResources) { vTaskDelay(pdMS_TO_TICKS(50)); }
 +}
@@ -23531,8 +23521,7 @@ index a8679bd6..3175c6f1 100644
 +    bruceConfig.setWebUiAutoStart(enable);
 +    if (!enable && isWebUiActiveOrStarting()) stopWebUiFromMenu(false);
  }
- 
- /**********************************************************************
+@@ -58,18 +919,18 @@ void stopWebUi() {
  **  Function: cleanlyStopWebUiForWiFiFeature
 -**  Cleanly stop WebUI and AP mode before starting a WiFi feature
 -**  This prevents WiFi mode conflicts when features need exclusive control
@@ -23561,19 +23550,12 @@ index a8679bd6..3175c6f1 100644
 +    // Give AsyncTCP / lwIP time to fully close sockets
 +    vTaskDelay(pdMS_TO_TICKS(100));
  
-     // Disconnect WiFi AP mode if it's the WebUI's AP
-     // Check if we're in AP or APSTA mode (used by WebUI)
-@@ -82,30 +943,41 @@ void cleanlyStopWebUiForWiFiFeature() {
-         vTaskDelay(pdMS_TO_TICKS(250));
-     }
+@@ -84,3 +945,3 @@ void cleanlyStopWebUiForWiFiFeature() {
  
 -    Serial.println("WebUI stopped, starting WiFi feature...");
 +    Serial.println("WebUI stopped, starting WiFi/Radio feature...");
  }
- /**********************************************************************
- **  Function: loopOptionsWebUi
- **  Display options to launch the WebUI
- **********************************************************************/
+@@ -91,19 +952,30 @@ void cleanlyStopWebUiForWiFiFeature() {
  void loopOptionsWebUi() {
 -    if (isWebUIActive) {
 -        bool opt = WiFi.getMode() - 1;
@@ -23620,19 +23602,11 @@ index a8679bd6..3175c6f1 100644
 -    loopOptions(options);
 -    // On fail installing will run the following line
  }
- 
- /**********************************************************************
-@@ -127,6 +999,7 @@ String humanReadableSize(uint64_t bytes) {
- String listFiles(FS &fs, const String &folder) {
-     // log_i("Listfiles Start");
+@@ -129,2 +1001,3 @@ String listFiles(FS &fs, const String &folder) {
      String returnText = "pa:" + folder + ":0\n";
 +    returnText.reserve(1024);
      // Serial.println("Listing files stored on SD");
- 
-     _webFS = fs;
-@@ -168,19 +1041,26 @@ String listFiles(FS &fs, const String &folder) {
- ** used by server->on functions to discern whether a user has the correct
- ** httpapitoken OR is authenticated by username and password
+@@ -170,15 +1043,22 @@ String listFiles(FS &fs, const String &folder) {
  **********************************************************************/
 +static bool isWebSessionValid(AsyncWebServerRequest *request) {
 +    if (!request->hasHeader("Cookie")) return false;
@@ -23667,11 +23641,7 @@ index a8679bd6..3175c6f1 100644
 -    }
 +    if (isWebSessionValid(request)) return true;
      if (onFailureReturnLoginPage) {
-         serveWebUIFile(request, "login.html", "text/html", true, login_html, login_html_size);
-     } else {
-@@ -220,49 +1100,68 @@ void createDirRecursive(const String &path, FS fs) {
- **  Function: handleUpload
- ** handles uploads to the filserver
+@@ -222,2 +1102,23 @@ void createDirRecursive(const String &path, FS fs) {
  **********************************************************************/
 +// Request-local state prevents another browser's file listing from redirecting an upload.
 +// AsyncWebServer frees _tempObject on disconnect as well as after a response.
@@ -23695,7 +23665,7 @@ index a8679bd6..3175c6f1 100644
 +    return true;
 +}
  void handleUpload(
-     AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final
+@@ -225,42 +1126,40 @@ void handleUpload(
  ) {
 -    if (checkUserWebAuth(request)) {
 -        if (uploadFolder == "/") uploadFolder = "";
@@ -23775,11 +23745,7 @@ index a8679bd6..3175c6f1 100644
 +        if (st->failed) st->fs->remove(st->path);
 +        else st->complete = true;
      }
- }
- 
-@@ -272,43 +1171,196 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
- **  Function: drawWebUiScreen
- **  Draw information on screen of WebUI.
+@@ -274,39 +1173,192 @@ void notFound(AsyncWebServerRequest *request) { request->send(404, "text/plain",
  **********************************************************************/
 -void drawWebUiScreen(bool mode_ap) {
 -    drawMainBorderWithTitle("WebUI", true);
@@ -23998,11 +23964,7 @@ index a8679bd6..3175c6f1 100644
 +    tft.setTextSize(1);
 +    tft.drawCentreString("[Esc / Boot Hold] Options & Background", tftWidth / 2, tftHeight - 20, 1);
  
- #if defined(HAS_TOUCH)
-     TouchFooter();
-@@ -348,11 +1400,29 @@ void serveWebUIFile(
- ) {
-     AsyncWebServerResponse *response = nullptr;
+@@ -350,7 +1402,25 @@ void serveWebUIFile(
      FS *fs = NULL;
 -    if (setupSdCard()) {
 -        if (SD.exists("/BruceWebUI/" + filename)) fs = &SD;
@@ -24032,26 +23994,23 @@ index a8679bd6..3175c6f1 100644
      }
 +    if (!fs && LittleFS.exists("/BruceWebUI/" + filename)) fs = &LittleFS;
      if (fs) {
-         response = request->beginResponse(*fs, "/BruceWebUI/" + filename, contentType);
-     } else {
-@@ -361,6 +1431,7 @@ void serveWebUIFile(
-                          ";--sec-color:" + color565ToWebHex(bruceConfig.secColor) +
-                          ";--background:" + color565ToWebHex(bruceConfig.bgColor) + ";}";
+@@ -363,2 +1433,3 @@ void serveWebUIFile(
              AsyncWebServerResponse *themeResponse = request->beginResponse(200, "text/css", css);
 +            themeResponse->addHeader("Cache-Control", "no-store");
              request->send(themeResponse);
-             return;
-         }
-@@ -369,6 +1440,7 @@ void serveWebUIFile(
-             if (!response->addHeader("Content-Encoding", "gzip")) log_e("Failed to add gzip header");
-         }
+@@ -371,2 +1442,3 @@ void serveWebUIFile(
      }
 +    if (response) response->addHeader("Cache-Control", cacheControl);
      request->send(response);
- }
- 
-@@ -379,11 +1451,12 @@ void serveWebUIFile(
+@@ -379,9 +1451,17 @@ void serveWebUIFile(
  static bool startMdnsResponder() {
++#if defined(DSOLUTION_183_2MIC)
++    // On this board, joining the mDNS multicast group trips the lwIP/TLSF
++    // allocator during STA WebUI startup. LAN access by the displayed IP does
++    // not depend on mDNS, so leave the optional responder off.
++    Serial.println("[WebUI] mDNS disabled on DSolution; use the displayed LAN IP");
++    return false;
++#else
      RAM_LOG("before MDNS");
  
 -    if (!MDNS.begin(host)) {
@@ -24063,11 +24022,11 @@ index a8679bd6..3175c6f1 100644
      }
 +    MDNS.addService("http", "tcp", default_webserverporthttp);
  
-     RAM_LOG("after MDNS");
+@@ -389,2 +1469,3 @@ static bool startMdnsResponder() {
      return true;
-@@ -417,7 +1490,14 @@ void configureWebServer() {
-                 response->addHeader("Location", "/");
-                 response->addHeader("Set-Cookie", "BRUCESESSION=" + token + "; Path=/; HttpOnly");
++#endif
+ }
+@@ -419,3 +1500,10 @@ void configureWebServer() {
                  request->send(response);
 -                bruceConfig.addWebUISession(token);
 +                // RAM only, then persist from the UI task. saveFile() rewrites the
@@ -24079,33 +24038,23 @@ index a8679bd6..3175c6f1 100644
 +                bruceConfig.addWebUISessionInRam(token);
 +                webUiRequestConfigSave();
                  return;
-             }
-         }
-@@ -437,7 +1517,8 @@ void configureWebServer() {
-                 int end = c.indexOf(';', start);
-                 if (end == -1) end = c.length();
+@@ -439,3 +1527,4 @@ void configureWebServer() {
                  String token = c.substring(start, end);
 -                bruceConfig.removeWebUISession(token);
 +                bruceConfig.removeWebUISessionInRam(token);
 +                webUiRequestConfigSave();
              }
-         }
-         AsyncWebServerResponse *response = request->beginResponse(302);
-@@ -456,156 +1537,1647 @@ void configureWebServer() {
-     server->on("/index.js", HTTP_GET, [](AsyncWebServerRequest *request) {
-         serveWebUIFile(request, "index.js", "text/javascript", true, index_js, index_js_size);
+@@ -458,2 +1547,5 @@ void configureWebServer() {
      });
 +    server->on("/qr_local.js", HTTP_GET, [](AsyncWebServerRequest *request) {
 +        serveWebUIFile(request, "qr_local.js", "text/javascript", true, qr_local_js, qr_local_js_size);
 +    });
  
-     // System Info
-     server->on("/systeminfo", HTTP_GET, [](AsyncWebServerRequest *request) {
+@@ -462,3 +1554,2 @@ void configureWebServer() {
          if (checkUserWebAuth(request)) {
 -            char response_body[300];
              uint64_t LittleFSTotalBytes = LittleFS.totalBytes();
-             uint64_t LittleFSUsedBytes = LittleFS.usedBytes();
-             uint64_t SDTotalBytes = SD.totalBytes();
+@@ -467,23 +1558,108 @@ void configureWebServer() {
              uint64_t SDUsedBytes = SD.usedBytes();
 -            snprintf(
 -                response_body,
@@ -24235,7 +24184,7 @@ index a8679bd6..3175c6f1 100644
 +            resp += "\"}";
 +            request->send(200, "application/json", resp);
          }
-     });
+@@ -491,48 +1667,51 @@ void configureWebServer() {
  
 -    // Get Screen
 -    server->on("/getscreen", HTTP_GET, [](AsyncWebServerRequest *request) {
@@ -24307,7 +24256,7 @@ index a8679bd6..3175c6f1 100644
 +            bool updated=false;
 +            for (auto &e : bruceConfig.qrCodes) {
 +                if (e.menuName.equalsIgnoreCase(name)) { e.content = content; updated=true; break; }
-+            }
+             }
 +            // RAM only; addQrCodeEntry() would rewrite the whole config here.
 +            if (!updated) bruceConfig.qrCodes.push_back({name, content});
 +            webUiRequestConfigSave();
@@ -24326,11 +24275,11 @@ index a8679bd6..3175c6f1 100644
 +                webUiRequestConfigSave();
 +            } else {
 +                request->send(404, "application/json", "{\"ok\":false,\"msg\":\"QR not found\"}");
-             }
++            }
 +        } else {
 +            request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid action\"}");
          }
-     });
+@@ -540,67 +1719,1468 @@ void configureWebServer() {
  
 -    // Route to send a generic command (Tasmota compatible API)
 -    // https://tasmota.github.io/docs/Commands/#with-web-requests
@@ -24404,7 +24353,7 @@ index a8679bd6..3175c6f1 100644
 +            long v = 0;
 +            if (!parseBounded("delayMs", 0, 10000, v)) {
 +                request->send(400, "application/json", "{\"ok\":false,\"msg\":\"delayMs must be 0..10000\"}"); return;
-             }
++            }
 +            bruceConfig.badUsbAutoRun.delayMs = (uint16_t)v;
 +            bruceConfig.validateBadUsbAutoRun();
 +            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Delay set\"}");
@@ -24441,7 +24390,7 @@ index a8679bd6..3175c6f1 100644
 +            if (xTaskCreate(badUsbAutoRunTestTask, "badUsbAutoTest", 6144, nullptr, 1, nullptr) != pdPASS) {
 +                request->send(503, "application/json", "{\"ok\":false,\"msg\":\"Unable to schedule test\"}");
 +                return;
-+            }
+             }
 +            request->send(200, "application/json", "{\"ok\":true,\"msg\":\"Test run triggered — watch device screen\"}");
 +#else
 +            request->send(501, "application/json", "{\"ok\":false,\"msg\":\"USB HID unavailable\"}");
@@ -24526,9 +24475,7 @@ index a8679bd6..3175c6f1 100644
 -                bool useSD = false;
 -                if (fileSys == "SD") useSD = true;
 +        String prevMdns = bruceConfig.mdnsHost;
- 
--                FS *fs;
--                if (useSD) {
++
 +        if (request->hasArg("ownerName")) {
 +            String v = request->arg("ownerName");
 +            v.trim();
@@ -25856,15 +25803,8 @@ index a8679bd6..3175c6f1 100644
 +                String fileSys = request->arg("fs").c_str();
 +                bool useSD = false;
 +                if (fileSys == "SD") useSD = true;
-+
-+                FS *fs;
-+                if (useSD) {
-                     fs = &SD;
-                 } else fs = &LittleFS;
  
-@@ -632,6 +3204,11 @@ void configureWebServer() {
-                 } else {
-                     if (strcmp(fileAction.c_str(), "download") == 0) {
+@@ -634,2 +3214,7 @@ void configureWebServer() {
                          request->send(*fs, fileName, "application/octet-stream", true);
 +                    } else if (strcmp(fileAction.c_str(), "audio") == 0) {
 +                        String low = fileName;
@@ -25872,20 +25812,12 @@ index a8679bd6..3175c6f1 100644
 +                        String mime = low.endsWith(".mp3") ? "audio/mpeg" : "audio/wav";
 +                        request->send(*fs, fileName, mime, false);
                      } else if (strcmp(fileAction.c_str(), "image") == 0) {
-                         String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
-                         // https://www.iana.org/assignments/media-types/media-types.xhtml#image
-@@ -700,7 +3277,7 @@ void configureWebServer() {
- 
-                 File editFile = fs->open(fileName, FILE_WRITE);
+@@ -702,3 +3287,3 @@ void configureWebServer() {
                  if (editFile) {
 -                    if (editFile.write((const uint8_t *)fileContent.c_str(), fileContent.length())) {
 +                    if (editFile.write((const uint8_t *)fileContent.c_str(), fileContent.length()) == fileContent.length()) {
                          request->send(200, "text/plain", "File edited: " + fileName);
-                     } else {
-                         request->send(500, "text/plain", "Failed to write to file: " + fileName);
-@@ -720,7 +3297,13 @@ void configureWebServer() {
-     server->on(
-         "/upload",
+@@ -722,3 +3307,9 @@ void configureWebServer() {
          HTTP_POST,
 -        [](AsyncWebServerRequest *request) { request->send(200, "text/plain", "File upload completed"); },
 +        [](AsyncWebServerRequest *request) {
@@ -25896,11 +25828,7 @@ index a8679bd6..3175c6f1 100644
 +            } else request->send(200, "text/plain", "File upload completed");
 +        },
          handleUpload
-     );
- 
-@@ -730,13 +3313,436 @@ void configureWebServer() {
-             if (request->hasArg("usr") && request->hasArg("pwd")) {
-                 const char *usr = request->arg("usr").c_str();
+@@ -732,9 +3323,432 @@ void configureWebServer() {
                  const char *pwd = request->arg("pwd").c_str();
 -                bruceConfig.setWebUICreds(usr, pwd);
 -                request->send(
@@ -26337,11 +26265,7 @@ index a8679bd6..3175c6f1 100644
      });
 +
      server->begin();
-     Serial.println("Webserver started");
- }
-@@ -745,25 +3751,78 @@ void configureWebServer() {
- **  Function: startWebUi
- **  Start the WebUI
+@@ -747,15 +3761,67 @@ void configureWebServer() {
  **********************************************************************/
 -void startWebUi(bool mode_ap) {
 -    bool keepWifiConnected = false;
@@ -26418,18 +26342,11 @@ index a8679bd6..3175c6f1 100644
      if (!server) {
 -        // Clear this vector to free stack memory
          options.clear();
- 
-         Serial.println("Configuring Webserver ...");
-         if (psramFound()) server = (AsyncWebServer *)ps_malloc(sizeof(AsyncWebServer));
-         else server = (AsyncWebServer *)malloc(sizeof(AsyncWebServer));
+@@ -766,2 +3832,3 @@ void startWebUi(bool mode_ap) {
  
 +        if (!server) { displayError("Not enough memory for WebUI", true); return; }
          new (server) AsyncWebServer(default_webserverporthttp);
- 
-         configureWebServer();
-@@ -771,24 +3830,213 @@ void startWebUi(bool mode_ap) {
-         isWebUIActive = true;
-     }
+@@ -773,21 +3840,210 @@ void startWebUi(bool mode_ap) {
      tft.setLogging();
 -    drawWebUiScreen(mode_ap);
  
@@ -26653,7 +26570,6 @@ index a8679bd6..3175c6f1 100644
 +        s_webUiQueued = false;
 +        Serial.println("[WebUI] Failed to create autostart task");
      }
- }
 diff --git a/src/core/wifi/webInterface.h b/src/core/wifi/webInterface.h
 index d14ae9f0..38e411a2 100644
 --- a/src/core/wifi/webInterface.h

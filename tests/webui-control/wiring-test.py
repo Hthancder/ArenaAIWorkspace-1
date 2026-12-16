@@ -19,6 +19,11 @@ assert 'stopWebUiFromMenu(true)' in wifi
 assert 'static std::atomic<bool> sdProbeAttempted{false};' in web
 assert '!sdProbeAttempted.exchange(true)' in web
 assert 'if (!fs && LittleFS.exists("/BruceWebUI/" + filename)) fs = &LittleFS;' in web
+mdns_start = web[web.index('static bool startMdnsResponder() {'):]
+mdns_board_guard = mdns_start[:mdns_start.index('void configureWebServer()')]
+assert '#if defined(DSOLUTION_183_2MIC)' in mdns_board_guard
+assert 'mDNS disabled on DSolution; use the displayed LAN IP' in mdns_board_guard
+assert mdns_board_guard.index('return false;') < mdns_board_guard.index('#else') < mdns_board_guard.index('MDNS.begin(')
 portal = (root / 'src/modules/wifi/evil_portal.cpp').read_text()
 assert 'printFootnote("Deauth not configured")' in portal
 assert 'printFootnote("Deauth paused")' in portal
