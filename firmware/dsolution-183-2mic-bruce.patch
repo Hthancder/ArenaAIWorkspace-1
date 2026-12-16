@@ -433,10 +433,10 @@ index 00000000..0a5308a2
 +  Concurrent serial/audio tasks are not covered by the host tests; hardware stress testing is required.
 diff --git a/boards/dsolution-183-2mic/dsolution-183-2mic.ini b/boards/dsolution-183-2mic/dsolution-183-2mic.ini
 new file mode 100644
-index 00000000..453e7047
+index 00000000..5e0823cd
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/dsolution-183-2mic.ini
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,241 @@
 +; =====================================================================================
 +;  DSolution 1.83" 2-Mic  --  ESP32-S3 / NV3023 / ES7210 + ES8311
 +;
@@ -656,6 +656,7 @@ index 00000000..453e7047
 +	https://github.com/sayacom/WireGuard-ESP32-Arduino#feature/esp-netif
 +	paulstoffregen/Time@1.6.1
 +	LibSSH-ESP32
++	BruceWifite=symlink://lib/BruceWifite
 +	Adafruit BusIO=symlink://lib/Adafruit-BusIO
 +	https://github.com/rennancockles/SimpleCLI
 +	NTPClient@3.2.1
@@ -1625,18 +1626,18 @@ index 00000000..610fef1b
 +coredump, data, coredump, 0xFF0000, 0x10000,
 diff --git a/boards/dsolution-183-2mic/tinyusb_callbacks.cpp b/boards/dsolution-183-2mic/tinyusb_callbacks.cpp
 new file mode 100644
-index 00000000..ae33f125
+index 00000000..66ea47e4
 --- /dev/null
 +++ b/boards/dsolution-183-2mic/tinyusb_callbacks.cpp
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,33 @@
 +// Arduino's prebuilt TinyUSB archive may reference optional callbacks even when
 +// its weak-default object is not selected from libFrameworkArduino.a. Keep
 +// these weak fallbacks local to this board; framework/application definitions
 +// take precedence when they are present.
 +#include <tusb.h>
++#include <esp_system.h>
 +
 +extern "C" {
-+#if CFG_TUD_DFU
 +__attribute__((weak)) uint32_t tud_dfu_get_timeout_cb(uint8_t alt, uint8_t state) {
 +    (void)alt;
 +    (void)state;
@@ -1653,19 +1654,14 @@ index 00000000..ae33f125
 +__attribute__((weak)) void tud_dfu_manifest_cb(uint8_t alt) {
 +    (void)alt;
 +}
-+#endif
 +
-+#if CFG_TUD_DFU_RUNTIME
-+__attribute__((weak)) void tud_dfu_runtime_reboot_to_dfu_cb(void) {}
-+#endif
++__attribute__((weak)) void tud_dfu_runtime_reboot_to_dfu_cb(void) { esp_restart(); }
 +
-+#if CFG_TUD_NCM
 +__attribute__((weak)) bool tud_network_recv_cb(const uint8_t *src, uint16_t size) {
 +    (void)src;
 +    (void)size;
 +    return false;
 +}
-+#endif
 +}
 diff --git a/embedded_resources/web_interface/index.css b/embedded_resources/web_interface/index.css
 index bda7b42a..0bbd995f 100644
