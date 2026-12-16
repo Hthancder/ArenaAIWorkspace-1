@@ -267,6 +267,37 @@ jobs:
           fi
           while IFS= read -r line; do [ -n "$line" ] && echo "::notice title=build report::$line"; done < report.txt
 
+      - name: Decode the reported allocator panic addresses
+        if: always()
+        working-directory: /tmp/Bruce
+        run: |
+          ELF=.pio/build/dsolution-183-2mic/firmware.elf
+          A2L=$(find "$HOME/.platformio/packages" -type f -name 'xtensa-esp32s3-elf-addr2line' 2>/dev/null | head -n 1)
+          if [ ! -f "$ELF" ] || [ -z "$A2L" ]; then
+            echo "::warning title=panic symbolization::ELF or Xtensa addr2line unavailable; build report remains authoritative"
+            exit 0
+          fi
+          ELF_SHA=$(sha256sum "$ELF" | cut -c1-9)
+          echo "::notice title=panic ELF SHA256::$ELF_SHA"
+          for addr in \
+            0x40384c09 0x40384bd1 0x4038be56 0x4038af75 0x4038a96d 0x4038aad0 \
+            0x4037804b 0x40378065 0x40378294 0x4221000d 0x422112b7 0x422196e6 \
+            0x422199ce 0x422529e6 0x42252bf4 0x4220c199 0x42252d75 0x4224fd98 \
+            0x4224e9ef 0x4225012a 0x420a545e 0x420fd3a9 0x420ffe3a 0x4211465b \
+            0x42114c75 0x420bd0ff 0x421144f2 0x42310c05 0x420d10a1 0x42310c6b \
+            0x420c6815 0x42118110 0x421f746e 0x40385bb5; do
+            decoded=$("$A2L" -pfiaC -e "$ELF" "$addr" 2>&1 | tr '\n' ' ')
+            echo "::notice title=panic frame $addr::$decoded"
+          done
+
+      - name: Upload firmware ELF for crash decoding
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DSolution-183-2mic-debug-elf
+          path: /tmp/Bruce/.pio/build/dsolution-183-2mic/firmware.elf
+          if-no-files-found: warn
+
       - name: Publish build diagnostics issue
         if: failure() && github.ref != 'refs/heads/arena/8d69f494-arenaaiworkspace-1'
         working-directory: /tmp/Bruce
