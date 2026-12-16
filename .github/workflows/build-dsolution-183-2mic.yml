@@ -279,6 +279,7 @@ jobs:
           fi
           ELF_SHA=$(sha256sum "$ELF" | cut -c1-9)
           echo "::notice title=panic ELF SHA256::$ELF_SHA"
+          frames=''
           for addr in \
             0x40384c09 0x40384bd1 0x4038be56 0x4038af75 0x4038a96d 0x4038aad0 \
             0x4037804b 0x40378065 0x40378294 0x4221000d 0x422112b7 0x422196e6 \
@@ -287,8 +288,11 @@ jobs:
             0x42114c75 0x420bd0ff 0x421144f2 0x42310c05 0x420d10a1 0x42310c6b \
             0x420c6815 0x42118110 0x421f746e 0x40385bb5; do
             decoded=$("$A2L" -pfiaC -e "$ELF" "$addr" 2>&1 | tr '\n' ' ')
-            echo "::notice title=panic frame $addr::$decoded"
+            frames+="$addr: $decoded%0A"
           done
+          # GitHub keeps only a small number of annotations per step; emit the
+          # complete backtrace in one annotation so app frames are not dropped.
+          echo "::notice title=panic frame map::$frames"
 
       - name: Upload firmware ELF for crash decoding
         if: always()
