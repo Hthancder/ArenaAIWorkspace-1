@@ -20,6 +20,7 @@ struct OmniTranslatePrefsView: View {
     @State private var contextWindowLines: Int
 
     @State private var promptStyle: OmniTranslatePromptStyle
+    @State private var customPromptTemplate: String
     @State private var customSystemPrompt: String
     @State private var defaultTargetLanguage: String
     @State private var tapBubbleAction: OmniTranslateBubbleTapAction
@@ -75,6 +76,7 @@ struct OmniTranslatePrefsView: View {
         _contextWindowLines = State(initialValue: s.contextWindowLines)
 
         _promptStyle = State(initialValue: s.promptStyle)
+        _customPromptTemplate = State(initialValue: s.customPromptTemplate)
         _customSystemPrompt = State(initialValue: s.customSystemPrompt)
         _defaultTargetLanguage = State(initialValue: s.defaultTargetLanguage)
         _tapBubbleAction = State(initialValue: s.tapBubbleAction)
@@ -159,21 +161,23 @@ struct OmniTranslatePrefsView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(promptStyle == .custom ? "Custom Prompt Template" : "Extra Prompt Hint / Context (Optional)")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
                 if promptStyle == .custom {
-                    TextEditor(text: $customSystemPrompt)
+                    Text("Custom Prompt Template")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    TextEditor(text: $customPromptTemplate)
                         .font(.system(.caption, design: .monospaced))
                         .frame(minHeight: 92)
                         .overlay(
                             RoundedRectangle(cornerRadius: 8)
                                 .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
                         )
-                } else {
-                    TextField("e.g. Keep RPG skill & item names in English", text: $customSystemPrompt)
-                        .textFieldStyle(.roundedBorder)
                 }
+                Text("Extra Prompt Hint / Context (Optional)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                TextField("e.g. Keep RPG skill & item names in English", text: $customSystemPrompt)
+                    .textFieldStyle(.roundedBorder)
             }
         }
     }
@@ -485,6 +489,7 @@ struct OmniTranslatePrefsView: View {
             s.stripThinkingTags = stripThinkingTags
             s.contextWindowLines = contextWindowLines
             s.promptStyle = promptStyle
+            s.customPromptTemplate = customPromptTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
             s.customSystemPrompt = customSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             s.defaultTargetLanguage = defaultTargetLanguage
             s.tapBubbleAction = tapBubbleAction

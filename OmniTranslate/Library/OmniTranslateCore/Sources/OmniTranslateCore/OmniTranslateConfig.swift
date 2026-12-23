@@ -3,6 +3,7 @@
 //  OmniTranslateCore
 //
 
+import Combine
 import CoreFoundation
 import Foundation
 import UIKit

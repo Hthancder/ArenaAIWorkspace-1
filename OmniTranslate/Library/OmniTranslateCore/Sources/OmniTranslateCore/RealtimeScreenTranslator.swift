@@ -2060,7 +2060,7 @@ private final class RealtimeGameSettingsController: UIViewController {
     private let onApply: (RealtimeTranslateOptions, String) -> Void
 
     private let langControl = UISegmentedControl()
-    private let styleControl = UISegmentedControl(items: OmniTranslateOverlayStyle.allCases.map(\.displayTitle))
+    private let styleControl = UISegmentedControl(items: OmniTranslateOverlayStyle.allCases.map(\.displayName))
     private let layoutControl = UISegmentedControl(items: RealtimeLayoutMode.allCases.map(\.displayTitle))
     private let speedControl = UISegmentedControl(items: ["Fast 0.6s", "Normal 1.1s", "Eco 2.0s"])
     private let promptControl = UISegmentedControl(items: ["UI", "RPG", "Manga", "Literal"])
