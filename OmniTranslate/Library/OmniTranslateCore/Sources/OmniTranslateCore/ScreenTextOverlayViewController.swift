@@ -358,13 +358,21 @@ final class ScreenTextOverlayViewController: UIViewController {
         translateHereButton.isEnabled = false
         hintLabel.text = "Translating screenshot via Vision AI..."
 
-        let targetLang = OmniTranslateConfig.shared.settings.defaultTargetLanguage
-        let sysPrompt = "You are a visual screen & game translator. Translate all visible foreign text in the screenshot concisely into \(targetLang), grouped cleanly by area/UI element."
+        let cfg = OmniTranslateConfig.shared.effectiveSettings()
+        let targetLang = cfg.defaultTargetLanguage
+        let sysPrompt = OmniTranslateClient.buildGameSystemPrompt(
+            targetLanguage: targetLang,
+            glossary: "",
+            recentHistory: [],
+            settings: cfg,
+            numberedBatch: false
+        )
         OmniTranslateClient.chatCompletion(
             systemPrompt: sysPrompt,
-            userPrompt: "Translate all visible text in this screenshot into \(targetLang).",
+            userPrompt: "Read and translate all visible foreign text in this screenshot cleanly into \(targetLang), grouped by area/UI element.",
             imageJPEGData: jpeg,
-            temperature: 0.2
+            targetLanguageForFreeFallback: targetLang,
+            settings: cfg
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -457,12 +465,20 @@ final class ScreenTextOverlayViewController: UIViewController {
         translateHereButton.isEnabled = false
         hintLabel.text = "Translating selection..."
 
-        let targetLang = OmniTranslateConfig.shared.settings.defaultTargetLanguage
-        let sysPrompt = "Translate the user's selected screen text naturally and accurately into \(targetLang). Output only the translation."
+        let cfg = OmniTranslateConfig.shared.effectiveSettings()
+        let targetLang = cfg.defaultTargetLanguage
+        let sysPrompt = OmniTranslateClient.buildGameSystemPrompt(
+            targetLanguage: targetLang,
+            glossary: "",
+            recentHistory: [],
+            settings: cfg,
+            numberedBatch: false
+        )
         OmniTranslateClient.chatCompletion(
             systemPrompt: sysPrompt,
             userPrompt: combined,
-            targetLanguageForFreeFallback: targetLang
+            targetLanguageForFreeFallback: targetLang,
+            settings: cfg
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -507,7 +523,7 @@ final class ScreenTextOverlayViewController: UIViewController {
             "[\(idx + 1)] \(blk.text.replacingOccurrences(of: "\n", with: " "))"
         }.joined(separator: "\n")
 
-        let cfg = OmniTranslateConfig.shared.settings
+        let cfg = OmniTranslateConfig.shared.effectiveSettings()
         let targetLang = cfg.defaultTargetLanguage
         let defaultTarget = targetLang.isEmpty ? "Vietnamese" : targetLang
         let sysPrompt = OmniTranslateClient.buildGameSystemPrompt(
@@ -521,7 +537,8 @@ final class ScreenTextOverlayViewController: UIViewController {
         OmniTranslateClient.chatCompletion(
             systemPrompt: sysPrompt,
             userPrompt: numberedInput,
-            targetLanguageForFreeFallback: defaultTarget
+            targetLanguageForFreeFallback: defaultTarget,
+            settings: cfg
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -664,13 +681,62 @@ final class ScreenTextOverlayViewController: UIViewController {
         guard !isProcessingOCR, let snapshot else { return }
         isProcessingOCR = true
         ocrSpinner.startAnimating()
+        let cfg = OmniTranslateConfig.shared.effectiveSettings()
+
+        if cfg.recognitionMode == .visionAIDirect,
+           let cropped = Self.cropSnapshot(snapshot, regionInWindow: rect, windowBounds: view.bounds),
+           let jpeg = cropped.jpegData(compressionQuality: 0.78)
+        {
+            hintLabel.text = "Reading & translating region via Vision AI..."
+            let lang = cfg.defaultTargetLanguage
+            OmniTranslateClient.visionTranslateScreen(
+                imageJPEGData: jpeg,
+                targetLanguage: lang,
+                glossary: "",
+                settings: cfg
+            ) { [weak self] res in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isProcessingOCR = false
+                    self.ocrSpinner.stopAnimating()
+                    switch res {
+                    case let .success(detections) where !detections.isEmpty:
+                        let requests = detections.map { det in
+                            let subFrame = CGRect(
+                                x: rect.minX + det.normalizedRect.minX * rect.width,
+                                y: rect.minY + det.normalizedRect.minY * rect.height,
+                                width: max(40, det.normalizedRect.width * rect.width),
+                                height: max(22, det.normalizedRect.height * rect.height)
+                            )
+                            return InPlaceReplacementRequest(
+                                frameInWindow: subFrame,
+                                originalText: det.originalText,
+                                replacedText: det.translatedText,
+                                targetView: nil,
+                                selectedNSRange: nil
+                            )
+                        }
+                        let win = self.sourceWindow
+                        let snap = self.snapshot
+                        self.didTapClose()
+                        InPlaceTextReplacementManager.shared.applyReplacements(requests: requests, in: win, snapshot: snap)
+                    case .success:
+                        self.hintLabel.text = "No text found in that region."
+                    case let .failure(err):
+                        self.hintLabel.text = err.localizedDescription
+                    }
+                }
+            }
+            return
+        }
+
         hintLabel.text = "Recognizing selected area..."
 
         ScreenTextScanner.recognizeText(
             in: snapshot,
             windowBounds: view.bounds,
             regionInWindow: rect,
-            preferredLanguages: OmniTranslateConfig.shared.settings.ocrPreferredLanguages
+            preferredLanguages: cfg.ocrPreferredLanguages
         ) { [weak self] ocrBlocks in
             guard let self else { return }
             self.isProcessingOCR = false
@@ -682,5 +748,19 @@ final class ScreenTextOverlayViewController: UIViewController {
                 self.hintLabel.text = "No text found in that region."
             }
         }
+    }
+
+    private static func cropSnapshot(_ image: UIImage, regionInWindow: CGRect, windowBounds: CGRect) -> UIImage? {
+        guard let cg = image.cgImage, windowBounds.width > 0, windowBounds.height > 0 else { return nil }
+        let sx = CGFloat(cg.width) / windowBounds.width
+        let sy = CGFloat(cg.height) / windowBounds.height
+        let pxRect = CGRect(
+            x: max(0, regionInWindow.minX * sx),
+            y: max(0, regionInWindow.minY * sy),
+            width: min(CGFloat(cg.width), regionInWindow.width * sx),
+            height: min(CGFloat(cg.height), regionInWindow.height * sy)
+        ).integral
+        guard let cropped = cg.cropping(to: pxRect) else { return nil }
+        return UIImage(cgImage: cropped, scale: image.scale, orientation: image.imageOrientation)
     }
 }

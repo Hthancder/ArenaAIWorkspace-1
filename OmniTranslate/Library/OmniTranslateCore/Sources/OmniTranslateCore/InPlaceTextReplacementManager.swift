@@ -456,8 +456,12 @@ final class InPlaceTextReplacementManager: NSObject {
     ) -> [InPlaceReplacementEntry] {
         guard !requests.isEmpty else { return [] }
         let resolvedSnap = snapshot ?? ScreenTextScanner.captureSnapshot(of: sourceWindow)
-        let settings = OmniTranslateConfig.shared.settings
+        let settings = OmniTranslateConfig.shared.effectiveSettings()
         let usePatch = settings.defaultOverlayStyle == .seamlessInpaint
+        let matchInk = settings.textColorMode == .autoOriginalInk
+        let textAlpha = CGFloat(max(0.15, min(1.0, settings.textOpacity)))
+        let bgAlpha = CGFloat(max(0.0, min(1.0, settings.bgOpacity)))
+
         return requests.compactMap { item in
             let trimmed = item.replacedText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
@@ -467,18 +471,50 @@ final class InPlaceTextReplacementManager: NSObject {
                     in: snap,
                     rectInWindow: clampedFrame,
                     windowBounds: sourceWindow.bounds,
-                    matchOriginalInk: settings.matchOriginalInkColor,
+                    matchOriginalInk: matchInk,
                     generatePatch: usePatch
                 )
+
+                let resolvedBg: UIColor
+                switch settings.defaultOverlayStyle {
+                case .transparentOutline:
+                    resolvedBg = .clear
+                case .darkGlass:
+                    resolvedBg = UIColor.black.withAlphaComponent(bgAlpha)
+                case .customColor:
+                    resolvedBg = (UIColor(otHex: settings.customBgColorHex) ?? .black).withAlphaComponent(bgAlpha)
+                case .seamlessInpaint, .adaptiveGradient:
+                    resolvedBg = sampled.primaryBg.withAlphaComponent(bgAlpha)
+                }
+
+                let resolvedTextColor: UIColor
+                switch settings.textColorMode {
+                case .custom:
+                    resolvedTextColor = (UIColor(otHex: settings.customTextColorHex) ?? .white).withAlphaComponent(textAlpha)
+                case .autoContrast:
+                    let contrastFg = SeamlessInpainter.contrastRatio(resolvedBg, .white) >= SeamlessInpainter.contrastRatio(resolvedBg, .black) ? UIColor.white : UIColor.black
+                    resolvedTextColor = contrastFg.withAlphaComponent(textAlpha)
+                case .autoOriginalInk:
+                    resolvedTextColor = sampled.textColor.withAlphaComponent(textAlpha)
+                }
+
+                let resolvedStrokeColor = UIColor(otHex: settings.strokeColorHex) ?? sampled.strokeColor
+                let needsStroke: Bool
+                switch settings.strokeMode {
+                case .alwaysOn: needsStroke = true
+                case .off: needsStroke = false
+                case .auto: needsStroke = sampled.needsStroke || settings.defaultOverlayStyle == .transparentOutline
+                }
+
                 return InPlaceReplacementEntry(
                     frameInWindow: clampedFrame,
                     originalText: item.originalText,
                     replacedText: trimmed,
-                    backgroundColor: sampled.primaryBg,
-                    textColor: sampled.textColor,
-                    inpaintedPatch: sampled.inpaintedPatch,
-                    needsStroke: sampled.needsStroke,
-                    strokeColor: sampled.strokeColor,
+                    backgroundColor: resolvedBg,
+                    textColor: resolvedTextColor,
+                    inpaintedPatch: usePatch ? sampled.inpaintedPatch : nil,
+                    needsStroke: needsStroke,
+                    strokeColor: resolvedStrokeColor,
                     showingOriginal: false
                 )
             }
@@ -486,10 +522,10 @@ final class InPlaceTextReplacementManager: NSObject {
                 frameInWindow: clampedFrame,
                 originalText: item.originalText,
                 replacedText: trimmed,
-                backgroundColor: UIColor.black.withAlphaComponent(0.78),
-                textColor: .white,
+                backgroundColor: UIColor.black.withAlphaComponent(bgAlpha),
+                textColor: UIColor.white.withAlphaComponent(textAlpha),
                 inpaintedPatch: nil,
-                needsStroke: false,
+                needsStroke: settings.strokeMode == .alwaysOn,
                 strokeColor: .black,
                 showingOriginal: false
             )
@@ -1088,21 +1124,27 @@ private final class InPlaceCardView: UIView {
         self.entry = entry
         super.init(frame: .zero)
 
-        let cfg = OmniTranslateConfig.shared.settings
+        let cfg = OmniTranslateConfig.shared.effectiveSettings()
         let minWidth = max(entry.frameInWindow.width, 64)
         let targetWidth = min(maxBounds.width - 16, minWidth)
         let originX = max(8, min(maxBounds.width - targetWidth - 8, entry.frameInWindow.origin.x))
 
+        let pad = CGFloat(max(1, min(12, cfg.boxPadding)))
         textView.backgroundColor = .clear
         textView.isEditable = false
         textView.isSelectable = false
-        textView.textContainerInset = UIEdgeInsets(top: 3, left: 4, bottom: 3, right: 4)
+        textView.textContainerInset = UIEdgeInsets(top: max(1, pad * 0.6), left: pad, bottom: max(1, pad * 0.6), right: pad)
         textView.textContainer.lineFragmentPadding = 0
-        textView.font = Self.pickBestFont(
-            for: entry.replacedText,
-            fitting: CGSize(width: targetWidth, height: entry.frameInWindow.height),
-            weight: cfg.overlayFontWeight.uiFontWeight
-        )
+        if cfg.fontSizeMode == .fixed {
+            let fixedSz = CGFloat(max(9, min(32, cfg.fixedFontSize)))
+            textView.font = cfg.fontFamily.makeUIFont(size: fixedSz, weight: cfg.overlayFontWeight.uiFontWeight, customName: cfg.customFontName)
+        } else {
+            textView.font = Self.pickBestFont(
+                for: entry.replacedText,
+                fitting: CGSize(width: targetWidth, height: entry.frameInWindow.height),
+                cfg: cfg
+            )
+        }
 
         let measure = textView.sizeThatFits(CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude))
         let maxHeight = max(entry.frameInWindow.height, min(maxBounds.height * 0.48, ceil(measure.height) + 4))
@@ -1194,9 +1236,10 @@ private final class InPlaceCardView: UIView {
         }
     }
 
-    private static func pickBestFont(for text: String, fitting size: CGSize, weight: UIFont.Weight) -> UIFont {
-        for fontSize in stride(from: 15.0, through: 10.5, by: -0.8) {
-            let font = UIFont.systemFont(ofSize: fontSize, weight: weight)
+    private static func pickBestFont(for text: String, fitting size: CGSize, cfg: OmniTranslateSettings) -> UIFont {
+        let scale = CGFloat(max(0.7, min(1.6, cfg.autoFontScale)))
+        for fontSize in stride(from: 15.0 * scale, through: 10.0, by: -0.8) {
+            let font = cfg.fontFamily.makeUIFont(size: fontSize, weight: cfg.overlayFontWeight.uiFontWeight, customName: cfg.customFontName)
             let rect = (text as NSString).boundingRect(
                 with: CGSize(width: max(40, size.width - 10), height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
@@ -1207,7 +1250,7 @@ private final class InPlaceCardView: UIView {
                 return font
             }
         }
-        return UIFont.systemFont(ofSize: 11.0, weight: weight)
+        return cfg.fontFamily.makeUIFont(size: 11.0 * scale, weight: cfg.overlayFontWeight.uiFontWeight, customName: cfg.customFontName)
     }
 
     @objc private func handleTap() {
