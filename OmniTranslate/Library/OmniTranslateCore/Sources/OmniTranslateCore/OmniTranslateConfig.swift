@@ -1215,6 +1215,22 @@ public final class OmniTranslateConfig: ObservableObject {
         return true
     }
 
+    @discardableResult
+    public func toggleCurrentAppDisabled() -> Bool {
+        guard let bid = Bundle.main.bundleIdentifier, !bid.isEmpty else { return false }
+        var nowDisabled = false
+        update { s in
+            if let idx = s.disabledBundleIDs.firstIndex(where: { $0.caseInsensitiveCompare(bid) == .orderedSame }) {
+                s.disabledBundleIDs.remove(at: idx)
+                nowDisabled = false
+            } else {
+                s.disabledBundleIDs.append(bid)
+                nowDisabled = true
+            }
+        }
+        return nowDisabled
+    }
+
     public func effectiveSettings(for bundleID: String = Bundle.main.bundleIdentifier ?? "") -> OmniTranslateSettings {
         settings.resolvedForApp(bundleID: bundleID)
     }
