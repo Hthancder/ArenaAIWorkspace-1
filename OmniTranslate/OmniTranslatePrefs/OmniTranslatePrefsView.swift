@@ -196,22 +196,22 @@ struct OmniTranslatePrefsView: View {
             if providerSource != .googleFree && providerSource != .aigate {
                 Menu("Apply Quick Provider Preset") {
                     Button("OpenAI (gpt-4o-mini)") {
-                        applyPreset(url: "https://api.openai.com/v1", model: "gpt-4o-mini", vision: "gpt-4o-mini", path: .chatCompletions)
+                        applyPreset(url: "https://api.openai.com/v1", model: "gpt-4o-mini", vision: "gpt-4o-mini", path: .auto)
                     }
                     Button("Google Gemini (OpenAI Compat)") {
-                        applyPreset(url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.0-flash", vision: "gemini-2.0-flash", path: .chatCompletions)
+                        applyPreset(url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.0-flash", vision: "gemini-2.0-flash", path: .auto)
                     }
                     Button("Groq (Llama 3.3 70B)") {
-                        applyPreset(url: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", vision: "", path: .chatCompletions)
+                        applyPreset(url: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", vision: "", path: .auto)
                     }
                     Button("DeepSeek (deepseek-chat)") {
-                        applyPreset(url: "https://api.deepseek.com/v1", model: "deepseek-chat", vision: "", path: .chatCompletions)
+                        applyPreset(url: "https://api.deepseek.com/v1", model: "deepseek-chat", vision: "", path: .auto)
                     }
                     Button("OpenRouter") {
-                        applyPreset(url: "https://openrouter.ai/api/v1", model: "google/gemini-2.0-flash-001", vision: "google/gemini-2.0-flash-001", path: .chatCompletions)
+                        applyPreset(url: "https://openrouter.ai/api/v1", model: "google/gemini-2.0-flash-001", vision: "google/gemini-2.0-flash-001", path: .auto)
                     }
                     Button("Local Ollama (127.0.0.1:11434)") {
-                        applyPreset(url: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b", vision: "", path: .chatCompletions)
+                        applyPreset(url: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b", vision: "", path: .auto)
                     }
                 }
 
@@ -518,20 +518,22 @@ struct OmniTranslatePrefsView: View {
         persistAll()
         isFetchingModels = true
         statusMessage = nil
-        OmniTranslateClient.fetchModels { result in
-            isFetchingModels = false
-            switch result {
-            case let .success(list):
-                availableModels = list
-                if model.isEmpty, let first = list.first {
-                    model = first
+        OmniTranslateClient.fetchModels(settings: config.settings) { result in
+            DispatchQueue.main.async {
+                isFetchingModels = false
+                switch result {
+                case let .success(list):
+                    availableModels = list
+                    if model.isEmpty, let first = list.first {
+                        model = first
+                    }
+                    persistAll()
+                    statusMessage = "Loaded \(list.count) model(s)."
+                    statusIsError = false
+                case let .failure(err):
+                    statusMessage = err.localizedDescription
+                    statusIsError = true
                 }
-                persistAll()
-                statusMessage = "Loaded \(list.count) model(s)."
-                statusIsError = false
-            case let .failure(err):
-                statusMessage = err.localizedDescription
-                statusIsError = true
             }
         }
     }

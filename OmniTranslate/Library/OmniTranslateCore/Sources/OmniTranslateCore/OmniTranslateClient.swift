@@ -389,8 +389,33 @@ public enum OmniTranslateClient {
         }
     }
 
+    public static func testConnection(
+        settings: OmniTranslateSettings = OmniTranslateConfig.shared.settings,
+        completion: @escaping (Result<String, Error>) -> Void
+    ) {
+        let start = CFAbsoluteTimeGetCurrent()
+        chatCompletion(
+            systemPrompt: "Reply with exactly: OK",
+            userPrompt: "OK",
+            targetLanguageForFreeFallback: "English",
+            temperature: 0.0,
+            settings: settings
+        ) { result in
+            let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - start) * 1000).rounded())
+            DispatchQueue.main.async {
+                switch result {
+                case let .success(reply):
+                    let preview = String(reply.prefix(36)).replacingOccurrences(of: "\n", with: " ")
+                    completion(.success("Connected (\(elapsedMs) ms): \(preview)"))
+                case let .failure(err):
+                    completion(.failure(err))
+                }
+            }
+        }
+    }
+
     public static func fetchModels(
-        settings: OmniTranslateSettings,
+        settings: OmniTranslateSettings = OmniTranslateConfig.shared.settings,
         completion: @escaping (Result<[String], Error>) -> Void
     ) {
         resolveEndpoint(settings: settings) { resolved in
