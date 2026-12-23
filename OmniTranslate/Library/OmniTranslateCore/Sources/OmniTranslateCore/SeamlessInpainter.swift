@@ -399,7 +399,7 @@ enum SeamlessInpainter {
 
     static func relativeLuminance(_ color: UIColor) -> Double {
         var r: CGFloat = 0, g: CGFloat = 0, bl: CGFloat = 0, a: CGFloat = 0
-        guard color.getRed(&r, green: &g, blue: &bl, alpha: &a) else {
+        if !color.getRed(&r, green: &g, blue: &bl, alpha: &a) {
             var white: CGFloat = 0
             color.getWhite(&white, alpha: &a)
             r = white; g = white; bl = white
