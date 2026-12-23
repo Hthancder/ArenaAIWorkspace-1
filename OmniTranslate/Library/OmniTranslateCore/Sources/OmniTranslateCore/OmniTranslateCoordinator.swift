@@ -16,13 +16,15 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
     )
 
     private let attachedWindows = NSHashTable<UIWindow>.weakObjects()
-    private weak var bubbleWindow: UIWindow?
-    private var bubbleButton: UIButton?
+    private weak var sourceWindow: UIWindow?
+    private var bubbleWindow: OmniTranslateBubbleWindow?
+    private var bubbleVC: OmniTranslateBubbleViewController?
     private var bubbleDimTimer: Timer?
     private var isOverlayPresented = false
     private var isKeyboardVisible = false
     private var hiddenForCurrentSession = false
     private var lastShakeTriggerAt: Date = .distantPast
+    private var lastBubbleTapAt: Date = .distantPast
 
     private var isPrimaryOwner: Bool {
         guard let existing = objc_getAssociatedObject(UIApplication.shared, Self.ownerPointerKey) as AnyObject? else {
@@ -77,6 +79,9 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
             attachedWindows.add(window)
             syncGestures(on: window)
         }
+        if sourceWindow == nil || window.isKeyWindow {
+            sourceWindow = window
+        }
         syncFloatingBubble(in: window)
     }
 
@@ -107,7 +112,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
                 InPlaceTextReplacementManager.shared.clearAll()
                 return
             }
-            if let keyWin = self.attachedWindows.allObjects.first(where: { $0.isKeyWindow }) ?? self.attachedWindows.allObjects.first {
+            if let keyWin = self.resolveActiveSourceWindow() {
                 self.syncFloatingBubble(in: keyWin)
             } else if !settings.floatingBubbleEnabled {
                 self.removeBubble()
@@ -117,12 +122,12 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
 
     @objc private func handleKeyboardWillShow() {
         isKeyboardVisible = true
-        bubbleButton?.isHidden = true
+        bubbleVC?.bubbleButton.isHidden = true
     }
 
     @objc private func handleKeyboardWillHide() {
         isKeyboardVisible = false
-        if let btn = bubbleButton,
+        if let btn = bubbleVC?.bubbleButton,
            OmniTranslateConfig.shared.isEnabledForCurrentApp,
            OmniTranslateConfig.shared.settings.floatingBubbleEnabled,
            !isOverlayPresented,
@@ -131,6 +136,28 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
             btn.isHidden = false
             scheduleBubbleDim()
         }
+    }
+
+    private func resolveActiveSourceWindow() -> UIWindow? {
+        if let k = attachedWindows.allObjects.first(where: { $0.isKeyWindow && !$0.isHidden }) {
+            return k
+        }
+        if let s = sourceWindow, !s.isHidden {
+            return s
+        }
+        if let first = attachedWindows.allObjects.first(where: { !$0.isHidden }) {
+            return first
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let ws = scene as? UIWindowScene else { continue }
+            for win in ws.windows where win.windowLevel == .normal && !win.isHidden {
+                let clsName = NSStringFromClass(type(of: win))
+                if !clsName.contains("OmniTranslate") && !clsName.contains("RealtimeGame") && !clsName.contains("TextEffects") {
+                    return win
+                }
+            }
+        }
+        return nil
     }
 
     private func syncGestures(on window: UIWindow) {
@@ -242,7 +269,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
         presentPicker(in: win, forceFullOCR: true)
     }
 
-    // MARK: - Floating Bubble
+    // MARK: - Dedicated Pass-Through Floating Bubble Window
 
     private func syncFloatingBubble(in window: UIWindow) {
         guard OmniTranslateConfig.shared.isEnabledForCurrentApp,
@@ -253,81 +280,81 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
             return
         }
 
-        if let existing = bubbleButton, existing.superview === window {
-            existing.isHidden = isOverlayPresented || isKeyboardVisible
-            window.bringSubviewToFront(existing)
+        sourceWindow = window
+
+        if let existingWin = bubbleWindow, let vc = bubbleVC {
+            if existingWin.windowScene !== window.windowScene, let scene = window.windowScene {
+                existingWin.windowScene = scene
+            }
+            if existingWin.bounds.size != window.bounds.size {
+                existingWin.frame = window.bounds
+                vc.repositionBubbleIfNeeded()
+            }
+            existingWin.isHidden = false
+            vc.bubbleButton.isHidden = isOverlayPresented || isKeyboardVisible
             return
         }
 
         removeBubble()
 
-        let btn = UIButton(type: .custom)
-        btn.tag = Self.bubbleViewTag
-        btn.frame = initialBubbleFrame(in: window)
-        btn.backgroundColor = UIColor(red: 0.04, green: 0.14, blue: 0.24, alpha: 0.88)
-        btn.layer.cornerRadius = 19
-        btn.layer.borderWidth = 1.1
-        btn.layer.borderColor = UIColor.systemTeal.withAlphaComponent(0.75).cgColor
-        btn.layer.shadowColor = UIColor.black.cgColor
-        btn.layer.shadowOpacity = 0.28
-        btn.layer.shadowRadius = 7
-        btn.layer.shadowOffset = CGSize(width: 0, height: 3)
+        let vc = OmniTranslateBubbleViewController()
+        vc.onTap = { [weak self] in
+            self?.handleBubbleTap()
+        }
+        vc.onLongPress = { [weak self] in
+            self?.handleBubbleLongPress()
+        }
+        vc.onDragBegan = { [weak self] in
+            self?.bubbleDimTimer?.invalidate()
+        }
+        vc.onDragEnded = { [weak self] in
+            self?.scheduleBubbleDim()
+        }
 
-        let iconCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .bold)
-        btn.setImage(UIImage(systemName: "character.bubble.fill", withConfiguration: iconCfg), for: .normal)
-        btn.tintColor = .systemTeal
-        btn.alpha = 0.9
+        let bWin: OmniTranslateBubbleWindow
+        if let scene = window.windowScene {
+            bWin = OmniTranslateBubbleWindow(windowScene: scene)
+        } else {
+            bWin = OmniTranslateBubbleWindow(frame: window.bounds)
+        }
+        bWin.frame = window.bounds
+        bWin.backgroundColor = .clear
+        bWin.isOpaque = false
+        bWin.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.statusBar.rawValue + 18)
+        bWin.rootViewController = vc
+        bWin.isHidden = false
 
-        btn.addTarget(self, action: #selector(didTapFloatingBubble), for: .touchUpInside)
-
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleBubblePan(_:)))
-        btn.addGestureRecognizer(pan)
-
-        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleBubbleLongPress(_:)))
-        hold.minimumPressDuration = 0.45
-        btn.addGestureRecognizer(hold)
-
-        window.addSubview(btn)
-        bubbleWindow = window
-        bubbleButton = btn
+        bubbleWindow = bWin
+        bubbleVC = vc
         scheduleBubbleDim()
     }
 
     private func removeBubble() {
         bubbleDimTimer?.invalidate()
         bubbleDimTimer = nil
-        if let btn = bubbleButton {
-            btn.removeFromSuperview()
-        }
-        bubbleButton = nil
+        bubbleWindow?.isHidden = true
+        bubbleWindow?.rootViewController = nil
         bubbleWindow = nil
-    }
-
-    private func initialBubbleFrame(in window: UIWindow) -> CGRect {
-        let size: CGFloat = 38
-        let bounds = window.bounds
-        let safe = window.safeAreaInsets
-        let isLeft = UserDefaults.standard.bool(forKey: Self.bubbleIsLeftKey)
-        let savedRatio = UserDefaults.standard.object(forKey: Self.bubbleYRatioKey) as? Double ?? 0.56
-        let minY = max(60, safe.top + 16)
-        let maxY = max(minY + 40, bounds.height - safe.bottom - size - 24)
-        let y = minY + CGFloat(max(0.0, min(1.0, savedRatio))) * (maxY - minY)
-        let x = isLeft ? max(8, safe.left + 8) : (bounds.width - max(8, safe.right + 8) - size)
-        return CGRect(x: x, y: y, width: size, height: size)
+        bubbleVC = nil
     }
 
     private func scheduleBubbleDim() {
         bubbleDimTimer?.invalidate()
-        bubbleDimTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
-            UIView.animate(withDuration: 0.3) {
-                self?.bubbleButton?.alpha = 0.36
+        bubbleDimTimer = Timer.scheduledTimer(withTimeInterval: 3.2, repeats: false) { [weak self] _ in
+            UIView.animate(withDuration: 0.28) {
+                self?.bubbleVC?.bubbleButton.alpha = 0.42
             }
         }
     }
 
-    @objc private func didTapFloatingBubble() {
-        guard let window = bubbleWindow ?? attachedWindows.allObjects.first(where: { $0.isKeyWindow }) else { return }
-        bubbleButton?.alpha = 0.95
+    private func handleBubbleTap() {
+        let now = Date()
+        guard now.timeIntervalSince(lastBubbleTapAt) > 0.25 else { return }
+        lastBubbleTapAt = now
+
+        guard let window = resolveActiveSourceWindow() else { return }
+        bubbleVC?.bubbleButton.alpha = 0.96
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         scheduleBubbleDim()
 
         if RealtimeScreenTranslator.shared.isActive {
@@ -347,15 +374,19 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
-    @objc private func handleBubbleLongPress(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began,
-              let window = bubbleWindow ?? attachedWindows.allObjects.first(where: { $0.isKeyWindow })
-        else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    private func handleBubbleLongPress() {
+        guard let window = resolveActiveSourceWindow() else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        bubbleVC?.bubbleButton.alpha = 0.96
         presentQuickMenu(in: window)
     }
 
     private func presentQuickMenu(in window: UIWindow) {
+        guard let presenter = bubbleVC ?? topViewController(in: window) else { return }
+        if presenter.presentedViewController != nil {
+            presenter.dismiss(animated: false)
+        }
+
         let sheet = UIAlertController(title: "OmniTranslate", message: nil, preferredStyle: .actionSheet)
         if RealtimeScreenTranslator.shared.isActive {
             sheet.addAction(UIAlertAction(title: "Stop Realtime Game Translate", style: .destructive) { _ in
@@ -366,6 +397,12 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
                 RealtimeScreenTranslator.shared.start(in: window)
             })
         }
+        sheet.addAction(UIAlertAction(title: "Inspect OCR Sizes & Filter", style: .default) { _ in
+            RealtimeScreenTranslator.shared.openOCRInspector(in: window)
+        })
+        sheet.addAction(UIAlertAction(title: "Manage Watch / Exclude Regions", style: .default) { _ in
+            RealtimeScreenTranslator.shared.openRegionManager(in: window)
+        })
         if InPlaceTextReplacementManager.shared.isShowingOverlay {
             sheet.addAction(UIAlertAction(title: "Revert Screen Text Overlay", style: .destructive) { _ in
                 InPlaceTextReplacementManager.shared.clearAll()
@@ -387,48 +424,11 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
         })
         sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
 
-        if let pop = sheet.popoverPresentationController, let btn = bubbleButton {
+        if let pop = sheet.popoverPresentationController, let btn = bubbleVC?.bubbleButton {
             pop.sourceView = btn
             pop.sourceRect = btn.bounds
         }
-        topViewController(in: window)?.present(sheet, animated: true)
-    }
-
-    @objc private func handleBubblePan(_ gesture: UIPanGestureRecognizer) {
-        guard let btn = bubbleButton, let window = bubbleWindow else { return }
-        let bounds = window.bounds
-        let safe = window.safeAreaInsets
-
-        switch gesture.state {
-        case .began:
-            bubbleDimTimer?.invalidate()
-            btn.alpha = 0.95
-        case .changed:
-            let translation = gesture.translation(in: window)
-            gesture.setTranslation(.zero, in: window)
-            var center = btn.center
-            center.x = max(btn.bounds.width / 2 + 6, min(bounds.width - btn.bounds.width / 2 - 6, center.x + translation.x))
-            center.y = max(safe.top + btn.bounds.height / 2 + 8, min(bounds.height - safe.bottom - btn.bounds.height / 2 - 8, center.y + translation.y))
-            btn.center = center
-        case .ended, .cancelled:
-            let snapLeft = btn.center.x < bounds.midX
-            let targetX = snapLeft ? max(8, safe.left + 8) : (bounds.width - max(8, safe.right + 8) - btn.bounds.width)
-            let minY = max(60, safe.top + 16)
-            let maxY = max(minY + 40, bounds.height - safe.bottom - btn.bounds.height - 24)
-            let clampedY = max(minY, min(maxY, btn.frame.origin.y))
-            let ratio = Double((clampedY - minY) / max(1, maxY - minY))
-
-            UserDefaults.standard.set(snapLeft, forKey: Self.bubbleIsLeftKey)
-            UserDefaults.standard.set(ratio, forKey: Self.bubbleYRatioKey)
-
-            UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0.4) {
-                btn.frame.origin = CGPoint(x: targetX, y: clampedY)
-            } completion: { _ in
-                self.scheduleBubbleDim()
-            }
-        default:
-            break
-        }
+        presenter.present(sheet, animated: true)
     }
 
     // MARK: - Presenters
@@ -436,21 +436,13 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
     func presentRegionCapture(in window: UIWindow) {
         guard !isOverlayPresented else { return }
         isOverlayPresented = true
-        bubbleButton?.isHidden = true
+        bubbleVC?.bubbleButton.isHidden = true
 
         let snapshot = ScreenTextScanner.captureSnapshot(of: window)
         let cropVC = ScreenRegionCropViewController(sourceWindow: window, snapshot: snapshot) { [weak self] in
             guard let self else { return }
             self.isOverlayPresented = false
-            if let btn = self.bubbleButton,
-               OmniTranslateConfig.shared.isEnabledForCurrentApp,
-               OmniTranslateConfig.shared.settings.floatingBubbleEnabled,
-               !self.hiddenForCurrentSession,
-               !self.isKeyboardVisible
-            {
-                btn.isHidden = false
-                self.scheduleBubbleDim()
-            }
+            self.restoreBubbleAfterOverlay()
         }
 
         let overlayWin: UIWindow
@@ -471,7 +463,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
     func presentPicker(in window: UIWindow, forceFullOCR: Bool) {
         guard !isOverlayPresented else { return }
         isOverlayPresented = true
-        bubbleButton?.isHidden = true
+        bubbleVC?.bubbleButton.isHidden = true
 
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         let snapshot = ScreenTextScanner.captureSnapshot(of: window)
@@ -481,7 +473,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
                 in: snapshot,
                 windowBounds: window.bounds,
                 regionInWindow: nil,
-                preferredLanguages: OmniTranslateConfig.shared.settings.ocrPreferredLanguages
+                preferredLanguages: OmniTranslateConfig.shared.effectiveSettings().ocrPreferredLanguages
             ) { [weak self] ocrBlocks in
                 if !ocrBlocks.isEmpty {
                     self?.showOverlay(in: window, snapshot: snapshot, blocks: ocrBlocks)
@@ -505,7 +497,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
                     in: snapshot,
                     windowBounds: window.bounds,
                     regionInWindow: nil,
-                    preferredLanguages: OmniTranslateConfig.shared.settings.ocrPreferredLanguages
+                    preferredLanguages: OmniTranslateConfig.shared.effectiveSettings().ocrPreferredLanguages
                 ) { ocrBlocks in
                     self.showOverlay(in: window, snapshot: snapshot, blocks: ocrBlocks.isEmpty ? blocks : ocrBlocks)
                 }
@@ -522,15 +514,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
         overlay.onOverlayDismissed = { [weak self] in
             guard let self else { return }
             self.isOverlayPresented = false
-            if let btn = self.bubbleButton,
-               OmniTranslateConfig.shared.isEnabledForCurrentApp,
-               OmniTranslateConfig.shared.settings.floatingBubbleEnabled,
-               !self.hiddenForCurrentSession,
-               !self.isKeyboardVisible
-            {
-                btn.isHidden = false
-                self.scheduleBubbleDim()
-            }
+            self.restoreBubbleAfterOverlay()
         }
 
         let overlayWin: UIWindow
@@ -548,6 +532,18 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
         overlayWin.makeKeyAndVisible()
     }
 
+    private func restoreBubbleAfterOverlay() {
+        if let btn = bubbleVC?.bubbleButton,
+           OmniTranslateConfig.shared.isEnabledForCurrentApp,
+           OmniTranslateConfig.shared.settings.floatingBubbleEnabled,
+           !hiddenForCurrentSession,
+           !isKeyboardVisible
+        {
+            btn.isHidden = false
+            scheduleBubbleDim()
+        }
+    }
+
     private func topViewController(in window: UIWindow) -> UIViewController? {
         var top = window.rootViewController
         while let presented = top?.presentedViewController {
@@ -558,3 +554,161 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
 }
 
 private final class OmniTranslateOverlayWindow: UIWindow {}
+
+private final class OmniTranslateBubbleWindow: UIWindow {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if let vc = rootViewController as? OmniTranslateBubbleViewController {
+            if vc.presentedViewController != nil {
+                return super.hitTest(point, with: event)
+            }
+            let btn = vc.bubbleButton
+            if !btn.isHidden && btn.alpha > 0.02 {
+                let expanded = btn.frame.insetBy(dx: -8, dy: -8)
+                if expanded.contains(point) {
+                    return btn
+                }
+            }
+            return nil
+        }
+        return nil
+    }
+}
+
+private final class OmniTranslateBubbleViewController: UIViewController {
+    private static let bubbleIsLeftKey = "OmniTranslateBubbleIsLeft"
+    private static let bubbleYRatioKey = "OmniTranslateBubbleYRatio"
+
+    let bubbleButton = UIButton(type: .custom)
+    var onTap: (() -> Void)?
+    var onLongPress: (() -> Void)?
+    var onDragBegan: (() -> Void)?
+    var onDragEnded: (() -> Void)?
+
+    private var didMoveDuringPan = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        bubbleButton.tag = 0x4F544255
+        bubbleButton.frame = initialBubbleFrame()
+        bubbleButton.backgroundColor = UIColor(red: 0.04, green: 0.14, blue: 0.24, alpha: 0.90)
+        bubbleButton.layer.cornerRadius = 21
+        bubbleButton.layer.borderWidth = 1.2
+        bubbleButton.layer.borderColor = UIColor.systemTeal.withAlphaComponent(0.82).cgColor
+        bubbleButton.layer.shadowColor = UIColor.black.cgColor
+        bubbleButton.layer.shadowOpacity = 0.28
+        bubbleButton.layer.shadowRadius = 6
+        bubbleButton.layer.shadowOffset = CGSize(width: 0, height: 2)
+
+        let iconCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)
+        bubbleButton.setImage(UIImage(systemName: "character.bubble.fill", withConfiguration: iconCfg), for: .normal)
+        bubbleButton.tintColor = .systemTeal
+        bubbleButton.alpha = 0.92
+        bubbleButton.isUserInteractionEnabled = true
+
+        bubbleButton.addTarget(self, action: #selector(handleTouchUp), for: .touchUpInside)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTapGesture))
+        tap.cancelsTouchesInView = false
+        bubbleButton.addGestureRecognizer(tap)
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        bubbleButton.addGestureRecognizer(pan)
+
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+        hold.minimumPressDuration = 0.42
+        bubbleButton.addGestureRecognizer(hold)
+
+        view.addSubview(bubbleButton)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        repositionBubbleIfNeeded()
+    }
+
+    func repositionBubbleIfNeeded() {
+        guard view.bounds.width > 0, view.bounds.height > 0 else { return }
+        if bubbleButton.frame.width < 10 {
+            bubbleButton.frame = initialBubbleFrame()
+            return
+        }
+        let safe = view.safeAreaInsets
+        let isLeft = UserDefaults.standard.bool(forKey: Self.bubbleIsLeftKey)
+        let size = bubbleButton.bounds.width
+        let x = isLeft ? max(8, safe.left + 8) : (view.bounds.width - max(8, safe.right + 8) - size)
+        let minY = max(60, safe.top + 16)
+        let maxY = max(minY + 40, view.bounds.height - safe.bottom - size - 24)
+        let clampedY = max(minY, min(maxY, bubbleButton.frame.origin.y))
+        bubbleButton.frame.origin = CGPoint(x: x, y: clampedY)
+    }
+
+    private func initialBubbleFrame() -> CGRect {
+        let size: CGFloat = 42
+        let bounds = view.bounds
+        let safe = view.safeAreaInsets
+        let isLeft = UserDefaults.standard.bool(forKey: Self.bubbleIsLeftKey)
+        let savedRatio = UserDefaults.standard.object(forKey: Self.bubbleYRatioKey) as? Double ?? 0.56
+        let minY = max(60, safe.top + 16)
+        let maxY = max(minY + 40, bounds.height - safe.bottom - size - 24)
+        let y = minY + CGFloat(max(0.0, min(1.0, savedRatio))) * (maxY - minY)
+        let x = isLeft ? max(8, safe.left + 8) : (bounds.width - max(8, safe.right + 8) - size)
+        return CGRect(x: x, y: y, width: size, height: size)
+    }
+
+    @objc private func handleTouchUp() {
+        guard !didMoveDuringPan else { return }
+        onTap?()
+    }
+
+    @objc private func handleTapGesture() {
+        onTap?()
+    }
+
+    @objc private func handleHold(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        onLongPress?()
+    }
+
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        let bounds = view.bounds
+        let safe = view.safeAreaInsets
+
+        switch gesture.state {
+        case .began:
+            didMoveDuringPan = false
+            onDragBegan?()
+            bubbleButton.alpha = 0.96
+        case .changed:
+            let translation = gesture.translation(in: view)
+            if abs(translation.x) > 2 || abs(translation.y) > 2 {
+                didMoveDuringPan = true
+            }
+            gesture.setTranslation(.zero, in: view)
+            var center = bubbleButton.center
+            center.x = max(bubbleButton.bounds.width / 2 + 6, min(bounds.width - bubbleButton.bounds.width / 2 - 6, center.x + translation.x))
+            center.y = max(safe.top + bubbleButton.bounds.height / 2 + 8, min(bounds.height - safe.bottom - bubbleButton.bounds.height / 2 - 8, center.y + translation.y))
+            bubbleButton.center = center
+        case .ended, .cancelled:
+            let snapLeft = bubbleButton.center.x < bounds.midX
+            let targetX = snapLeft ? max(8, safe.left + 8) : (bounds.width - max(8, safe.right + 8) - bubbleButton.bounds.width)
+            let minY = max(60, safe.top + 16)
+            let maxY = max(minY + 40, bounds.height - safe.bottom - bubbleButton.bounds.height - 24)
+            let clampedY = max(minY, min(maxY, bubbleButton.frame.origin.y))
+            let ratio = Double((clampedY - minY) / max(1, maxY - minY))
+
+            UserDefaults.standard.set(snapLeft, forKey: Self.bubbleIsLeftKey)
+            UserDefaults.standard.set(ratio, forKey: Self.bubbleYRatioKey)
+
+            UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.80, initialSpringVelocity: 0.4) {
+                self.bubbleButton.frame.origin = CGPoint(x: targetX, y: clampedY)
+            } completion: { _ in
+                self.didMoveDuringPan = false
+                self.onDragEnded?()
+            }
+        default:
+            break
+        }
+    }
+}

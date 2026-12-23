@@ -20,6 +20,37 @@ struct DetectedScreenTextBlock: Identifiable {
     let rectInWindow: CGRect
     weak var sourceView: UIView?
     let sourceKind: SourceKind
+    let confidence: Float
+    let lineCount: Int
+
+    init(
+        text: String,
+        rectInWindow: CGRect,
+        sourceView: UIView? = nil,
+        sourceKind: SourceKind,
+        confidence: Float = 1.0,
+        lineCount: Int = 1
+    ) {
+        self.text = text
+        self.rectInWindow = rectInWindow
+        self.sourceView = sourceView
+        self.sourceKind = sourceKind
+        self.confidence = confidence
+        self.lineCount = max(1, lineCount)
+    }
+
+    var averageLineHeight: CGFloat {
+        rectInWindow.height / CGFloat(max(1, lineCount))
+    }
+
+    func heightPercent(in windowBounds: CGRect) -> Double {
+        guard windowBounds.height > 1 else { return 0 }
+        return Double(averageLineHeight / windowBounds.height) * 100.0
+    }
+
+    var estimatedPointSize: CGFloat {
+        max(6, averageLineHeight * 0.78)
+    }
 }
 
 enum ScreenTextScanner {
@@ -36,8 +67,8 @@ enum ScreenTextScanner {
         }
 
         let format = UIGraphicsImageRendererFormat()
-        format.scale = afterScreenUpdates ? min(window.screen.scale, 2.0) : min(window.screen.scale, 1.5)
-        format.opaque = false
+        format.scale = afterScreenUpdates ? min(window.screen.scale, 2.0) : 1.0
+        format.opaque = !afterScreenUpdates
 
         let primary = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: afterScreenUpdates)
@@ -46,6 +77,24 @@ enum ScreenTextScanner {
             return primary
         }
 
+        let fallback = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { ctx in
+            window.layer.render(in: ctx.cgContext)
+        }
+        return imageHasVisibleContent(fallback) ? fallback : primary
+    }
+
+    /// Ultra-lightweight snapshot for realtime polling & motion watchdog (avoids Retina 2x/3x framebuffer stalls)
+    static func captureFastSnapshot(of window: UIWindow, scale: CGFloat = 1.0) -> UIImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = max(0.5, min(1.5, scale))
+        format.opaque = true
+
+        let primary = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        if imageHasVisibleContent(primary) {
+            return primary
+        }
         let fallback = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { ctx in
             window.layer.render(in: ctx.cgContext)
         }
@@ -147,85 +196,102 @@ enum ScreenTextScanner {
         tightParagraphMerge: Bool = false,
         completion: @escaping ([DetectedScreenTextBlock]) -> Void
     ) {
+        let regions = regionInWindow.map { [$0] } ?? []
+        recognizeText(
+            in: image,
+            windowBounds: windowBounds,
+            regionsInWindow: regions,
+            preferredLanguages: preferredLanguages,
+            tightParagraphMerge: tightParagraphMerge,
+            completion: completion
+        )
+    }
+
+    static func recognizeText(
+        in image: UIImage,
+        windowBounds: CGRect,
+        regionsInWindow: [CGRect],
+        preferredLanguages: [String],
+        tightParagraphMerge: Bool = false,
+        completion: @escaping ([DetectedScreenTextBlock]) -> Void
+    ) {
         guard let cgImage = image.cgImage else {
             DispatchQueue.main.async { completion([]) }
             return
         }
 
-        let targetWindowRect: CGRect
-        let cropCGImage: CGImage
+        let validRegions = regionsInWindow
+            .map { $0.standardized.intersection(windowBounds) }
+            .filter { !$0.isEmpty && $0.width >= 12 && $0.height >= 12 }
 
-        if let region = regionInWindow?.standardized,
-           region.width >= 12,
-           region.height >= 12
-        {
-            let clamped = region.intersection(windowBounds)
-            guard !clamped.isEmpty else {
-                DispatchQueue.main.async { completion([]) }
-                return
-            }
-            targetWindowRect = clamped
+        let targetSlices: [(targetWindowRect: CGRect, cropCGImage: CGImage)]
+        if validRegions.isEmpty {
+            targetSlices = [(windowBounds, cgImage)]
+        } else {
             let scaleX = CGFloat(cgImage.width) / max(1, windowBounds.width)
             let scaleY = CGFloat(cgImage.height) / max(1, windowBounds.height)
-            let pixelRect = CGRect(
-                x: clamped.minX * scaleX,
-                y: clamped.minY * scaleY,
-                width: clamped.width * scaleX,
-                height: clamped.height * scaleY
-            ).integral
-            if let cropped = cgImage.cropping(to: pixelRect) {
-                cropCGImage = cropped
-            } else {
-                cropCGImage = cgImage
+            var slices: [(CGRect, CGImage)] = []
+            for clamped in validRegions {
+                let pixelRect = CGRect(
+                    x: clamped.minX * scaleX,
+                    y: clamped.minY * scaleY,
+                    width: clamped.width * scaleX,
+                    height: clamped.height * scaleY
+                ).integral
+                if let cropped = cgImage.cropping(to: pixelRect) {
+                    slices.append((clamped, cropped))
+                }
             }
-        } else {
-            targetWindowRect = windowBounds
-            cropCGImage = cgImage
+            targetSlices = slices.isEmpty ? [(windowBounds, cgImage)] : slices
         }
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
+            var allGrouped: [DetectedScreenTextBlock] = []
+            for slice in targetSlices {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = true
 
-            if let supported = try? request.supportedRecognitionLanguages(), !supported.isEmpty {
-                let filtered = preferredLanguages.filter { supported.contains($0) }
-                if !filtered.isEmpty {
-                    request.recognitionLanguages = filtered
+                if let supported = try? request.supportedRecognitionLanguages(), !supported.isEmpty {
+                    let filtered = preferredLanguages.filter { supported.contains($0) }
+                    if !filtered.isEmpty {
+                        request.recognitionLanguages = filtered
+                    }
+                }
+
+                let handler = VNImageRequestHandler(cgImage: slice.cropCGImage, options: [:])
+                do {
+                    try handler.perform([request])
+                    let observations = request.results ?? []
+                    let blocks: [DetectedScreenTextBlock] = observations.compactMap { obs in
+                        guard let top = obs.topCandidates(1).first else { return nil }
+                        let text = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty else { return nil }
+                        let bb = obs.boundingBox
+                        let rect = CGRect(
+                            x: slice.targetWindowRect.minX + bb.minX * slice.targetWindowRect.width,
+                            y: slice.targetWindowRect.minY + (1.0 - bb.maxY) * slice.targetWindowRect.height,
+                            width: max(18, bb.width * slice.targetWindowRect.width),
+                            height: max(16, bb.height * slice.targetWindowRect.height)
+                        )
+                        return DetectedScreenTextBlock(
+                            text: text,
+                            rectInWindow: rect,
+                            sourceView: nil,
+                            sourceKind: .ocr,
+                            confidence: top.confidence,
+                            lineCount: 1
+                        )
+                    }
+                    allGrouped.append(contentsOf: mergeAdjacentOCRBlocks(blocks, tight: tightParagraphMerge))
+                } catch {
+                    continue
                 }
             }
 
-            let handler = VNImageRequestHandler(cgImage: cropCGImage, options: [:])
-            do {
-                try handler.perform([request])
-                let observations = request.results ?? []
-                let blocks: [DetectedScreenTextBlock] = observations.compactMap { obs in
-                    guard let top = obs.topCandidates(1).first else { return nil }
-                    let text = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { return nil }
-                    let bb = obs.boundingBox
-                    // Vision normalized coords: origin bottom-left -> convert to top-left UIKit coords inside targetWindowRect
-                    let rect = CGRect(
-                        x: targetWindowRect.minX + bb.minX * targetWindowRect.width,
-                        y: targetWindowRect.minY + (1.0 - bb.maxY) * targetWindowRect.height,
-                        width: max(18, bb.width * targetWindowRect.width),
-                        height: max(16, bb.height * targetWindowRect.height)
-                    )
-                    return DetectedScreenTextBlock(
-                        text: text,
-                        rectInWindow: rect,
-                        sourceView: nil,
-                        sourceKind: .ocr
-                    )
-                }
-                let grouped = mergeAdjacentOCRBlocks(blocks, tight: tightParagraphMerge)
-                DispatchQueue.main.async {
-                    completion(grouped)
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    completion([])
-                }
+            let deduped = deduplicateAndSort(allGrouped)
+            DispatchQueue.main.async {
+                completion(deduped)
             }
         }
     }
@@ -243,6 +309,8 @@ enum ScreenTextScanner {
         var currentText = sorted[0].text
         var currentRect = sorted[0].rectInWindow
         var lastLineRect = sorted[0].rectInWindow
+        var confSum = Double(sorted[0].confidence)
+        var count = 1
 
         for next in sorted.dropFirst() {
             let lineHeight = max(14, min(lastLineRect.height, next.rectInWindow.height))
@@ -260,14 +328,32 @@ enum ScreenTextScanner {
                 currentText += "\n" + next.text
                 currentRect = currentRect.union(next.rectInWindow)
                 lastLineRect = next.rectInWindow
+                confSum += Double(next.confidence)
+                count += 1
             } else {
-                merged.append(DetectedScreenTextBlock(text: currentText, rectInWindow: currentRect, sourceView: nil, sourceKind: .ocr))
+                merged.append(DetectedScreenTextBlock(
+                    text: currentText,
+                    rectInWindow: currentRect,
+                    sourceView: nil,
+                    sourceKind: .ocr,
+                    confidence: Float(confSum / Double(count)),
+                    lineCount: count
+                ))
                 currentText = next.text
                 currentRect = next.rectInWindow
                 lastLineRect = next.rectInWindow
+                confSum = Double(next.confidence)
+                count = 1
             }
         }
-        merged.append(DetectedScreenTextBlock(text: currentText, rectInWindow: currentRect, sourceView: nil, sourceKind: .ocr))
+        merged.append(DetectedScreenTextBlock(
+            text: currentText,
+            rectInWindow: currentRect,
+            sourceView: nil,
+            sourceKind: .ocr,
+            confidence: Float(confSum / Double(count)),
+            lineCount: count
+        ))
         return merged
     }
 

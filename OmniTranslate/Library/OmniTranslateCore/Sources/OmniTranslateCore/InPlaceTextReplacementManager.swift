@@ -895,7 +895,7 @@ private final class InPlaceReplacementViewController: UIViewController {
     private var cardViews: [UUID: InPlaceCardView] = [:]
     private var globalShowingOriginal = false
 
-    private let toolbar = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    private let toolbar = UIView()
     private let modeBadge = UILabel()
     private let toggleAllButton = UIButton(type: .system)
     private let copyAllButton = UIButton(type: .system)
@@ -942,6 +942,7 @@ private final class InPlaceReplacementViewController: UIViewController {
     }
 
     private func setupToolbar() {
+        toolbar.backgroundColor = UIColor(red: 0.06, green: 0.08, blue: 0.12, alpha: 0.88)
         toolbar.layer.cornerRadius = 18
         toolbar.clipsToBounds = true
         toolbar.layer.borderWidth = 0.7
@@ -979,16 +980,16 @@ private final class InPlaceReplacementViewController: UIViewController {
         stack.spacing = 10
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
-        toolbar.contentView.addSubview(stack)
+        toolbar.addSubview(stack)
 
         NSLayoutConstraint.activate([
             toolbar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             toolbar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             modeBadge.heightAnchor.constraint(equalToConstant: 18),
-            stack.topAnchor.constraint(equalTo: toolbar.contentView.topAnchor, constant: 6),
-            stack.bottomAnchor.constraint(equalTo: toolbar.contentView.bottomAnchor, constant: -6),
-            stack.leadingAnchor.constraint(equalTo: toolbar.contentView.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: toolbar.contentView.trailingAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: toolbar.topAnchor, constant: 6),
+            stack.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: -6),
+            stack.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -12),
         ])
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleToolbarPan(_:)))
@@ -1141,6 +1142,7 @@ private final class InPlaceCardView: UIView {
         } else {
             textView.font = Self.pickBestFont(
                 for: entry.replacedText,
+                originalText: entry.originalText,
                 fitting: CGSize(width: targetWidth, height: entry.frameInWindow.height),
                 cfg: cfg
             )
@@ -1236,9 +1238,16 @@ private final class InPlaceCardView: UIView {
         }
     }
 
-    private static func pickBestFont(for text: String, fitting size: CGSize, cfg: OmniTranslateSettings) -> UIFont {
-        let scale = CGFloat(max(0.7, min(1.6, cfg.autoFontScale)))
-        for fontSize in stride(from: 15.0 * scale, through: 10.0, by: -0.8) {
+    private static func pickBestFont(for text: String, originalText: String, fitting size: CGSize, cfg: OmniTranslateSettings) -> UIFont {
+        let scale = CGFloat(max(0.7, min(2.2, cfg.autoFontScale)))
+        let origLines = max(1, originalText.components(separatedBy: .newlines).count)
+        let estLineH = size.height / CGFloat(origLines)
+        let startSize = min(56.0, max(12.0, estLineH * 0.82)) * scale
+        let minSize = max(9.5, min(startSize, estLineH * 0.48))
+        let maxFitHeight = max(size.height * 1.45, estLineH * 1.65)
+        let step: CGFloat = startSize > 24 ? 1.5 : 0.8
+
+        for fontSize in stride(from: startSize, through: minSize, by: -step) {
             let font = cfg.fontFamily.makeUIFont(size: fontSize, weight: cfg.overlayFontWeight.uiFontWeight, customName: cfg.customFontName)
             let rect = (text as NSString).boundingRect(
                 with: CGSize(width: max(40, size.width - 10), height: .greatestFiniteMagnitude),
@@ -1246,11 +1255,11 @@ private final class InPlaceCardView: UIView {
                 attributes: [.font: font],
                 context: nil
             )
-            if rect.height <= max(24, size.height * 1.32) {
+            if rect.height <= max(24, maxFitHeight) {
                 return font
             }
         }
-        return cfg.fontFamily.makeUIFont(size: 11.0 * scale, weight: cfg.overlayFontWeight.uiFontWeight, customName: cfg.customFontName)
+        return cfg.fontFamily.makeUIFont(size: minSize, weight: cfg.overlayFontWeight.uiFontWeight, customName: cfg.customFontName)
     }
 
     @objc private func handleTap() {

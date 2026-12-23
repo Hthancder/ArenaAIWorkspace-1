@@ -61,7 +61,7 @@ struct PrefsAppearanceView: View {
                             Text("\(Int(s.fixedFontSize)) pt")
                                 .foregroundColor(.secondary)
                         }
-                        Slider(value: binding(\.fixedFontSize), in: 9 ... 32, step: 1)
+                        Slider(value: binding(\.fixedFontSize), in: 9 ... 48, step: 1)
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
@@ -71,7 +71,7 @@ struct PrefsAppearanceView: View {
                             Text(String(format: "%.2fx", s.autoFontScale))
                                 .foregroundColor(.secondary)
                         }
-                        Slider(value: binding(\.autoFontScale), in: 0.70 ... 1.60, step: 0.05)
+                        Slider(value: binding(\.autoFontScale), in: 0.70 ... 2.20, step: 0.05)
                     }
                 }
             }

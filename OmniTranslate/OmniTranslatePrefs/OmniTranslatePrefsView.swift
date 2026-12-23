@@ -214,6 +214,7 @@ struct PrefsOCRCacheView: View {
 
                 Toggle("Typewriter Dialogue Debounce", isOn: binding(\.typewriterDebounceEnabled))
                 Toggle("Instant Clear When Text Changes", isOn: binding(\.instantClearOnChange))
+                Toggle("Enable Blur Effect (Higher GPU Usage)", isOn: binding(\.enableOverlayBlur))
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
@@ -233,6 +234,51 @@ struct PrefsOCRCacheView: View {
                             .foregroundColor(.secondary)
                     }
                     Slider(value: binding(\.madThreshold), in: 0.5 ... 6.0, step: 0.2)
+                }
+            }
+
+            Section(
+                header: Text("OCR Size & Clarity Thresholds (%)"),
+                footer: Text("Filter out tiny HUD clutter below Min Height %, oversized game titles/logos above Max Height %, or blurry background noise below Min Clarity %. You can also tap detected text directly in-game via OCR Inspector.")
+            ) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Min Text Height (% of screen)")
+                        Spacer()
+                        Text(String(format: "%.1f%%", config.settings.minTextHeightPercent))
+                            .foregroundColor(.secondary)
+                    }
+                    Slider(value: binding(\.minTextHeightPercent), in: 0.0 ... 8.0, step: 0.1)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    let maxVal = config.settings.maxTextHeightPercent >= 35.0 ? 35.0 : config.settings.maxTextHeightPercent
+                    HStack {
+                        Text("Max Text Height (% of screen)")
+                        Spacer()
+                        Text(maxVal >= 34.8 ? "Unlimited" : String(format: "%.1f%%", maxVal))
+                            .foregroundColor(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { config.settings.maxTextHeightPercent >= 35.0 ? 35.0 : max(2.0, config.settings.maxTextHeightPercent) },
+                            set: { newVal in
+                                config.update { $0.maxTextHeightPercent = newVal >= 34.8 ? 100.0 : newVal }
+                            }
+                        ),
+                        in: 2.0 ... 35.0,
+                        step: 0.2
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Min OCR Clarity Confidence")
+                        Spacer()
+                        Text("\(Int(round(config.settings.minOCRConfidence * 100)))%")
+                            .foregroundColor(.secondary)
+                    }
+                    Slider(value: binding(\.minOCRConfidence), in: 0.0 ... 0.95, step: 0.05)
                 }
             }
 

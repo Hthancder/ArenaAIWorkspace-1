@@ -530,9 +530,14 @@ public struct OmniTranslateAppOverride: Codable, Equatable, Identifiable {
     public var boxPadding: Double?
     public var dualLanguageSubtitle: Bool?
 
-    // Behavior override
+    // Behavior & Detection Filter override
     public var instantClearOnChange: Bool?
     public var scanIntervalSeconds: Double?
+    public var minTextHeightPercent: Double?
+    public var maxTextHeightPercent: Double?
+    public var minOCRConfidence: Double?
+    public var ignorePhrases: [String]?
+    public var enableOverlayBlur: Bool?
 
     public init(
         bundleID: String,
@@ -637,12 +642,16 @@ public struct OmniTranslateSettings: Codable, Equatable {
     public var boxPadding: Double
     public var dualLanguageSubtitle: Bool
 
-    // Realtime Performance, Eviction & Cache
+    // Realtime Performance, Eviction, Detection Thresholds & Cache
     public var instantClearOnChange: Bool
     public var sceneCutClearThreshold: Double
     public var persistentCacheEnabled: Bool
     public var typewriterDebounceEnabled: Bool
     public var madThreshold: Double
+    public var minTextHeightPercent: Double
+    public var maxTextHeightPercent: Double
+    public var minOCRConfidence: Double
+    public var enableOverlayBlur: Bool
 
     // Triggers & App Exclusions & Per-App Overrides
     public var floatingBubbleEnabled: Bool
@@ -741,6 +750,10 @@ public struct OmniTranslateSettings: Codable, Equatable {
             persistentCacheEnabled: true,
             typewriterDebounceEnabled: true,
             madThreshold: 1.8,
+            minTextHeightPercent: 0.5,
+            maxTextHeightPercent: 100.0,
+            minOCRConfidence: 0.25,
+            enableOverlayBlur: false,
             floatingBubbleEnabled: true,
             tapBubbleAction: .realtime,
             twoFingerLongPressEnabled: true,
@@ -866,6 +879,10 @@ public struct OmniTranslateSettings: Codable, Equatable {
         persistentCacheEnabled = (try? c.decode(Bool.self, forKey: .persistentCacheEnabled)) ?? d.persistentCacheEnabled
         typewriterDebounceEnabled = (try? c.decode(Bool.self, forKey: .typewriterDebounceEnabled)) ?? d.typewriterDebounceEnabled
         madThreshold = (try? c.decode(Double.self, forKey: .madThreshold)) ?? d.madThreshold
+        minTextHeightPercent = (try? c.decode(Double.self, forKey: .minTextHeightPercent)) ?? d.minTextHeightPercent
+        maxTextHeightPercent = (try? c.decode(Double.self, forKey: .maxTextHeightPercent)) ?? d.maxTextHeightPercent
+        minOCRConfidence = (try? c.decode(Double.self, forKey: .minOCRConfidence)) ?? d.minOCRConfidence
+        enableOverlayBlur = (try? c.decode(Bool.self, forKey: .enableOverlayBlur)) ?? d.enableOverlayBlur
 
         floatingBubbleEnabled = (try? c.decode(Bool.self, forKey: .floatingBubbleEnabled)) ?? d.floatingBubbleEnabled
         tapBubbleAction = (try? c.decode(OmniTranslateBubbleTapAction.self, forKey: .tapBubbleAction)) ?? d.tapBubbleAction
@@ -941,6 +958,10 @@ public struct OmniTranslateSettings: Codable, Equatable {
         persistentCacheEnabled: Bool,
         typewriterDebounceEnabled: Bool,
         madThreshold: Double,
+        minTextHeightPercent: Double,
+        maxTextHeightPercent: Double,
+        minOCRConfidence: Double,
+        enableOverlayBlur: Bool,
         floatingBubbleEnabled: Bool,
         tapBubbleAction: OmniTranslateBubbleTapAction,
         twoFingerLongPressEnabled: Bool,
@@ -1013,6 +1034,10 @@ public struct OmniTranslateSettings: Codable, Equatable {
         self.persistentCacheEnabled = persistentCacheEnabled
         self.typewriterDebounceEnabled = typewriterDebounceEnabled
         self.madThreshold = madThreshold
+        self.minTextHeightPercent = minTextHeightPercent
+        self.maxTextHeightPercent = maxTextHeightPercent
+        self.minOCRConfidence = minOCRConfidence
+        self.enableOverlayBlur = enableOverlayBlur
         self.floatingBubbleEnabled = floatingBubbleEnabled
         self.tapBubbleAction = tapBubbleAction
         self.twoFingerLongPressEnabled = twoFingerLongPressEnabled
@@ -1043,6 +1068,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
         case strokeMode, strokeColorHex, strokeWidth, overlayCornerRadius, boxPadding, dualLanguageSubtitle
         case instantClearOnChange, sceneCutClearThreshold
         case persistentCacheEnabled, typewriterDebounceEnabled, madThreshold
+        case minTextHeightPercent, maxTextHeightPercent, minOCRConfidence, enableOverlayBlur
         case floatingBubbleEnabled, tapBubbleAction
         case twoFingerLongPressEnabled, threeFingerTapEnabled, statusBarDoubleTapEnabled
         case shakeEnabled, autoPauseOnKeyboard, autoPauseOnBackground
@@ -1112,6 +1138,10 @@ public struct OmniTranslateSettings: Codable, Equatable {
         try c.encode(persistentCacheEnabled, forKey: .persistentCacheEnabled)
         try c.encode(typewriterDebounceEnabled, forKey: .typewriterDebounceEnabled)
         try c.encode(madThreshold, forKey: .madThreshold)
+        try c.encode(minTextHeightPercent, forKey: .minTextHeightPercent)
+        try c.encode(maxTextHeightPercent, forKey: .maxTextHeightPercent)
+        try c.encode(minOCRConfidence, forKey: .minOCRConfidence)
+        try c.encode(enableOverlayBlur, forKey: .enableOverlayBlur)
         try c.encode(floatingBubbleEnabled, forKey: .floatingBubbleEnabled)
         try c.encode(tapBubbleAction, forKey: .tapBubbleAction)
         try c.encode(twoFingerLongPressEnabled, forKey: .twoFingerLongPressEnabled)
@@ -1182,6 +1212,13 @@ public struct OmniTranslateSettings: Codable, Equatable {
         if let v = ov.boxPadding { resolved.boxPadding = v }
         if let v = ov.dualLanguageSubtitle { resolved.dualLanguageSubtitle = v }
         if let v = ov.instantClearOnChange { resolved.instantClearOnChange = v }
+        if let v = ov.minTextHeightPercent { resolved.minTextHeightPercent = v }
+        if let v = ov.maxTextHeightPercent { resolved.maxTextHeightPercent = v }
+        if let v = ov.minOCRConfidence { resolved.minOCRConfidence = v }
+        if let v = ov.enableOverlayBlur { resolved.enableOverlayBlur = v }
+        if let v = ov.ignorePhrases, !v.isEmpty {
+            resolved.ignorePhrases = resolved.ignorePhrases + v
+        }
         return resolved
     }
 }
@@ -1233,6 +1270,23 @@ public final class OmniTranslateConfig: ObservableObject {
 
     public func effectiveSettings(for bundleID: String = Bundle.main.bundleIdentifier ?? "") -> OmniTranslateSettings {
         settings.resolvedForApp(bundleID: bundleID)
+    }
+
+    public func updateCurrentAppOverride(_ mutate: (inout OmniTranslateAppOverride) -> Void) {
+        let bid = Bundle.main.bundleIdentifier ?? ""
+        guard !bid.isEmpty else { return }
+        let appName = (Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String)
+            ?? (Bundle.main.infoDictionary?["CFBundleName"] as? String)
+            ?? bid
+        update { s in
+            if let idx = s.appOverrides.firstIndex(where: { $0.bundleID.caseInsensitiveCompare(bid) == .orderedSame }) {
+                mutate(&s.appOverrides[idx])
+            } else {
+                var ov = OmniTranslateAppOverride(bundleID: bid, appName: appName)
+                mutate(&ov)
+                s.appOverrides.append(ov)
+            }
+        }
     }
 
     public var cacheClearEpoch: Int {

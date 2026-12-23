@@ -359,7 +359,7 @@ struct PerAppOverrideEditorView: View {
                                 get: { current.fixedFontSize ?? config.settings.fixedFontSize },
                                 set: { val in updateOverride { $0.fixedFontSize = val } }
                             ),
-                            in: 9 ... 32,
+                            in: 9 ... 48,
                             step: 1
                         )
                     }
@@ -403,6 +403,103 @@ struct PerAppOverrideEditorView: View {
                     Text("Inherit Global").tag(Optional<Bool>.none)
                     Text("On").tag(Optional<Bool>.some(true))
                     Text("Off").tag(Optional<Bool>.some(false))
+                }
+
+                Picker("Blur Effect (High GPU)", selection: optionalBoolBinding(\.enableOverlayBlur)) {
+                    Text("Inherit Global").tag(Optional<Bool>.none)
+                    Text("On").tag(Optional<Bool>.some(true))
+                    Text("Off (Fast)").tag(Optional<Bool>.some(false))
+                }
+            }
+
+            Section(
+                header: Text("OCR Size Thresholds & Ignored Phrases (This App)"),
+                footer: Text("Override size filters (%) and extra ignored phrases specifically for this game/app.")
+            ) {
+                VStack(alignment: .leading, spacing: 4) {
+                    let minP = ov.minTextHeightPercent ?? config.settings.minTextHeightPercent
+                    HStack {
+                        Text("Min Text Height (%)")
+                        Spacer()
+                        Text(ov.minTextHeightPercent == nil ? String(format: "Inherit (%.1f%%)", minP) : String(format: "%.1f%%", minP))
+                            .foregroundColor(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { current.minTextHeightPercent ?? config.settings.minTextHeightPercent },
+                            set: { val in updateOverride { $0.minTextHeightPercent = val } }
+                        ),
+                        in: 0.0 ... 8.0,
+                        step: 0.1
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    let rawMax = ov.maxTextHeightPercent ?? config.settings.maxTextHeightPercent
+                    HStack {
+                        Text("Max Text Height (%)")
+                        Spacer()
+                        Text(rawMax >= 34.8 ? (ov.maxTextHeightPercent == nil ? "Inherit (Unlimited)" : "Unlimited") : String(format: "%.1f%%", rawMax))
+                            .foregroundColor(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: {
+                                let raw = current.maxTextHeightPercent ?? config.settings.maxTextHeightPercent
+                                return raw >= 35.0 ? 35.0 : max(2.0, raw)
+                            },
+                            set: { val in updateOverride { $0.maxTextHeightPercent = val >= 34.8 ? 100.0 : val } }
+                        ),
+                        in: 2.0 ... 35.0,
+                        step: 0.2
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    let conf = ov.minOCRConfidence ?? config.settings.minOCRConfidence
+                    HStack {
+                        Text("Min OCR Clarity (%)")
+                        Spacer()
+                        Text(ov.minOCRConfidence == nil ? "Inherit (\(Int(round(conf * 100)))%)" : "\(Int(round(conf * 100)))%")
+                            .foregroundColor(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { current.minOCRConfidence ?? config.settings.minOCRConfidence },
+                            set: { val in updateOverride { $0.minOCRConfidence = val } }
+                        ),
+                        in: 0.0 ... 0.95,
+                        step: 0.05
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Ignored Phrases for This App (comma-separated)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    TextField(
+                        "e.g. MENU, BOSS, LV.99",
+                        text: Binding(
+                            get: { (current.ignorePhrases ?? []).joined(separator: ", ") },
+                            set: { raw in
+                                let items = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                                updateOverride { $0.ignorePhrases = items.isEmpty ? nil : items }
+                            }
+                        )
+                    )
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .textFieldStyle(.roundedBorder)
+                }
+
+                if ov.minTextHeightPercent != nil || ov.maxTextHeightPercent != nil || ov.minOCRConfidence != nil {
+                    Button("Reset Thresholds to Global") {
+                        updateOverride {
+                            $0.minTextHeightPercent = nil
+                            $0.maxTextHeightPercent = nil
+                            $0.minOCRConfidence = nil
+                        }
+                    }
                 }
             }
 
