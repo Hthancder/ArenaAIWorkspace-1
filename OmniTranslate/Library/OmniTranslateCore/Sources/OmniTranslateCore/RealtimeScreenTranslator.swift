@@ -301,7 +301,7 @@ final class RealtimeScreenTranslator: NSObject {
 
     private func saveGlossary(_ text: String) {
         gameGlossary = text
-        UserDefaults.standard.set(text, forKey: glossaryPrefixKey + Self.currentGameID)
+        UserDefaults.standard.set(text, forKey: Self.glossaryPrefixKey + Self.currentGameID)
     }
 
     // MARK: - Persistent Disk Cache
