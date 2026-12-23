@@ -5,20 +5,6 @@
 
 import UIKit
 
-enum RealtimeOverlayBgStyle: String, CaseIterable {
-    case transparentOutline = "transparent"
-    case darkGlass = "dark_glass"
-    case adaptive = "adaptive"
-
-    var displayTitle: String {
-        switch self {
-        case .transparentOutline: return "Transparent"
-        case .darkGlass: return "Dark HUD"
-        case .adaptive: return "Adaptive"
-        }
-    }
-}
-
 enum RealtimeLayoutMode: String, CaseIterable {
     case tightInPlace = "tight"
     case subtitleDock = "subtitle"
@@ -34,19 +20,25 @@ enum RealtimeLayoutMode: String, CaseIterable {
 struct RealtimeTranslateOptions: Codable, Equatable {
     var targetLanguage: String = OmniTranslateConfig.shared.settings.defaultTargetLanguage
     var intervalSeconds: Double = 1.1
-    var bgStyleRaw: String = RealtimeOverlayBgStyle.transparentOutline.rawValue
+    var bgStyleRaw: String = OmniTranslateConfig.shared.settings.defaultOverlayStyle.rawValue
     var overlayAlpha: Double = 0.35
     var layoutModeRaw: String = RealtimeLayoutMode.tightInPlace.rawValue
     var ignorePureNumbers: Bool = true
     var passThroughTouches: Bool = true
     var fontScale: Double = 1.0
+    var matchOriginalInk: Bool = OmniTranslateConfig.shared.settings.matchOriginalInkColor
+    var dualLanguageSubtitle: Bool = OmniTranslateConfig.shared.settings.dualLanguageSubtitle
     var watchRegionX: Double? = nil
     var watchRegionY: Double? = nil
     var watchRegionW: Double? = nil
     var watchRegionH: Double? = nil
+    var excludeRegionX: Double? = nil
+    var excludeRegionY: Double? = nil
+    var excludeRegionW: Double? = nil
+    var excludeRegionH: Double? = nil
 
-    var bgStyle: RealtimeOverlayBgStyle {
-        get { RealtimeOverlayBgStyle(rawValue: bgStyleRaw) ?? .transparentOutline }
+    var bgStyle: OmniTranslateOverlayStyle {
+        get { OmniTranslateOverlayStyle(rawValue: bgStyleRaw) ?? .seamlessInpaint }
         set { bgStyleRaw = newValue.rawValue }
     }
 
@@ -64,10 +56,10 @@ struct RealtimeTranslateOptions: Codable, Equatable {
         }
         set {
             if let r = newValue {
-                watchRegionX = Double(max(0, min(0.95, r.origin.x)))
-                watchRegionY = Double(max(0, min(0.95, r.origin.y)))
-                watchRegionW = Double(max(0.05, min(1.0, r.width)))
-                watchRegionH = Double(max(0.05, min(1.0, r.height)))
+                watchRegionX = Double(r.minX)
+                watchRegionY = Double(r.minY)
+                watchRegionW = Double(r.width)
+                watchRegionH = Double(r.height)
             } else {
                 watchRegionX = nil
                 watchRegionY = nil
@@ -77,8 +69,40 @@ struct RealtimeTranslateOptions: Codable, Equatable {
         }
     }
 
+    var excludeRegionNormalized: CGRect? {
+        get {
+            guard let x = excludeRegionX, let y = excludeRegionY, let w = excludeRegionW, let h = excludeRegionH,
+                  w > 0.03, h > 0.03
+            else { return nil }
+            return CGRect(x: x, y: y, width: w, height: h)
+        }
+        set {
+            if let r = newValue {
+                excludeRegionX = Double(r.minX)
+                excludeRegionY = Double(r.minY)
+                excludeRegionW = Double(r.width)
+                excludeRegionH = Double(r.height)
+            } else {
+                excludeRegionX = nil
+                excludeRegionY = nil
+                excludeRegionW = nil
+                excludeRegionH = nil
+            }
+        }
+    }
+
     func watchRegion(in bounds: CGRect) -> CGRect? {
         guard let norm = watchRegionNormalized else { return nil }
+        return CGRect(
+            x: bounds.minX + norm.minX * bounds.width,
+            y: bounds.minY + norm.minY * bounds.height,
+            width: norm.width * bounds.width,
+            height: norm.height * bounds.height
+        ).intersection(bounds)
+    }
+
+    func excludeRegion(in bounds: CGRect) -> CGRect? {
+        guard let norm = excludeRegionNormalized else { return nil }
         return CGRect(
             x: bounds.minX + norm.minX * bounds.width,
             y: bounds.minY + norm.minY * bounds.height,
@@ -96,8 +120,24 @@ private struct LiveTranslatedItem {
     var displayRect: CGRect
     let translatedText: String
     var fontSize: CGFloat
-    let bgColor: UIColor
+    let topBgColor: UIColor
+    let bottomBgColor: UIColor
     let fgColor: UIColor
+    let needsStroke: Bool
+    let strokeColor: UIColor
+    let inpaintedPatch: UIImage?
+}
+
+private struct TranslationHistoryEntry {
+    let timestamp: Date
+    let original: String
+    let translated: String
+}
+
+private struct DiskCachePayload: Codable {
+    var epoch: Int
+    var order: [String]
+    var entries: [String: String]
 }
 
 final class RealtimeScreenTranslator: NSObject {
@@ -108,13 +148,17 @@ final class RealtimeScreenTranslator: NSObject {
 
     private(set) var isActive: Bool = false
     private var isPaused: Bool = false
+    private var isCompareOriginal: Bool = false
     private var isCycleInFlight: Bool = false
     private var isSelectingRegion: Bool = false
+    private var autoPausedBySystem: Bool = false
 
     private weak var sourceWindow: UIWindow?
     private var hudWindow: RealtimeGameOverlayWindow?
-    private weak var hudController: RealtimeGameOverlayViewController?
+    private var hudController: RealtimeGameOverlayViewController?
     private var scanTimer: Timer?
+    private var typewriterDebounceWork: DispatchWorkItem?
+    private var pendingTypewriterSignature: String = ""
 
     private var options: RealtimeTranslateOptions = RealtimeScreenTranslator.loadOptions()
     private var gameGlossary: String = RealtimeScreenTranslator.loadGlossary()
@@ -123,29 +167,40 @@ final class RealtimeScreenTranslator: NSObject {
     private var lastOCRExecutedAt: Date = .distantPast
     private var lastSubmittedKeys: [String] = []
     private var currentItems: [LiveTranslatedItem] = []
+    private var activeSessionToken: UUID = UUID()
 
-    // LRU Translation Memory (max 500 phrases)
+    // Translation memory LRU cache (up to 2,000 entries persisted per game+language)
     private var translationCache: [String: String] = [:]
     private var cacheOrder: [String] = []
-    private let maxCacheCount = 500
-    private var activeSessionToken = UUID()
+    private var loadedCacheSignature: String = ""
+    private var pendingDiskSaveWork: DispatchWorkItem?
+    private let maxCacheEntries = 2000
+
+    // Rolling dialogue context + ChatBox log
+    private var recentDialogueHistory: [(original: String, translated: String)] = []
+    private var sessionHistoryLog: [TranslationHistoryEntry] = []
 
     override private init() {
         super.init()
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(handleKeyboardShow), name: UIResponder.keyboardWillShowNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleKeyboardHide), name: UIResponder.keyboardWillHideNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleAppResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleAppDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleConfigDidUpdate), name: OmniTranslateConfig.settingsDidUpdateNotification, object: nil)
     }
 
-    private static var currentBundleKey: String {
-        let bid = Bundle.main.bundleIdentifier ?? "default"
-        return glossaryPrefixKey + bid
+    private static var currentGameID: String {
+        Bundle.main.bundleIdentifier ?? "default"
     }
 
     private static func loadOptions() -> RealtimeTranslateOptions {
-        guard let data = UserDefaults.standard.data(forKey: optionsDefaultsKey),
-              let decoded = try? JSONDecoder().decode(RealtimeTranslateOptions.self, from: data)
-        else {
-            return RealtimeTranslateOptions()
+        if let data = UserDefaults.standard.data(forKey: optionsDefaultsKey),
+           let decoded = try? JSONDecoder().decode(RealtimeTranslateOptions.self, from: data)
+        {
+            return decoded
         }
-        return decoded
+        return RealtimeTranslateOptions()
     }
 
     private func saveOptions() {
@@ -155,171 +210,90 @@ final class RealtimeScreenTranslator: NSObject {
     }
 
     private static func loadGlossary() -> String {
-        UserDefaults.standard.string(forKey: currentBundleKey) ?? ""
+        UserDefaults.standard.string(forKey: glossaryPrefixKey + currentGameID) ?? ""
     }
 
-    private func saveGlossary(_ value: String) {
-        gameGlossary = value
-        UserDefaults.standard.set(value, forKey: Self.currentBundleKey)
-        clearCache()
+    private func saveGlossary(_ text: String) {
+        gameGlossary = text
+        UserDefaults.standard.set(text, forKey: Self.glossaryPrefixKey + Self.currentGameID)
+    }
+
+    // MARK: - Persistent Disk Cache
+
+    private static func cacheFileURL(for gameID: String, language: String) -> URL? {
+        guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let safeGame = gameID.replacingOccurrences(of: "/", with: "_")
+        let safeLang = language.lowercased().replacingOccurrences(of: " ", with: "_")
+        return dir.appendingPathComponent("OmniTranslateCache_\(safeGame)_\(safeLang).json")
+    }
+
+    private func ensureDiskCacheLoaded() {
+        let globalEpoch = OmniTranslateConfig.shared.cacheClearEpoch
+        let sig = "\(Self.currentGameID)||\(options.targetLanguage)||\(globalEpoch)"
+        guard loadedCacheSignature != sig else { return }
+        loadedCacheSignature = sig
+        translationCache.removeAll()
+        cacheOrder.removeAll()
+
+        guard OmniTranslateConfig.shared.settings.persistentCacheEnabled,
+              let url = Self.cacheFileURL(for: Self.currentGameID, language: options.targetLanguage),
+              let data = try? Data(contentsOf: url),
+              let payload = try? JSONDecoder().decode(DiskCachePayload.self, from: data),
+              payload.epoch == globalEpoch
+        else { return }
+
+        translationCache = payload.entries
+        cacheOrder = payload.order.filter { payload.entries[$0] != nil }
+    }
+
+    private func scheduleDiskCacheSave() {
+        guard OmniTranslateConfig.shared.settings.persistentCacheEnabled,
+              let url = Self.cacheFileURL(for: Self.currentGameID, language: options.targetLanguage)
+        else { return }
+        pendingDiskSaveWork?.cancel()
+        let payload = DiskCachePayload(
+            epoch: OmniTranslateConfig.shared.cacheClearEpoch,
+            order: cacheOrder,
+            entries: translationCache
+        )
+        let work = DispatchWorkItem {
+            DispatchQueue.global(qos: .utility).async {
+                if let data = try? JSONEncoder().encode(payload) {
+                    try? data.write(to: url, options: .atomic)
+                }
+            }
+        }
+        pendingDiskSaveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+    }
+
+    private func lookupCache(_ key: String) -> String? {
+        ensureDiskCacheLoaded()
+        return translationCache[key]
+    }
+
+    private func storeCache(key: String, value: String) {
+        ensureDiskCacheLoaded()
+        if translationCache[key] != nil {
+            cacheOrder.removeAll { $0 == key }
+        }
+        translationCache[key] = value
+        cacheOrder.append(key)
+        while cacheOrder.count > maxCacheEntries {
+            let evicted = cacheOrder.removeFirst()
+            translationCache.removeValue(forKey: evicted)
+        }
+        scheduleDiskCacheSave()
     }
 
     private func clearCache() {
         translationCache.removeAll()
         cacheOrder.removeAll()
         lastSubmittedKeys.removeAll()
-    }
-
-    func start(in window: UIWindow) {
-        if isActive {
-            if sourceWindow !== window {
-                stop()
-            } else {
-                isPaused = false
-                hudController?.updateState(
-                    isPaused: isPaused,
-                    isTranslating: isCycleInFlight,
-                    options: options,
-                    glossary: gameGlossary
-                )
-                scheduleTimer()
-                triggerScanCycle(force: true)
-                return
-            }
+        pendingDiskSaveWork?.cancel()
+        if let url = Self.cacheFileURL(for: Self.currentGameID, language: options.targetLanguage) {
+            try? FileManager.default.removeItem(at: url)
         }
-
-        // Dismiss static overlay if any so screen stays clean
-        InPlaceTextReplacementManager.shared.clearAll()
-
-        sourceWindow = window
-        isActive = true
-        isPaused = false
-        isCycleInFlight = false
-        lastFrameSignature = nil
-        lastOCRExecutedAt = .distantPast
-        lastSubmittedKeys = []
-        currentItems = []
-        activeSessionToken = UUID()
-
-        let vc = RealtimeGameOverlayViewController(
-            sourceWindow: window,
-            options: options,
-            glossary: gameGlossary
-        )
-        vc.onTogglePause = { [weak self] in
-            self?.togglePause()
-        }
-        vc.onTranslateOnce = { [weak self] in
-            self?.triggerScanCycle(force: true)
-        }
-        vc.onPickRegion = { [weak self] in
-            self?.toggleOrPickRegion()
-        }
-        vc.onUpdateOptions = { [weak self] updated, newGlossary in
-            guard let self else { return }
-            let langChanged = updated.targetLanguage != self.options.targetLanguage
-            let intervalChanged = abs(updated.intervalSeconds - self.options.intervalSeconds) > 0.05
-            let regionChanged = updated.watchRegionNormalized != self.options.watchRegionNormalized
-            self.options = updated
-            self.saveOptions()
-            if let newGlossary, newGlossary != self.gameGlossary {
-                self.saveGlossary(newGlossary)
-            }
-            if langChanged {
-                self.clearCache()
-            }
-            if regionChanged {
-                self.lastFrameSignature = nil
-                self.lastSubmittedKeys = []
-            }
-            if intervalChanged && !self.isPaused {
-                self.scheduleTimer()
-            }
-            self.relayoutCurrentItems()
-            if langChanged || regionChanged {
-                self.triggerScanCycle(force: true)
-            }
-        }
-        vc.onInspectItem = { [weak self] item in
-            guard let self, let hudVC = self.hudController else { return }
-            self.isPaused = true
-            self.scanTimer?.invalidate()
-            hudVC.updateState(isPaused: true, isTranslating: false, options: self.options, glossary: self.gameGlossary)
-
-            let alert = UIAlertController(
-                title: "Inspect Translation",
-                message: "Original:\n\(item.originalText)\n\nTranslated:\n\(item.translatedText)",
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "Copy Translation", style: .default) { _ in
-                UIPasteboard.general.string = item.translatedText
-            })
-            alert.addAction(UIAlertAction(title: "Copy Original", style: .default) { _ in
-                UIPasteboard.general.string = item.originalText
-            })
-            alert.addAction(UIAlertAction(title: "Resume", style: .cancel) { [weak self] _ in
-                self?.togglePause()
-            })
-            hudVC.present(alert, animated: true)
-        }
-        vc.onStop = { [weak self] in
-            self?.stop()
-        }
-
-        let win: RealtimeGameOverlayWindow
-        if let scene = window.windowScene {
-            win = RealtimeGameOverlayWindow(windowScene: scene)
-        } else {
-            win = RealtimeGameOverlayWindow(frame: window.bounds)
-        }
-        win.frame = window.bounds
-        win.backgroundColor = .clear
-        win.isOpaque = false
-        win.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.statusBar.rawValue + 30)
-        win.rootViewController = vc
-        win.isHidden = false
-
-        hudWindow = win
-        hudController = vc
-
-        scheduleTimer()
-        triggerScanCycle(force: true)
-    }
-
-    func stop() {
-        activeSessionToken = UUID()
-        scanTimer?.invalidate()
-        scanTimer = nil
-        isActive = false
-        isPaused = false
-        isCycleInFlight = false
-        isSelectingRegion = false
-        currentItems.removeAll()
-        lastFrameSignature = nil
-        lastSubmittedKeys.removeAll()
-
-        hudWindow?.isHidden = true
-        hudWindow?.rootViewController = nil
-        hudWindow = nil
-        hudController = nil
-        sourceWindow = nil
-    }
-
-    private func togglePause() {
-        isPaused.toggle()
-        if isPaused {
-            scanTimer?.invalidate()
-            scanTimer = nil
-        } else {
-            scheduleTimer()
-            triggerScanCycle(force: true)
-        }
-        hudController?.updateState(
-            isPaused: isPaused,
-            isTranslating: isCycleInFlight,
-            options: options,
-            glossary: gameGlossary
-        )
     }
 
     func resetCacheAndRescan() {
@@ -338,69 +312,376 @@ final class RealtimeScreenTranslator: NSObject {
         start(in: window)
     }
 
-    private func toggleOrPickRegion() {
+    // MARK: - System Auto-Pause & Config Sync
+
+    @objc private func handleKeyboardShow() {
+        guard isActive, OmniTranslateConfig.shared.settings.autoPauseOnKeyboard else { return }
+        if !isPaused {
+            autoPausedBySystem = true
+            scanTimer?.invalidate()
+            hudController?.setHUDHiddenForRegionPick(true)
+        }
+    }
+
+    @objc private func handleKeyboardHide() {
+        guard isActive, autoPausedBySystem else { return }
+        autoPausedBySystem = false
+        hudController?.setHUDHiddenForRegionPick(false)
+        if !isPaused && !isSelectingRegion {
+            scheduleTimer()
+            triggerScanCycle(force: true)
+        }
+    }
+
+    @objc private func handleAppResignActive() {
+        guard isActive, OmniTranslateConfig.shared.settings.autoPauseOnBackground else { return }
+        scanTimer?.invalidate()
+    }
+
+    @objc private func handleAppDidBecomeActive() {
+        guard isActive, !isPaused, !isSelectingRegion, !autoPausedBySystem else { return }
+        scheduleTimer()
+        triggerScanCycle(force: false)
+    }
+
+    @objc private func handleConfigDidUpdate() {
+        guard isActive else { return }
+        ensureDiskCacheLoaded()
+        hudController?.render(items: isCompareOriginal ? [] : currentItems, options: options)
+    }
+
+    // MARK: - Lifecycle
+
+    func start(in window: UIWindow) {
+        if isActive {
+            if sourceWindow !== window {
+                stop()
+            } else {
+                isPaused = false
+                isCompareOriginal = false
+                hudController?.updateState(
+                    isPaused: isPaused,
+                    isTranslating: isCycleInFlight,
+                    isComparingOriginal: isCompareOriginal,
+                    options: options,
+                    glossary: gameGlossary
+                )
+                scheduleTimer()
+                triggerScanCycle(force: true)
+                return
+            }
+        }
+
+        InPlaceTextReplacementManager.shared.clearAll()
+
+        sourceWindow = window
+        isActive = true
+        isPaused = false
+        isCompareOriginal = false
+        isCycleInFlight = false
+        autoPausedBySystem = false
+        lastFrameSignature = nil
+        lastOCRExecutedAt = .distantPast
+        lastSubmittedKeys = []
+        currentItems = []
+        recentDialogueHistory.removeAll()
+        sessionHistoryLog.removeAll()
+        activeSessionToken = UUID()
+        ensureDiskCacheLoaded()
+
+        let vc = RealtimeGameOverlayViewController(
+            sourceWindow: window,
+            options: options,
+            glossary: gameGlossary
+        )
+        vc.onTogglePause = { [weak self] in self?.togglePause() }
+        vc.onTranslateOnce = { [weak self] in self?.triggerScanCycle(force: true) }
+        vc.onToggleCompare = { [weak self] in self?.toggleCompareOriginal() }
+        vc.onShowHistory = { [weak self] in self?.presentHistoryLog() }
+        vc.onPickRegion = { [weak self] in self?.toggleOrPickRegion(isExclude: false) }
+        vc.onPickExcludeRegion = { [weak self] in self?.toggleOrPickRegion(isExclude: true) }
+        vc.onTogglePassThrough = { [weak self] in
+            guard let self else { return }
+            self.options.passThroughTouches.toggle()
+            self.saveOptions()
+            self.hudWindow?.isPassThrough = self.options.passThroughTouches
+            self.hudController?.updateState(
+                isPaused: self.isPaused,
+                isTranslating: self.isCycleInFlight,
+                isComparingOriginal: self.isCompareOriginal,
+                options: self.options,
+                glossary: self.gameGlossary
+            )
+        }
+        vc.onUpdateOptions = { [weak self] updated, newGlossary in
+            guard let self else { return }
+            let langChanged = self.options.targetLanguage != updated.targetLanguage
+            let styleChanged = self.options.bgStyleRaw != updated.bgStyleRaw
+                || self.options.overlayAlpha != updated.overlayAlpha
+                || self.options.matchOriginalInk != updated.matchOriginalInk
+            self.options = updated
+            self.saveOptions()
+            self.saveGlossary(newGlossary)
+            self.hudWindow?.isPassThrough = updated.passThroughTouches
+            if langChanged {
+                self.ensureDiskCacheLoaded()
+                self.lastFrameSignature = nil
+                self.lastSubmittedKeys = []
+                self.recentDialogueHistory.removeAll()
+                self.triggerScanCycle(force: true)
+            } else if styleChanged {
+                self.lastFrameSignature = nil
+                self.triggerScanCycle(force: true)
+            } else {
+                self.relayoutCurrentItems()
+            }
+            if !self.isPaused {
+                self.scheduleTimer()
+            }
+        }
+        vc.onInspectItem = { [weak self] item in
+            self?.presentInspectAlert(for: item)
+        }
+        vc.onStop = { [weak self] in
+            self?.stop()
+        }
+
+        let win: RealtimeGameOverlayWindow
+        if let scene = window.windowScene {
+            win = RealtimeGameOverlayWindow(windowScene: scene)
+        } else {
+            win = RealtimeGameOverlayWindow(frame: window.bounds)
+        }
+        win.frame = window.bounds
+        win.backgroundColor = .clear
+        win.isOpaque = false
+        win.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.statusBar.rawValue + 30)
+        win.rootViewController = vc
+        win.isPassThrough = options.passThroughTouches
+        win.isHidden = false
+
+        hudWindow = win
+        hudController = vc
+
+        scheduleTimer()
+        triggerScanCycle(force: true)
+    }
+
+    func stop() {
+        activeSessionToken = UUID()
+        typewriterDebounceWork?.cancel()
+        typewriterDebounceWork = nil
+        scanTimer?.invalidate()
+        scanTimer = nil
+        isActive = false
+        isPaused = false
+        isCompareOriginal = false
+        isCycleInFlight = false
+        isSelectingRegion = false
+        autoPausedBySystem = false
+        currentItems.removeAll()
+        lastFrameSignature = nil
+        lastSubmittedKeys.removeAll()
+
+        hudWindow?.isHidden = true
+        hudWindow?.rootViewController = nil
+        hudWindow = nil
+        hudController = nil
+        sourceWindow = nil
+    }
+
+    private func togglePause() {
+        isPaused.toggle()
+        if isPaused {
+            scanTimer?.invalidate()
+            typewriterDebounceWork?.cancel()
+        } else {
+            isCompareOriginal = false
+            lastFrameSignature = nil
+            scheduleTimer()
+            triggerScanCycle(force: true)
+        }
+        hudController?.updateState(
+            isPaused: isPaused,
+            isTranslating: isCycleInFlight,
+            isComparingOriginal: isCompareOriginal,
+            options: options,
+            glossary: gameGlossary
+        )
+    }
+
+    private func toggleCompareOriginal() {
+        isCompareOriginal.toggle()
+        hudController?.render(items: isCompareOriginal ? [] : currentItems, options: options)
+        hudController?.updateState(
+            isPaused: isPaused,
+            isTranslating: isCycleInFlight,
+            isComparingOriginal: isCompareOriginal,
+            options: options,
+            glossary: gameGlossary
+        )
+    }
+
+    private func presentInspectAlert(for item: LiveTranslatedItem) {
+        guard let hudVC = hudController else { return }
+        let wasPaused = isPaused
+        isPaused = true
+        scanTimer?.invalidate()
+        hudVC.updateState(
+            isPaused: true,
+            isTranslating: false,
+            isComparingOriginal: isCompareOriginal,
+            options: options,
+            glossary: gameGlossary
+        )
+
+        let alert = UIAlertController(
+            title: "Inspect Translation",
+            message: "Original:\n\(item.originalText)\n\nTranslated:\n\(item.translatedText)",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Copy Translation", style: .default) { _ in
+            UIPasteboard.general.string = item.translatedText
+        })
+        alert.addAction(UIAlertAction(title: "Copy Original", style: .default) { _ in
+            UIPasteboard.general.string = item.originalText
+        })
+        alert.addAction(UIAlertAction(title: "Add to Game Glossary", style: .default) { [weak self] _ in
+            self?.promptAddToGlossary(original: item.originalText, suggested: item.translatedText, key: item.normalizedKey)
+        })
+        alert.addAction(UIAlertAction(title: wasPaused ? "Close" : "Resume", style: .cancel) { [weak self] _ in
+            if !wasPaused { self?.togglePause() }
+        })
+        hudVC.present(alert, animated: true)
+    }
+
+    private func promptAddToGlossary(original: String, suggested: String, key: String) {
+        guard let hudVC = hudController else { return }
+        let editor = UIAlertController(
+            title: "Add Glossary Term",
+            message: "Define exact translation for future frames (Original = Translation):",
+            preferredStyle: .alert
+        )
+        editor.addTextField { tf in
+            tf.text = "\(original.prefix(36)) = \(suggested.prefix(36))"
+        }
+        editor.addAction(UIAlertAction(title: "Save & Retranslate", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let entry = editor.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !entry.isEmpty {
+                let updated = self.gameGlossary.isEmpty ? entry : "\(self.gameGlossary)\n\(entry)"
+                self.saveGlossary(updated)
+                self.translationCache.removeValue(forKey: key)
+                self.cacheOrder.removeAll { $0 == key }
+                self.scheduleDiskCacheSave()
+            }
+            self.isPaused = false
+            self.scheduleTimer()
+            self.triggerScanCycle(force: true)
+        })
+        editor.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        hudVC.present(editor, animated: true)
+    }
+
+    private func presentHistoryLog() {
+        guard let hudVC = hudController else { return }
+        let recent = Array(sessionHistoryLog.suffix(25).reversed())
+        let body: String
+        if recent.isEmpty {
+            body = "No translated lines recorded yet in this session."
+        } else {
+            body = recent.map { "• \($0.translated)\n  (\($0.original))" }.joined(separator: "\n\n")
+        }
+        let alert = UIAlertController(title: "Translation History (\(sessionHistoryLog.count))", message: body, preferredStyle: .alert)
+        if !recent.isEmpty {
+            alert.addAction(UIAlertAction(title: "Copy Latest 10", style: .default) { _ in
+                UIPasteboard.general.string = recent.prefix(10).map(\.translated).joined(separator: "\n")
+            })
+            alert.addAction(UIAlertAction(title: "Clear Log", style: .destructive) { [weak self] _ in
+                self?.sessionHistoryLog.removeAll()
+            })
+        }
+        alert.addAction(UIAlertAction(title: "Close", style: .cancel))
+        hudVC.present(alert, animated: true)
+    }
+
+    private func toggleOrPickRegion(isExclude: Bool) {
         guard let win = sourceWindow else { return }
-        if options.watchRegionNormalized != nil {
+        if !isExclude && options.watchRegionNormalized != nil {
             options.watchRegionNormalized = nil
             saveOptions()
             lastFrameSignature = nil
             lastSubmittedKeys = []
-            hudController?.updateState(isPaused: isPaused, isTranslating: isCycleInFlight, options: options, glossary: gameGlossary)
+            hudController?.updateState(isPaused: isPaused, isTranslating: isCycleInFlight, isComparingOriginal: isCompareOriginal, options: options, glossary: gameGlossary)
             triggerScanCycle(force: true)
             return
         }
-        presentWatchRegionSelector(in: win)
+        if isExclude && options.excludeRegionNormalized != nil {
+            options.excludeRegionNormalized = nil
+            saveOptions()
+            lastFrameSignature = nil
+            lastSubmittedKeys = []
+            hudController?.updateState(isPaused: isPaused, isTranslating: isCycleInFlight, isComparingOriginal: isCompareOriginal, options: options, glossary: gameGlossary)
+            triggerScanCycle(force: true)
+            return
+        }
+        presentRegionSelector(in: win, isExclude: isExclude)
     }
 
-    private func presentWatchRegionSelector(in window: UIWindow) {
+    private func presentRegionSelector(in window: UIWindow, isExclude: Bool) {
         guard !isSelectingRegion else { return }
         isSelectingRegion = true
         let wasPaused = isPaused
         scanTimer?.invalidate()
         hudController?.setHUDHiddenForRegionPick(true)
 
-        let selectorVC = RealtimeRegionSelectViewController { [weak self] normalizedRect in
+        let selectorVC = RealtimeRegionSelectViewController(isExcludeMode: isExclude) { [weak self] normalizedRect in
             guard let self else { return }
             self.isSelectingRegion = false
             self.hudController?.setHUDHiddenForRegionPick(false)
             if let normalizedRect {
-                self.options.watchRegionNormalized = normalizedRect
+                if isExclude {
+                    self.options.excludeRegionNormalized = normalizedRect
+                } else {
+                    self.options.watchRegionNormalized = normalizedRect
+                }
                 self.saveOptions()
                 self.lastFrameSignature = nil
                 self.lastSubmittedKeys = []
             }
-            self.hudController?.updateState(isPaused: self.isPaused, isTranslating: self.isCycleInFlight, options: self.options, glossary: self.gameGlossary)
+            self.hudController?.updateState(
+                isPaused: self.isPaused,
+                isTranslating: self.isCycleInFlight,
+                isComparingOriginal: self.isCompareOriginal,
+                options: self.options,
+                glossary: self.gameGlossary
+            )
             if !wasPaused {
                 self.scheduleTimer()
                 self.triggerScanCycle(force: true)
             }
         }
 
-        let pickerWin = UIWindow(frame: window.bounds)
+        let pickerWin: UIWindow
         if let scene = window.windowScene {
-            let sceneWin = UIWindow(windowScene: scene)
-            sceneWin.frame = window.bounds
-            sceneWin.backgroundColor = .clear
-            sceneWin.isOpaque = false
-            sceneWin.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.statusBar.rawValue + 60)
-            sceneWin.rootViewController = selectorVC
-            sceneWin.makeKeyAndVisible()
-            selectorVC.ownedWindow = sceneWin
+            pickerWin = UIWindow(windowScene: scene)
         } else {
-            pickerWin.backgroundColor = .clear
-            pickerWin.isOpaque = false
-            pickerWin.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.statusBar.rawValue + 60)
-            pickerWin.rootViewController = selectorVC
-            pickerWin.makeKeyAndVisible()
-            selectorVC.ownedWindow = pickerWin
+            pickerWin = UIWindow(frame: window.bounds)
         }
+        pickerWin.frame = window.bounds
+        pickerWin.backgroundColor = .clear
+        pickerWin.isOpaque = false
+        pickerWin.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.statusBar.rawValue + 60)
+        pickerWin.rootViewController = selectorVC
+        pickerWin.makeKeyAndVisible()
+        selectorVC.ownedWindow = pickerWin
     }
 
     private func scheduleTimer() {
         scanTimer?.invalidate()
-        let interval = max(0.55, min(3.5, options.intervalSeconds))
+        let interval = max(0.50, min(3.5, options.intervalSeconds))
         scanTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            guard let self, self.isActive, !self.isPaused, !self.isSelectingRegion else { return }
+            guard let self, self.isActive, !self.isPaused, !self.isSelectingRegion, !self.autoPausedBySystem else { return }
             self.triggerScanCycle(force: false)
         }
     }
@@ -418,13 +699,14 @@ final class RealtimeScreenTranslator: NSObject {
         let watchRect = options.watchRegion(in: win.bounds)
         let sig = Self.computeFrameSignature(of: cgImage, windowBounds: win.bounds, regionInWindow: watchRect)
         let now = Date()
+        let madLimit = max(0.6, min(8.0, OmniTranslateConfig.shared.settings.madThreshold))
         if !force,
            let prevSig = lastFrameSignature,
            let sig,
            now.timeIntervalSince(lastOCRExecutedAt) < 2.8
         {
             let mad = Self.meanAbsoluteDiff(prevSig, sig)
-            if mad < 2.6 {
+            if mad < madLimit {
                 return
             }
         }
@@ -452,8 +734,21 @@ final class RealtimeScreenTranslator: NSObject {
         force: Bool,
         token: UUID
     ) {
+        let cfg = OmniTranslateConfig.shared.settings
+        let excludeRect = options.excludeRegion(in: windowBounds)
+
         let filtered = rawBlocks.filter { block in
-            Self.isTranslatableGameText(block.text, ignorePureNumbers: options.ignorePureNumbers)
+            if let excludeRect {
+                let center = CGPoint(x: block.rectInWindow.midX, y: block.rectInWindow.midY)
+                if excludeRect.contains(center) {
+                    return false
+                }
+            }
+            return Self.isTranslatableGameText(
+                block.text,
+                ignorePureNumbers: options.ignorePureNumbers,
+                ignorePhrases: cfg.ignorePhrases
+            )
         }
 
         guard !filtered.isEmpty else {
@@ -462,7 +757,7 @@ final class RealtimeScreenTranslator: NSObject {
                 currentItems = []
                 hudController?.render(items: [], options: options)
             }
-            hudController?.updateState(isPaused: isPaused, isTranslating: false, options: options, glossary: gameGlossary)
+            hudController?.updateState(isPaused: isPaused, isTranslating: false, isComparingOriginal: isCompareOriginal, options: options, glossary: gameGlossary)
             return
         }
 
@@ -470,16 +765,51 @@ final class RealtimeScreenTranslator: NSObject {
         let newKeys = limited.map { Self.normalizeCacheKey($0.text) }
 
         if !force && Self.blockSetsAreEquivalent(lastSubmittedKeys, newKeys) && !currentItems.isEmpty {
-            // Text content didn't meaningfully change — keep current overlays steady with updated positions if needed
             isCycleInFlight = false
             let refreshed = buildDisplayItems(from: limited, snapshot: snapshot, windowBounds: windowBounds)
             if !refreshed.isEmpty {
                 currentItems = refreshed
-                hudController?.render(items: refreshed, options: options)
+                hudController?.render(items: isCompareOriginal ? [] : refreshed, options: options)
             }
-            hudController?.updateState(isPaused: isPaused, isTranslating: false, options: options, glossary: gameGlossary)
+            hudController?.updateState(isPaused: isPaused, isTranslating: false, isComparingOriginal: isCompareOriginal, options: options, glossary: gameGlossary)
             return
         }
+
+        // Typewriter / rolling dialogue stabilization debounce
+        let combinedSig = newKeys.joined(separator: "|")
+        if !force && cfg.typewriterDebounceEnabled && !pendingTypewriterSignature.isEmpty {
+            let isGrowing = combinedSig.count > pendingTypewriterSignature.count && combinedSig.hasPrefix(pendingTypewriterSignature)
+            if isGrowing {
+                pendingTypewriterSignature = combinedSig
+                isCycleInFlight = false
+                typewriterDebounceWork?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    self?.pendingTypewriterSignature = ""
+                    self?.triggerScanCycle(force: true)
+                }
+                typewriterDebounceWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.42, execute: work)
+                return
+            }
+        }
+
+        if !force && cfg.typewriterDebounceEnabled && !lastSubmittedKeys.isEmpty {
+            let prevJoined = lastSubmittedKeys.joined(separator: "|")
+            if combinedSig.count > prevJoined.count + 1 && combinedSig.hasPrefix(prevJoined) {
+                pendingTypewriterSignature = combinedSig
+                isCycleInFlight = false
+                typewriterDebounceWork?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    self?.pendingTypewriterSignature = ""
+                    self?.triggerScanCycle(force: true)
+                }
+                typewriterDebounceWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.42, execute: work)
+                return
+            }
+        }
+        pendingTypewriterSignature = ""
+        typewriterDebounceWork?.cancel()
 
         lastSubmittedKeys = newKeys
 
@@ -490,24 +820,22 @@ final class RealtimeScreenTranslator: NSObject {
             }
         }
 
-        // Fast path: everything already in Translation Memory Cache!
         if uncachedIndices.isEmpty {
             isCycleInFlight = false
             let built = buildDisplayItems(from: limited, snapshot: snapshot, windowBounds: windowBounds)
             currentItems = built
-            hudController?.render(items: built, options: options)
-            hudController?.updateState(isPaused: isPaused, isTranslating: false, options: options, glossary: gameGlossary)
+            hudController?.render(items: isCompareOriginal ? [] : built, options: options)
+            hudController?.updateState(isPaused: isPaused, isTranslating: false, isComparingOriginal: isCompareOriginal, options: options, glossary: gameGlossary)
             return
         }
 
-        // If some blocks are cached, render cached immediately so HUD feels responsive while AI translates new lines
         let partialCached = buildDisplayItems(from: limited, snapshot: snapshot, windowBounds: windowBounds)
         if !partialCached.isEmpty {
             currentItems = partialCached
-            hudController?.render(items: partialCached, options: options)
+            hudController?.render(items: isCompareOriginal ? [] : partialCached, options: options)
         }
 
-        hudController?.updateState(isPaused: isPaused, isTranslating: true, options: options, glossary: gameGlossary)
+        hudController?.updateState(isPaused: isPaused, isTranslating: true, isComparingOriginal: isCompareOriginal, options: options, glossary: gameGlossary)
 
         let uncachedBlocks = uncachedIndices.map { limited[$0] }
         let numberedInput = uncachedBlocks.enumerated().map { idx, blk in
@@ -515,26 +843,19 @@ final class RealtimeScreenTranslator: NSObject {
         }.joined(separator: "\n")
 
         let targetLang = options.targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
-        let glossaryTrimmed = gameGlossary.trimmingCharacters(in: .whitespacesAndNewlines)
-        let glossaryClause = glossaryTrimmed.isEmpty
-            ? ""
-            : "\nGame context / glossary / tone guide: \(glossaryTrimmed)"
-
-        let sysPrompt = """
-        You are a fast, accurate real-time game & screen translator.
-        Translate each numbered text line into natural, concise \(targetLang.isEmpty ? "Vietnamese" : targetLang).
-        Rules:
-        - Keep translations concise so they fit cleanly over game dialogue boxes, buttons, and HUD labels.
-        - If a line is already in \(targetLang), keep it unchanged.
-        - Preserve proper names, skill names, stats, and formatting symbols where appropriate.\(glossaryClause)
-        CRITICAL OUTPUT FORMAT:
-        Return ONLY the translated lines using the EXACT same [1], [2], ... numbering on separate lines, with no extra commentary.
-        """
+        let effectiveLang = targetLang.isEmpty ? "Vietnamese" : targetLang
+        let sysPrompt = OmniTranslateClient.buildGameSystemPrompt(
+            targetLanguage: effectiveLang,
+            glossary: gameGlossary,
+            recentHistory: recentDialogueHistory,
+            settings: cfg,
+            numberedBatch: true
+        )
 
         OmniTranslateClient.chatCompletion(
             systemPrompt: sysPrompt,
             userPrompt: numberedInput,
-            temperature: 0.2
+            targetLanguageForFreeFallback: effectiveLang
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self, self.isActive, self.activeSessionToken == token else { return }
@@ -547,17 +868,36 @@ final class RealtimeScreenTranslator: NSObject {
                         if let translated = parsed[localIdx], !translated.isEmpty {
                             let key = Self.normalizeCacheKey(blk.text)
                             self.storeCache(key: key, value: translated)
+                            self.recordHistory(original: blk.text, translated: translated)
                         }
                     }
                     let finalItems = self.buildDisplayItems(from: limited, snapshot: snapshot, windowBounds: windowBounds)
                     self.currentItems = finalItems
-                    self.hudController?.render(items: finalItems, options: self.options)
-                    self.hudController?.updateState(isPaused: self.isPaused, isTranslating: false, options: self.options, glossary: self.gameGlossary)
+                    self.hudController?.render(items: self.isCompareOriginal ? [] : finalItems, options: self.options)
+                    self.hudController?.updateState(isPaused: self.isPaused, isTranslating: false, isComparingOriginal: self.isCompareOriginal, options: self.options, glossary: self.gameGlossary)
 
                 case let .failure(err):
                     self.hudController?.showErrorBanner(err.localizedDescription)
-                    self.hudController?.updateState(isPaused: self.isPaused, isTranslating: false, options: self.options, glossary: self.gameGlossary)
+                    self.hudController?.updateState(isPaused: self.isPaused, isTranslating: false, isComparingOriginal: self.isCompareOriginal, options: self.options, glossary: self.gameGlossary)
                 }
+            }
+        }
+    }
+
+    private func recordHistory(original: String, translated: String) {
+        let cleanOrig = original.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTrans = translated.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanOrig.isEmpty, !cleanTrans.isEmpty else { return }
+        if recentDialogueHistory.last?.original != cleanOrig {
+            recentDialogueHistory.append((cleanOrig, cleanTrans))
+            if recentDialogueHistory.count > 8 {
+                recentDialogueHistory.removeFirst(recentDialogueHistory.count - 8)
+            }
+        }
+        if sessionHistoryLog.last?.original != cleanOrig {
+            sessionHistoryLog.append(TranslationHistoryEntry(timestamp: Date(), original: cleanOrig, translated: cleanTrans))
+            if sessionHistoryLog.count > 120 {
+                sessionHistoryLog.removeFirst(sessionHistoryLog.count - 120)
             }
         }
     }
@@ -574,7 +914,7 @@ final class RealtimeScreenTranslator: NSObject {
             options: options
         )
         currentItems = recomputed
-        hudController?.render(items: recomputed, options: options)
+        hudController?.render(items: isCompareOriginal ? [] : recomputed, options: options)
     }
 
     private func buildDisplayItems(
@@ -587,16 +927,73 @@ final class RealtimeScreenTranslator: NSObject {
             let key = Self.normalizeCacheKey(blk.text)
             guard let translated = lookupCache(key), !translated.isEmpty else { continue }
 
-            let colors: (bg: UIColor, fg: UIColor)
+            let topBg: UIColor
+            let bottomBg: UIColor
+            let fg: UIColor
+            let needsStroke: Bool
+            let strokeColor: UIColor
+            let patch: UIImage?
+
             switch options.bgStyle {
             case .transparentOutline:
-                colors = (.clear, .white)
+                if options.matchOriginalInk {
+                    let sampled = SeamlessInpainter.analyzeAndInpaint(
+                        in: snapshot,
+                        rectInWindow: blk.rectInWindow,
+                        windowBounds: windowBounds,
+                        matchOriginalInk: true,
+                        generatePatch: false
+                    )
+                    fg = sampled.textColor
+                    strokeColor = sampled.strokeColor
+                } else {
+                    fg = .white
+                    strokeColor = .black
+                }
+                topBg = .clear
+                bottomBg = .clear
+                needsStroke = true
+                patch = nil
+
             case .darkGlass:
-                colors = (UIColor.black.withAlphaComponent(CGFloat(max(0.08, min(0.88, options.overlayAlpha)))), .white)
-            case .adaptive:
-                let sampled = InPlaceTextReplacementManager.sampleColors(in: snapshot, rect: blk.rectInWindow, windowBounds: windowBounds)
-                let a = CGFloat(max(0.25, min(0.95, options.overlayAlpha + 0.35)))
-                colors = (sampled.bg.withAlphaComponent(a), sampled.fg)
+                let a = CGFloat(max(0.12, min(0.88, options.overlayAlpha)))
+                topBg = UIColor.black.withAlphaComponent(a)
+                bottomBg = UIColor.black.withAlphaComponent(a)
+                fg = .white
+                needsStroke = false
+                strokeColor = .black
+                patch = nil
+
+            case .adaptiveGradient:
+                let sampled = SeamlessInpainter.analyzeAndInpaint(
+                    in: snapshot,
+                    rectInWindow: blk.rectInWindow,
+                    windowBounds: windowBounds,
+                    matchOriginalInk: options.matchOriginalInk,
+                    generatePatch: false
+                )
+                let a = CGFloat(max(0.45, min(0.98, options.overlayAlpha + 0.55)))
+                topBg = sampled.topBg.withAlphaComponent(a)
+                bottomBg = sampled.bottomBg.withAlphaComponent(a)
+                fg = sampled.textColor
+                needsStroke = sampled.needsStroke
+                strokeColor = sampled.strokeColor
+                patch = nil
+
+            case .seamlessInpaint:
+                let sampled = SeamlessInpainter.analyzeAndInpaint(
+                    in: snapshot,
+                    rectInWindow: blk.rectInWindow,
+                    windowBounds: windowBounds,
+                    matchOriginalInk: options.matchOriginalInk,
+                    generatePatch: true
+                )
+                topBg = sampled.topBg
+                bottomBg = sampled.bottomBg
+                fg = sampled.textColor
+                needsStroke = sampled.needsStroke
+                strokeColor = sampled.strokeColor
+                patch = sampled.inpaintedPatch
             }
 
             rawItems.append(
@@ -607,8 +1004,12 @@ final class RealtimeScreenTranslator: NSObject {
                     displayRect: blk.rectInWindow,
                     translatedText: translated,
                     fontSize: 13.0,
-                    bgColor: colors.bg,
-                    fgColor: colors.fg
+                    topBgColor: topBg,
+                    bottomBgColor: bottomBg,
+                    fgColor: fg,
+                    needsStroke: needsStroke,
+                    strokeColor: strokeColor,
+                    inpaintedPatch: patch
                 )
             )
         }
@@ -647,6 +1048,7 @@ final class RealtimeScreenTranslator: NSObject {
 
         var placed: [LiveTranslatedItem] = []
         let minGap: CGFloat = 3.0
+        let fontWeight = OmniTranslateConfig.shared.settings.overlayFontWeight.uiFontWeight
 
         for var item in sorted {
             let lineCount = max(1, item.originalText.components(separatedBy: .newlines).count)
@@ -654,22 +1056,27 @@ final class RealtimeScreenTranslator: NSObject {
             let scale = CGFloat(max(0.75, min(1.45, options.fontScale)))
             let baseFont = min(17.5, max(10.5, estLineH * 0.68)) * scale
 
-            let maxAllowedW = min(safeRect.width, max(item.sourceRect.width + 72, min(safeRect.width * 0.66, item.sourceRect.width * 1.28)))
+            let maxAllowedW = min(safeRect.width, max(item.sourceRect.width + 64, min(safeRect.width * 0.68, item.sourceRect.width * 1.28)))
             let (fitSize, chosenFont) = measureTightBox(
                 text: item.translatedText,
-                preferredWidth: max(item.sourceRect.width, 44),
+                preferredWidth: max(item.sourceRect.width, 40),
                 maxWidth: maxAllowedW,
                 maxPreferredHeight: max(item.sourceRect.height * 1.38, estLineH * 2.2),
-                startingFontSize: baseFont
+                startingFontSize: baseFont,
+                weight: fontWeight
             )
 
-            let boxW = min(safeRect.width, max(fitSize.width, 32))
-            let boxH = min(safeRect.height * 0.45, max(fitSize.height, 20))
+            // When inpainting seamless background, keep width/height tightly anchored around sourceRect
+            let boxW = options.bgStyle == .seamlessInpaint
+                ? min(safeRect.width, max(item.sourceRect.width, fitSize.width))
+                : min(safeRect.width, max(fitSize.width, 32))
+            let boxH = options.bgStyle == .seamlessInpaint
+                ? min(safeRect.height * 0.45, max(item.sourceRect.height, fitSize.height))
+                : min(safeRect.height * 0.45, max(fitSize.height, 20))
             let clampedX = max(safeRect.minX, min(safeRect.maxX - boxW, item.sourceRect.minX))
             let clampedY = max(safeRect.minY, min(safeRect.maxY - boxH, item.sourceRect.minY))
             var rect = CGRect(x: clampedX, y: clampedY, width: boxW, height: boxH)
 
-            // Non-overlapping pass: nudge down (or up if hitting bottom) until 0 intersections
             var safety = 0
             while safety < 20 {
                 safety += 1
@@ -685,7 +1092,6 @@ final class RealtimeScreenTranslator: NSObject {
                     if upY >= safeRect.minY {
                         rect.origin.y = upY
                     } else {
-                        // Try horizontal shift if room exists on the right
                         let maxRight = overlapping.map(\.displayRect.maxX).max() ?? rect.minX
                         if maxRight + minGap + rect.width <= safeRect.maxX {
                             rect.origin.x = maxRight + minGap
@@ -710,17 +1116,17 @@ final class RealtimeScreenTranslator: NSObject {
         preferredWidth: CGFloat,
         maxWidth: CGFloat,
         maxPreferredHeight: CGFloat,
-        startingFontSize: CGFloat
+        startingFontSize: CGFloat,
+        weight: UIFont.Weight
     ) -> (size: CGSize, fontSize: CGFloat) {
         let padH: CGFloat = 10
         let padV: CGFloat = 4
         var chosenFont = startingFontSize
         var bestSize = CGSize(width: preferredWidth, height: maxPreferredHeight)
 
-        for stepFont in stride(from: startingFontSize, through: 9.5, by: -0.8) {
+        for stepFont in stride(from: startingFontSize, through: 9.2, by: -0.8) {
             chosenFont = stepFont
-            let font = UIFont.systemFont(ofSize: stepFont, weight: .semibold)
-            // First try fitting inside preferredWidth
+            let font = UIFont.systemFont(ofSize: stepFont, weight: weight)
             let singleRect = (text as NSString).boundingRect(
                 with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: 40),
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
@@ -734,92 +1140,85 @@ final class RealtimeScreenTranslator: NSObject {
                 attributes: [.font: font],
                 context: nil
             )
-            let totalW = min(maxWidth, ceil(measured.width) + padH)
-            let totalH = ceil(measured.height) + padV
-            bestSize = CGSize(width: totalW, height: totalH)
-            if totalH <= maxPreferredHeight {
+            bestSize = CGSize(width: targetW, height: ceil(measured.height) + padV)
+            if bestSize.height <= maxPreferredHeight {
                 return (bestSize, stepFont)
             }
         }
         return (bestSize, chosenFont)
     }
 
-    // MARK: - LRU Cache & Change Detection Helpers
+    // MARK: - Helpers: Game Noise Filter, Similarity, Pixel Diff
 
-    private func lookupCache(_ key: String) -> String? {
-        guard let val = translationCache[key] else { return nil }
-        if let idx = cacheOrder.firstIndex(of: key) {
-            cacheOrder.remove(at: idx)
-            cacheOrder.append(key)
-        }
-        return val
-    }
-
-    private func storeCache(key: String, value: String) {
-        translationCache[key] = value
-        if let idx = cacheOrder.firstIndex(of: key) {
-            cacheOrder.remove(at: idx)
-        }
-        cacheOrder.append(key)
-        while cacheOrder.count > maxCacheCount, let oldest = cacheOrder.first {
-            cacheOrder.removeFirst()
-            translationCache.removeValue(forKey: oldest)
-        }
-    }
-
-    private static func normalizeCacheKey(_ text: String) -> String {
-        text
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-    }
-
-    private static func isTranslatableGameText(_ raw: String, ignorePureNumbers: Bool) -> Bool {
+    private static func isTranslatableGameText(
+        _ raw: String,
+        ignorePureNumbers: Bool,
+        ignorePhrases: [String]
+    ) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
 
-        // Allow single CJK ideographs/kana/hangul if needed, otherwise require >= 2 chars
-        let hasCJK = trimmed.unicodeScalars.contains { scalar in
-            (0x4E00 ... 0x9FFF).contains(scalar.value)
-                || (0x3040 ... 0x30FF).contains(scalar.value)
-                || (0xAC00 ... 0xD7AF).contains(scalar.value)
-        }
-        if !hasCJK && trimmed.count < 2 {
-            return false
+        for phrase in ignorePhrases {
+            let p = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !p.isEmpty && trimmed.caseInsensitiveCompare(p) == .orderedSame {
+                return false
+            }
         }
 
         let hasLetters = trimmed.unicodeScalars.contains { CharacterSet.letters.contains($0) }
-        if ignorePureNumbers && !hasLetters {
+        if !hasLetters {
             return false
         }
 
-        // Ignore common FPS/ping counters e.g. "60 FPS", "24ms", "Lv.12" when no real sentence/word
-        let lower = trimmed.lowercased()
         if ignorePureNumbers {
-            if lower.hasSuffix("fps") || lower.hasSuffix("ms") || lower.hasSuffix("hz") {
-                let lettersOnly = trimmed.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
-                if lettersOnly <= 3 { return false }
+            let lowered = trimmed.lowercased()
+            let stripped = lowered
+                .replacingOccurrences(of: "fps", with: "")
+                .replacingOccurrences(of: "ms", with: "")
+                .replacingOccurrences(of: "ping", with: "")
+                .replacingOccurrences(of: "hp", with: "")
+                .replacingOccurrences(of: "mp", with: "")
+                .replacingOccurrences(of: "lv.", with: "")
+                .replacingOccurrences(of: "lv", with: "")
+                .trimmingCharacters(in: CharacterSet.decimalDigits.union(.whitespaces).union(.punctuationCharacters).union(.symbols))
+            if stripped.isEmpty {
+                return false
             }
         }
-        return trimmed.rangeOfCharacter(from: .alphanumerics) != nil
+
+        if trimmed.count == 1 {
+            let scalar = trimmed.unicodeScalars.first!
+            let isCJK = (0x4E00 ... 0x9FFF).contains(scalar.value)
+                || (0x3040 ... 0x30FF).contains(scalar.value)
+                || (0xAC00 ... 0xD7AF).contains(scalar.value)
+            if !isCJK { return false }
+        }
+        return true
     }
 
-    private static func blockSetsAreEquivalent(_ a: [String], _ b: [String]) -> Bool {
-        guard a.count == b.count, !a.isEmpty else { return false }
-        for (s1, s2) in zip(a, b) {
-            if s1 == s2 { continue }
-            if characterBigramSimilarity(s1, s2) < 0.90 {
+    private static func normalizeCacheKey(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .lowercased()
+    }
+
+    private static func blockSetsAreEquivalent(_ prev: [String], _ next: [String]) -> Bool {
+        guard prev.count == next.count, !prev.isEmpty else { return false }
+        for (a, b) in zip(prev, next) {
+            if a == b { continue }
+            if bigramSimilarity(a, b) < 0.90 {
                 return false
             }
         }
         return true
     }
 
-    private static func characterBigramSimilarity(_ s1: String, _ s2: String) -> Double {
-        if s1 == s2 { return 1.0 }
-        let c1 = Array(s1)
-        let c2 = Array(s2)
-        if c1.count < 2 || c2.count < 2 { return s1 == s2 ? 1.0 : 0.0 }
+    private static func bigramSimilarity(_ a: String, _ b: String) -> Double {
+        let c1 = Array(a)
+        let c2 = Array(b)
+        if c1.count < 2 || c2.count < 2 {
+            return a == b ? 1.0 : 0.0
+        }
         var b1: [String: Int] = [:]
         for i in 0 ..< (c1.count - 1) {
             let bg = String(c1[i ... i + 1])
@@ -905,13 +1304,19 @@ final class RealtimeScreenTranslator: NSObject {
                 result[idx] = (result[idx].map { $0 + " " } ?? "") + trimmed
             }
         }
+        if result.isEmpty && expectedCount == 1 {
+            let fallback = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !fallback.isEmpty { result[0] = fallback }
+        }
         return result
     }
 }
 
-// MARK: - Pass-through Game Overlay Window
+// MARK: - Overlay Window (Selective Pass-Through)
 
 private final class RealtimeGameOverlayWindow: UIWindow {
+    var isPassThrough: Bool = true
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard let hit = super.hitTest(point, with: event) else { return nil }
         if hit === self || hit === rootViewController?.view {
@@ -921,7 +1326,7 @@ private final class RealtimeGameOverlayWindow: UIWindow {
     }
 }
 
-// MARK: - Live Overlay + Game Floating HUD Controller
+// MARK: - Game Overlay View Controller & HUD
 
 private final class RealtimeGameOverlayViewController: UIViewController {
     private weak var sourceWindow: UIWindow?
@@ -929,34 +1334,44 @@ private final class RealtimeGameOverlayViewController: UIViewController {
     private var glossary: String
     private var isPaused: Bool = false
     private var isTranslating: Bool = false
-    private var isHUDMinimized: Bool = false
+    private var isComparingOriginal: Bool = false
+    private var isMinimized: Bool = false
+
+    var onTogglePause: (() -> Void)?
+    var onTranslateOnce: (() -> Void)?
+    var onToggleCompare: (() -> Void)?
+    var onShowHistory: (() -> Void)?
+    var onPickRegion: (() -> Void)?
+    var onPickExcludeRegion: (() -> Void)?
+    var onTogglePassThrough: (() -> Void)?
+    var onUpdateOptions: ((RealtimeTranslateOptions, String) -> Void)?
+    var onInspectItem: ((LiveTranslatedItem) -> Void)?
+    var onStop: (() -> Void)?
 
     private let overlayLayerView = PassthroughOverlayContainerView()
     private let regionGuideLayer = CAShapeLayer()
-    private var labelViews: [UIView] = []
+    private let excludeGuideLayer = CAShapeLayer()
+    private var pillViews: [LiveTranslatedPillView] = []
+
     private let subtitleDock = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    private let subtitleOrigLabel = UILabel()
     private let subtitleLabel = UILabel()
 
     private let hudContainer = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
     private let statusDot = UIView()
     private let playPauseBtn = UIButton(type: .system)
     private let onceBtn = UIButton(type: .system)
+    private let compareBtn = UIButton(type: .system)
+    private let historyBtn = UIButton(type: .system)
     private let regionBtn = UIButton(type: .system)
     private let passBtn = UIButton(type: .system)
     private let settingsBtn = UIButton(type: .system)
     private let minimizeBtn = UIButton(type: .system)
     private let closeBtn = UIButton(type: .system)
-    private let miniBubbleBtn = UIButton(type: .system)
-    private let statusToastLabel = UILabel()
 
-    private var currentItems: [LiveTranslatedItem] = []
-
-    var onTogglePause: (() -> Void)?
-    var onTranslateOnce: (() -> Void)?
-    var onPickRegion: (() -> Void)?
-    var onUpdateOptions: ((RealtimeTranslateOptions, String?) -> Void)?
-    var onInspectItem: ((LiveTranslatedItem) -> Void)?
-    var onStop: (() -> Void)?
+    private let miniBubbleBtn = UIButton(type: .custom)
+    private let errorToastLabel = UILabel()
+    private var errorHideWork: DispatchWorkItem?
 
     init(sourceWindow: UIWindow, options: RealtimeTranslateOptions, glossary: String) {
         self.sourceWindow = sourceWindow
@@ -976,25 +1391,32 @@ private final class RealtimeGameOverlayViewController: UIViewController {
 
         overlayLayerView.frame = view.bounds
         overlayLayerView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        overlayLayerView.isPassThrough = true
+        overlayLayerView.isPassThrough = options.passThroughTouches
         view.addSubview(overlayLayerView)
 
         regionGuideLayer.fillColor = UIColor.clear.cgColor
-        regionGuideLayer.strokeColor = UIColor.systemCyan.withAlphaComponent(0.42).cgColor
+        regionGuideLayer.strokeColor = UIColor.systemCyan.withAlphaComponent(0.35).cgColor
+        regionGuideLayer.lineDashPattern = [5, 4]
         regionGuideLayer.lineWidth = 1.2
-        regionGuideLayer.lineDashPattern = [6, 4]
         overlayLayerView.layer.addSublayer(regionGuideLayer)
+
+        excludeGuideLayer.fillColor = UIColor.systemRed.withAlphaComponent(0.06).cgColor
+        excludeGuideLayer.strokeColor = UIColor.systemRed.withAlphaComponent(0.45).cgColor
+        excludeGuideLayer.lineDashPattern = [4, 4]
+        excludeGuideLayer.lineWidth = 1.1
+        overlayLayerView.layer.addSublayer(excludeGuideLayer)
 
         setupSubtitleDock()
         setupHUD()
         setupMiniBubble()
-        updateRegionGuide()
+        updateRegionGuides()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         regionGuideLayer.frame = overlayLayerView.bounds
-        updateRegionGuide()
+        excludeGuideLayer.frame = overlayLayerView.bounds
+        updateRegionGuides()
         clampHUDInsideBounds()
     }
 
@@ -1007,21 +1429,31 @@ private final class RealtimeGameOverlayViewController: UIViewController {
         subtitleDock.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(subtitleDock)
 
+        subtitleOrigLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+        subtitleOrigLabel.textColor = UIColor.white.withAlphaComponent(0.68)
+        subtitleOrigLabel.numberOfLines = 2
+        subtitleOrigLabel.textAlignment = .center
+        subtitleOrigLabel.isHidden = true
+
         subtitleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         subtitleLabel.textColor = .white
         subtitleLabel.numberOfLines = 4
         subtitleLabel.textAlignment = .center
-        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        subtitleDock.contentView.addSubview(subtitleLabel)
+
+        let stack = UIStackView(arrangedSubviews: [subtitleOrigLabel, subtitleLabel])
+        stack.axis = .vertical
+        stack.spacing = 3
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        subtitleDock.contentView.addSubview(stack)
 
         NSLayoutConstraint.activate([
             subtitleDock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
             subtitleDock.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             subtitleDock.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.90),
-            subtitleLabel.topAnchor.constraint(equalTo: subtitleDock.contentView.topAnchor, constant: 8),
-            subtitleLabel.bottomAnchor.constraint(equalTo: subtitleDock.contentView.bottomAnchor, constant: -8),
-            subtitleLabel.leadingAnchor.constraint(equalTo: subtitleDock.contentView.leadingAnchor, constant: 14),
-            subtitleLabel.trailingAnchor.constraint(equalTo: subtitleDock.contentView.trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(equalTo: subtitleDock.contentView.topAnchor, constant: 8),
+            stack.bottomAnchor.constraint(equalTo: subtitleDock.contentView.bottomAnchor, constant: -8),
+            stack.leadingAnchor.constraint(equalTo: subtitleDock.contentView.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: subtitleDock.contentView.trailingAnchor, constant: -14),
         ])
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleSubtitlePan(_:)))
@@ -1033,7 +1465,8 @@ private final class RealtimeGameOverlayViewController: UIViewController {
         hudContainer.clipsToBounds = true
         hudContainer.layer.borderWidth = 0.8
         hudContainer.layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.6).cgColor
-        hudContainer.frame = CGRect(x: max(12, view.bounds.midX - 150), y: max(48, view.safeAreaInsets.top + 8), width: 300, height: 36)
+        let hudW: CGFloat = min(352, max(280, view.bounds.width - 20))
+        hudContainer.frame = CGRect(x: max(10, view.bounds.midX - hudW / 2), y: max(46, view.safeAreaInsets.top + 8), width: hudW, height: 36)
         view.addSubview(hudContainer)
 
         statusDot.layer.cornerRadius = 4
@@ -1052,9 +1485,20 @@ private final class RealtimeGameOverlayViewController: UIViewController {
         onceBtn.tintColor = .systemYellow
         onceBtn.addTarget(self, action: #selector(didTapOnce), for: .touchUpInside)
 
+        compareBtn.setImage(UIImage(systemName: "eye"), for: .normal)
+        compareBtn.tintColor = .white
+        compareBtn.addTarget(self, action: #selector(didTapCompare), for: .touchUpInside)
+
+        historyBtn.setImage(UIImage(systemName: "list.bullet.rectangle"), for: .normal)
+        historyBtn.tintColor = .white
+        historyBtn.addTarget(self, action: #selector(didTapHistory), for: .touchUpInside)
+
         regionBtn.setImage(UIImage(systemName: "crop"), for: .normal)
         regionBtn.tintColor = .white
         regionBtn.addTarget(self, action: #selector(didTapRegion), for: .touchUpInside)
+        let regionHold = UILongPressGestureRecognizer(target: self, action: #selector(didHoldRegion(_:)))
+        regionHold.minimumPressDuration = 0.42
+        regionBtn.addGestureRecognizer(regionHold)
 
         passBtn.setImage(UIImage(systemName: "hand.raised.slash.fill"), for: .normal)
         passBtn.tintColor = .systemCyan
@@ -1072,59 +1516,53 @@ private final class RealtimeGameOverlayViewController: UIViewController {
         closeBtn.tintColor = .systemOrange
         closeBtn.addTarget(self, action: #selector(didTapClose), for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [statusDot, playPauseBtn, onceBtn, regionBtn, passBtn, settingsBtn, minimizeBtn, closeBtn])
+        let stack = UIStackView(arrangedSubviews: [
+            statusDot, playPauseBtn, onceBtn, compareBtn, historyBtn, regionBtn, passBtn, settingsBtn, minimizeBtn, closeBtn,
+        ])
         stack.axis = .horizontal
-        stack.spacing = 10
+        stack.distribution = .equalSpacing
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         hudContainer.contentView.addSubview(stack)
 
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: hudContainer.contentView.topAnchor, constant: 5),
-            stack.bottomAnchor.constraint(equalTo: hudContainer.contentView.bottomAnchor, constant: -5),
-            stack.leadingAnchor.constraint(equalTo: hudContainer.contentView.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: hudContainer.contentView.trailingAnchor, constant: -10),
+            stack.leadingAnchor.constraint(equalTo: hudContainer.contentView.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: hudContainer.contentView.trailingAnchor, constant: -8),
+            stack.topAnchor.constraint(equalTo: hudContainer.contentView.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: hudContainer.contentView.bottomAnchor),
         ])
-
-        for b in [playPauseBtn, onceBtn, regionBtn, passBtn, settingsBtn, minimizeBtn, closeBtn] {
-            b.widthAnchor.constraint(equalToConstant: 26).isActive = true
-            b.heightAnchor.constraint(equalToConstant: 26).isActive = true
-        }
-
-        hudContainer.layoutIfNeeded()
-        let fit = hudContainer.contentView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        hudContainer.frame.size = CGSize(width: max(268, fit.width), height: 36)
-        hudContainer.center = CGPoint(x: view.bounds.midX, y: max(view.safeAreaInsets.top + 28, 56))
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleHUDPan(_:)))
         hudContainer.addGestureRecognizer(pan)
 
-        statusToastLabel.isHidden = true
-        statusToastLabel.font = .systemFont(ofSize: 11, weight: .semibold)
-        statusToastLabel.textColor = .white
-        statusToastLabel.backgroundColor = UIColor.black.withAlphaComponent(0.75)
-        statusToastLabel.layer.cornerRadius = 8
-        statusToastLabel.clipsToBounds = true
-        statusToastLabel.textAlignment = .center
-        statusToastLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(statusToastLabel)
+        errorToastLabel.isHidden = true
+        errorToastLabel.backgroundColor = UIColor.systemRed.withAlphaComponent(0.88)
+        errorToastLabel.textColor = .white
+        errorToastLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        errorToastLabel.textAlignment = .center
+        errorToastLabel.layer.cornerRadius = 8
+        errorToastLabel.clipsToBounds = true
+        errorToastLabel.numberOfLines = 2
+        errorToastLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(errorToastLabel)
+
         NSLayoutConstraint.activate([
-            statusToastLabel.topAnchor.constraint(equalTo: hudContainer.bottomAnchor, constant: 6),
-            statusToastLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            errorToastLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 50),
+            errorToastLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            errorToastLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.85),
         ])
     }
 
     private func setupMiniBubble() {
         miniBubbleBtn.isHidden = true
-        miniBubbleBtn.frame = CGRect(x: view.bounds.width - 48, y: view.bounds.midY, width: 38, height: 38)
-        miniBubbleBtn.layer.cornerRadius = 19
-        miniBubbleBtn.backgroundColor = UIColor.black.withAlphaComponent(0.68)
-        miniBubbleBtn.layer.borderWidth = 1
-        miniBubbleBtn.layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.8).cgColor
-        miniBubbleBtn.setImage(UIImage(systemName: "translate"), for: .normal)
+        miniBubbleBtn.frame = CGRect(x: max(12, view.bounds.width - 52), y: max(80, view.safeAreaInsets.top + 16), width: 36, height: 36)
+        miniBubbleBtn.layer.cornerRadius = 18
+        miniBubbleBtn.backgroundColor = UIColor.black.withAlphaComponent(0.75)
+        miniBubbleBtn.layer.borderWidth = 1.1
+        miniBubbleBtn.layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.85).cgColor
+        miniBubbleBtn.setImage(UIImage(systemName: "character.bubble.fill"), for: .normal)
         miniBubbleBtn.tintColor = .systemCyan
-        miniBubbleBtn.alpha = 0.85
-        miniBubbleBtn.addTarget(self, action: #selector(didTapExpandMini), for: .touchUpInside)
+        miniBubbleBtn.addTarget(self, action: #selector(didTapRestoreFromMini), for: .touchUpInside)
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleMiniPan(_:)))
         miniBubbleBtn.addGestureRecognizer(pan)
@@ -1132,170 +1570,146 @@ private final class RealtimeGameOverlayViewController: UIViewController {
     }
 
     func setHUDHiddenForRegionPick(_ hidden: Bool) {
-        hudContainer.isHidden = hidden || isHUDMinimized
-        miniBubbleBtn.isHidden = hidden || !isHUDMinimized
+        hudContainer.isHidden = hidden || isMinimized
+        miniBubbleBtn.isHidden = hidden || !isMinimized
         overlayLayerView.isHidden = hidden
-        subtitleDock.isHidden = hidden || options.layoutMode != .subtitleDock || currentItems.isEmpty
+        subtitleDock.isHidden = hidden || (options.layoutMode != .subtitleDock) || subtitleLabel.text?.isEmpty != false
     }
 
-    func updateState(isPaused: Bool, isTranslating: Bool, options: RealtimeTranslateOptions, glossary: String) {
+    func updateState(
+        isPaused: Bool,
+        isTranslating: Bool,
+        isComparingOriginal: Bool,
+        options: RealtimeTranslateOptions,
+        glossary: String
+    ) {
         self.isPaused = isPaused
         self.isTranslating = isTranslating
+        self.isComparingOriginal = isComparingOriginal
         self.options = options
         self.glossary = glossary
 
-        if isPaused {
-            statusDot.backgroundColor = .systemGray
-            playPauseBtn.setImage(UIImage(systemName: "play.fill"), for: .normal)
-            playPauseBtn.tintColor = .systemCyan
+        overlayLayerView.isPassThrough = options.passThroughTouches
+        playPauseBtn.setImage(UIImage(systemName: isPaused ? "play.fill" : "pause.fill"), for: .normal)
+        playPauseBtn.tintColor = isPaused ? .systemOrange : .systemGreen
+
+        if isComparingOriginal {
+            statusDot.backgroundColor = .systemPurple
+        } else if isPaused {
+            statusDot.backgroundColor = .systemOrange
         } else if isTranslating {
             statusDot.backgroundColor = .systemYellow
-            playPauseBtn.setImage(UIImage(systemName: "pause.fill"), for: .normal)
-            playPauseBtn.tintColor = .systemGreen
         } else {
             statusDot.backgroundColor = .systemGreen
-            playPauseBtn.setImage(UIImage(systemName: "pause.fill"), for: .normal)
-            playPauseBtn.tintColor = .systemGreen
         }
 
-        regionBtn.tintColor = options.watchRegionNormalized != nil ? .systemCyan : .white
-        passBtn.setImage(
-            UIImage(systemName: options.passThroughTouches ? "hand.raised.slash.fill" : "hand.tap.fill"),
-            for: .normal
-        )
+        compareBtn.setImage(UIImage(systemName: isComparingOriginal ? "eye.slash.fill" : "eye"), for: .normal)
+        compareBtn.tintColor = isComparingOriginal ? .systemPurple : .white
+
+        let hasWatch = options.watchRegionNormalized != nil
+        let hasExclude = options.excludeRegionNormalized != nil
+        regionBtn.tintColor = hasWatch ? .systemCyan : (hasExclude ? .systemRed : .white)
+
+        passBtn.setImage(UIImage(systemName: options.passThroughTouches ? "hand.raised.slash.fill" : "hand.tap.fill"), for: .normal)
         passBtn.tintColor = options.passThroughTouches ? .systemCyan : .systemYellow
-        overlayLayerView.isPassThrough = options.passThroughTouches
-        updateRegionGuide()
-    }
 
-    func showErrorBanner(_ message: String) {
-        statusToastLabel.text = "  \(message)  "
-        statusToastLabel.isHidden = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-            self?.statusToastLabel.isHidden = true
-        }
+        updateRegionGuides()
     }
 
     func render(items: [LiveTranslatedItem], options: RealtimeTranslateOptions) {
         self.options = options
-        self.currentItems = items
-
-        labelViews.forEach { $0.removeFromSuperview() }
-        labelViews.removeAll()
+        overlayLayerView.isPassThrough = options.passThroughTouches
 
         if options.layoutMode == .subtitleDock {
-            overlayLayerView.isHidden = options.watchRegionNormalized == nil
-            if items.isEmpty {
+            pillViews.forEach { $0.removeFromSuperview() }
+            pillViews.removeAll()
+            let combinedTrans = items.map(\.translatedText).joined(separator: "\n")
+            let combinedOrig = items.map(\.originalText).joined(separator: " / ")
+            if combinedTrans.isEmpty {
                 subtitleDock.isHidden = true
-                return
-            }
-            subtitleDock.isHidden = false
-            subtitleDock.isUserInteractionEnabled = !options.passThroughTouches
-            let joined = items.map(\.translatedText).joined(separator: "\n")
-            if options.bgStyle == .transparentOutline {
-                subtitleDock.effect = nil
-                subtitleDock.backgroundColor = .clear
-                subtitleDock.layer.borderWidth = 0
-                subtitleLabel.attributedText = Self.outlinedAttributedText(joined, fontSize: CGFloat(15.5 * options.fontScale), textColor: .white)
+                subtitleLabel.text = nil
+                subtitleOrigLabel.text = nil
             } else {
-                subtitleDock.effect = options.bgStyle == .darkGlass ? UIBlurEffect(style: .systemChromeMaterialDark) : nil
-                subtitleDock.backgroundColor = UIColor.black.withAlphaComponent(CGFloat(max(0.18, min(0.85, options.overlayAlpha))))
-                subtitleDock.layer.borderWidth = 0.6
-                subtitleLabel.attributedText = nil
-                subtitleLabel.font = .systemFont(ofSize: CGFloat(15.0 * options.fontScale), weight: .semibold)
-                subtitleLabel.textColor = .white
-                subtitleLabel.text = joined
+                subtitleLabel.font = .systemFont(ofSize: 15 * CGFloat(options.fontScale), weight: OmniTranslateConfig.shared.settings.overlayFontWeight.uiFontWeight)
+                subtitleLabel.text = combinedTrans
+                if options.dualLanguageSubtitle && !combinedOrig.isEmpty {
+                    subtitleOrigLabel.text = combinedOrig
+                    subtitleOrigLabel.isHidden = false
+                } else {
+                    subtitleOrigLabel.isHidden = true
+                }
+                subtitleDock.isHidden = false
             }
             return
         }
 
         subtitleDock.isHidden = true
-        overlayLayerView.isHidden = false
-        overlayLayerView.isPassThrough = options.passThroughTouches
+        pillViews.forEach { $0.removeFromSuperview() }
+        pillViews.removeAll()
 
-        for (idx, item) in items.enumerated() {
-            let pill = LiveTranslatedPillView(item: item, style: options.bgStyle, isPassThrough: options.passThroughTouches)
-            pill.tag = idx
-            pill.onTap = { [weak self] tappedIdx in
-                guard let self, self.currentItems.indices.contains(tappedIdx) else { return }
-                self.showItemQuickMenu(item: self.currentItems[tappedIdx], sourceView: pill)
+        let corner = CGFloat(max(0, min(14, OmniTranslateConfig.shared.settings.overlayCornerRadius)))
+        let weight = OmniTranslateConfig.shared.settings.overlayFontWeight.uiFontWeight
+
+        for item in items {
+            let pill = LiveTranslatedPillView(item: item, bgStyle: options.bgStyle, cornerRadius: corner, fontWeight: weight)
+            pill.onTap = { [weak self] tapped in
+                self?.onInspectItem?(tapped)
             }
             overlayLayerView.addSubview(pill)
-            labelViews.append(pill)
+            pillViews.append(pill)
         }
     }
 
-    private func showItemQuickMenu(item: LiveTranslatedItem, sourceView: UIView) {
-        let sheet = UIAlertController(title: item.originalText, message: item.translatedText, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "Copy Translation", style: .default) { _ in
-            UIPasteboard.general.string = item.translatedText
-        })
-        sheet.addAction(UIAlertAction(title: "Copy Original", style: .default) { _ in
-            UIPasteboard.general.string = item.originalText
-        })
-        sheet.addAction(UIAlertAction(title: "Explain / Ask OmniAI", style: .default) { [weak self] _ in
-            self?.onInspectItem?(item)
-        })
-        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        if let pop = sheet.popoverPresentationController {
-            pop.sourceView = sourceView
-            pop.sourceRect = sourceView.bounds
+    func showErrorBanner(_ message: String) {
+        errorHideWork?.cancel()
+        errorToastLabel.text = "  \(message)  "
+        errorToastLabel.isHidden = false
+        let work = DispatchWorkItem { [weak self] in
+            self?.errorToastLabel.isHidden = true
         }
-        present(sheet, animated: true)
+        errorHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2, execute: work)
     }
 
-    private func updateRegionGuide() {
-        guard let rect = options.watchRegion(in: overlayLayerView.bounds) else {
+    private func updateRegionGuides() {
+        if let r = options.watchRegion(in: overlayLayerView.bounds) {
+            regionGuideLayer.path = UIBezierPath(roundedRect: r, cornerRadius: 8).cgPath
+            regionGuideLayer.isHidden = false
+        } else {
             regionGuideLayer.path = nil
-            return
+            regionGuideLayer.isHidden = true
         }
-        regionGuideLayer.path = UIBezierPath(roundedRect: rect, cornerRadius: 8).cgPath
+
+        if let ex = options.excludeRegion(in: overlayLayerView.bounds) {
+            excludeGuideLayer.path = UIBezierPath(roundedRect: ex, cornerRadius: 8).cgPath
+            excludeGuideLayer.isHidden = false
+        } else {
+            excludeGuideLayer.path = nil
+            excludeGuideLayer.isHidden = true
+        }
     }
 
     private func clampHUDInsideBounds() {
-        let minX = view.safeAreaInsets.left + hudContainer.bounds.width * 0.5 + 8
-        let maxX = max(minX, view.bounds.width - view.safeAreaInsets.right - hudContainer.bounds.width * 0.5 - 8)
-        let minY = view.safeAreaInsets.top + 22
-        let maxY = max(minY, view.bounds.height - view.safeAreaInsets.bottom - 22)
-        hudContainer.center = CGPoint(
-            x: max(minX, min(maxX, hudContainer.center.x)),
-            y: max(minY, min(maxY, hudContainer.center.y))
-        )
-
-        let mMinX = view.safeAreaInsets.left + 22
-        let mMaxX = max(mMinX, view.bounds.width - view.safeAreaInsets.right - 22)
-        miniBubbleBtn.center = CGPoint(
-            x: max(mMinX, min(mMaxX, miniBubbleBtn.center.x)),
-            y: max(minY, min(maxY, miniBubbleBtn.center.y))
-        )
+        let safe = view.safeAreaInsets
+        var f = hudContainer.frame
+        f.origin.x = max(8 + safe.left, min(view.bounds.width - f.width - 8 - safe.right, f.origin.x))
+        f.origin.y = max(8 + safe.top, min(view.bounds.height - f.height - 8 - safe.bottom, f.origin.y))
+        hudContainer.frame = f
     }
-
-    // MARK: - HUD Actions
 
     @objc private func didTapPlayPause() { onTogglePause?() }
     @objc private func didTapOnce() { onTranslateOnce?() }
+    @objc private func didTapCompare() { onToggleCompare?() }
+    @objc private func didTapHistory() { onShowHistory?() }
     @objc private func didTapRegion() { onPickRegion?() }
 
-    @objc private func didTapPassThrough() {
-        options.passThroughTouches.toggle()
-        onUpdateOptions?(options, nil)
-        updateState(isPaused: isPaused, isTranslating: isTranslating, options: options, glossary: glossary)
-        showErrorBanner(options.passThroughTouches ? "Touch Pass-Through ON (Play Game)" : "Tap Cards Mode ON (Copy / Ask)")
+    @objc private func didHoldRegion(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onPickExcludeRegion?()
     }
 
-    @objc private func didTapMinimize() {
-        isHUDMinimized = true
-        hudContainer.isHidden = true
-        miniBubbleBtn.isHidden = false
-    }
-
-    @objc private func didTapExpandMini() {
-        isHUDMinimized = false
-        miniBubbleBtn.isHidden = true
-        hudContainer.isHidden = false
-    }
-
-    @objc private func didTapClose() { onStop?() }
+    @objc private func didTapPassThrough() { onTogglePassThrough?() }
 
     @objc private func didTapSettings() {
         let sheet = RealtimeGameSettingsController(options: options, glossary: glossary) { [weak self] updated, newGlossary in
@@ -1303,7 +1717,13 @@ private final class RealtimeGameOverlayViewController: UIViewController {
             self.options = updated
             self.glossary = newGlossary
             self.onUpdateOptions?(updated, newGlossary)
-            self.updateState(isPaused: self.isPaused, isTranslating: self.isTranslating, options: updated, glossary: newGlossary)
+            self.updateState(
+                isPaused: self.isPaused,
+                isTranslating: self.isTranslating,
+                isComparingOriginal: self.isComparingOriginal,
+                options: updated,
+                glossary: newGlossary
+            )
         }
         sheet.onClearCache = {
             RealtimeScreenTranslator.shared.resetCacheAndRescan()
@@ -1312,54 +1732,44 @@ private final class RealtimeGameOverlayViewController: UIViewController {
         present(sheet, animated: true)
     }
 
+    @objc private func didTapMinimize() {
+        isMinimized = true
+        hudContainer.isHidden = true
+        miniBubbleBtn.isHidden = false
+    }
+
+    @objc private func didTapRestoreFromMini() {
+        isMinimized = false
+        miniBubbleBtn.isHidden = true
+        hudContainer.isHidden = false
+    }
+
+    @objc private func didTapClose() { onStop?() }
+
     @objc private func handleHUDPan(_ gesture: UIPanGestureRecognizer) {
-        let d = gesture.translation(in: view)
-        hudContainer.center = CGPoint(x: hudContainer.center.x + d.x, y: hudContainer.center.y + d.y)
+        let delta = gesture.translation(in: view)
         gesture.setTranslation(.zero, in: view)
-        if gesture.state == .ended || gesture.state == .cancelled {
-            clampHUDInsideBounds()
-        }
+        hudContainer.center = CGPoint(x: hudContainer.center.x + delta.x, y: hudContainer.center.y + delta.y)
+        clampHUDInsideBounds()
     }
 
     @objc private func handleMiniPan(_ gesture: UIPanGestureRecognizer) {
-        let d = gesture.translation(in: view)
-        miniBubbleBtn.center = CGPoint(x: miniBubbleBtn.center.x + d.x, y: miniBubbleBtn.center.y + d.y)
+        let delta = gesture.translation(in: view)
         gesture.setTranslation(.zero, in: view)
-        if gesture.state == .ended || gesture.state == .cancelled {
-            let snapLeft = miniBubbleBtn.center.x < view.bounds.midX
-            let targetX = snapLeft ? (view.safeAreaInsets.left + 22) : (view.bounds.width - view.safeAreaInsets.right - 22)
-            UIView.animate(withDuration: 0.22) {
-                self.miniBubbleBtn.center.x = targetX
-            }
-            clampHUDInsideBounds()
-        }
+        let safe = view.safeAreaInsets
+        miniBubbleBtn.center = CGPoint(
+            x: max(safe.left + 22, min(view.bounds.width - safe.right - 22, miniBubbleBtn.center.x + delta.x)),
+            y: max(safe.top + 22, min(view.bounds.height - safe.bottom - 22, miniBubbleBtn.center.y + delta.y))
+        )
     }
 
     @objc private func handleSubtitlePan(_ gesture: UIPanGestureRecognizer) {
-        let d = gesture.translation(in: view)
-        subtitleDock.center = CGPoint(x: subtitleDock.center.x + d.x, y: subtitleDock.center.y + d.y)
+        let delta = gesture.translation(in: view)
         gesture.setTranslation(.zero, in: view)
-    }
-
-    static func outlinedAttributedText(_ text: String, fontSize: CGFloat, textColor: UIColor) -> NSAttributedString {
-        let shadow = NSShadow()
-        shadow.shadowColor = UIColor.black.withAlphaComponent(0.95)
-        shadow.shadowBlurRadius = 2.6
-        shadow.shadowOffset = CGSize(width: 0, height: 1)
-
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byWordWrapping
-        paragraph.lineSpacing = 1.0
-
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: fontSize, weight: .bold),
-            .foregroundColor: textColor,
-            .strokeColor: UIColor.black.withAlphaComponent(0.94),
-            .strokeWidth: -3.4,
-            .shadow: shadow,
-            .paragraphStyle: paragraph,
-        ]
-        return NSAttributedString(string: text, attributes: attrs)
+        subtitleDock.center = CGPoint(
+            x: max(120, min(view.bounds.width - 120, subtitleDock.center.x + delta.x)),
+            y: max(80, min(view.bounds.height - 40, subtitleDock.center.y + delta.y))
+        )
     }
 }
 
@@ -1370,49 +1780,90 @@ private final class PassthroughOverlayContainerView: UIView {
         if isPassThrough {
             return nil
         }
-        let hit = super.hitTest(point, with: event)
-        return hit === self ? nil : hit
+        return super.hitTest(point, with: event)
     }
 }
 
 private final class LiveTranslatedPillView: UIView {
+    private let item: LiveTranslatedItem
+    private let patchImageView = UIImageView()
+    private let gradientLayer = CAGradientLayer()
     private let label = UILabel()
-    var onTap: ((Int) -> Void)?
+    var onTap: ((LiveTranslatedItem) -> Void)?
 
-    init(item: LiveTranslatedItem, style: RealtimeOverlayBgStyle, isPassThrough: Bool) {
+    init(
+        item: LiveTranslatedItem,
+        bgStyle: OmniTranslateOverlayStyle,
+        cornerRadius: CGFloat,
+        fontWeight: UIFont.Weight
+    ) {
+        self.item = item
         super.init(frame: item.displayRect)
-        isUserInteractionEnabled = !isPassThrough
 
-        layer.cornerRadius = 5
-        clipsToBounds = (style != .transparentOutline)
+        clipsToBounds = true
+        layer.cornerRadius = bgStyle == .transparentOutline ? 2 : cornerRadius
 
-        label.numberOfLines = 0
-        label.frame = bounds.insetBy(dx: 4, dy: 1.5)
-        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-
-        switch style {
+        switch bgStyle {
+        case .seamlessInpaint:
+            if let patch = item.inpaintedPatch {
+                patchImageView.image = patch
+                patchImageView.frame = bounds
+                patchImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                patchImageView.contentMode = .scaleToFill
+                addSubview(patchImageView)
+                backgroundColor = .clear
+            } else {
+                backgroundColor = item.topBgColor
+            }
+        case .adaptiveGradient:
+            gradientLayer.colors = [item.topBgColor.cgColor, item.bottomBgColor.cgColor]
+            gradientLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
+            gradientLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
+            gradientLayer.frame = bounds
+            layer.insertSublayer(gradientLayer, at: 0)
+        case .darkGlass:
+            backgroundColor = item.topBgColor
+            layer.borderWidth = 0.45
+            layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
         case .transparentOutline:
             backgroundColor = .clear
-            label.attributedText = RealtimeGameOverlayViewController.outlinedAttributedText(
-                item.translatedText,
-                fontSize: item.fontSize,
-                textColor: .white
-            )
-        case .darkGlass, .adaptive:
-            backgroundColor = item.bgColor
-            label.font = .systemFont(ofSize: item.fontSize, weight: .semibold)
+        }
+
+        label.frame = bounds.insetBy(dx: 4, dy: 1)
+        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        label.numberOfLines = 0
+        label.textAlignment = .left
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.72
+
+        let font = UIFont.systemFont(ofSize: item.fontSize, weight: fontWeight)
+        if bgStyle == .transparentOutline || item.needsStroke {
+            let strokeWidth: CGFloat = bgStyle == .transparentOutline ? -3.4 : -2.0
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: item.fgColor,
+                .strokeColor: item.strokeColor,
+                .strokeWidth: strokeWidth,
+            ]
+            label.attributedText = NSAttributedString(string: item.translatedText, attributes: attrs)
+            label.layer.shadowColor = item.strokeColor.cgColor
+            label.layer.shadowOffset = CGSize(width: 0, height: 1)
+            label.layer.shadowRadius = bgStyle == .transparentOutline ? 2.2 : 1.4
+            label.layer.shadowOpacity = 0.9
+        } else {
+            label.font = font
             label.textColor = item.fgColor
             label.text = item.translatedText
         }
-
         addSubview(label)
 
-        if !isPassThrough {
-            layer.borderWidth = 0.7
-            layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.45).cgColor
-            let tap = UITapGestureRecognizer(target: self, action: #selector(didTapSelf))
-            addGestureRecognizer(tap)
-        }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        addGestureRecognizer(tap)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        gradientLayer.frame = bounds
     }
 
     @available(*, unavailable)
@@ -1420,28 +1871,35 @@ private final class LiveTranslatedPillView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    @objc private func didTapSelf() {
-        onTap?(tag)
+    @objc private func handleTap() {
+        onTap?(item)
     }
 }
 
-// MARK: - Watch Region Selector
+// MARK: - Watch / Exclude Region Selector
 
 private final class RealtimeRegionSelectViewController: UIViewController {
-    private let onFinish: (CGRect?) -> Void
+    private let isExcludeMode: Bool
+    private let onDone: (CGRect?) -> Void
     var ownedWindow: UIWindow?
 
     private let dimLayer = CAShapeLayer()
     private let borderView = UIView()
     private let hintPill = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
     private let hintLabel = UILabel()
+    private let bar = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    private let confirmBtn = UIButton(type: .system)
+    private let fullBtn = UIButton(type: .system)
     private let cancelBtn = UIButton(type: .system)
 
     private var dragStart: CGPoint = .zero
-    private var selectedRect: CGRect = .zero
+    private var selectedRect: CGRect = .zero {
+        didSet { updateMask() }
+    }
 
-    init(onFinish: @escaping (CGRect?) -> Void) {
-        self.onFinish = onFinish
+    init(isExcludeMode: Bool = false, onDone: @escaping (CGRect?) -> Void) {
+        self.isExcludeMode = isExcludeMode
+        self.onDone = onDone
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -1459,40 +1917,69 @@ private final class RealtimeRegionSelectViewController: UIViewController {
         view.layer.addSublayer(dimLayer)
 
         borderView.isHidden = true
-        borderView.layer.borderWidth = 2
-        borderView.layer.borderColor = UIColor.systemCyan.cgColor
+        borderView.isUserInteractionEnabled = false
+        borderView.layer.borderWidth = 2.0
+        borderView.layer.borderColor = (isExcludeMode ? UIColor.systemRed : UIColor.systemCyan).cgColor
         borderView.layer.cornerRadius = 8
         view.addSubview(borderView)
 
-        hintPill.layer.cornerRadius = 16
+        hintPill.layer.cornerRadius = 15
         hintPill.clipsToBounds = true
         hintPill.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hintPill)
 
-        hintLabel.text = "Drag over game dialogue / subtitle region"
+        hintLabel.text = isExcludeMode
+            ? "Drag an Exclude Zone (ignore chat / FPS / minimap)"
+            : "Drag to choose Watch Region (dialogue / subtitles)"
         hintLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         hintLabel.textColor = .white
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+        hintPill.contentView.addSubview(hintLabel)
+
+        bar.layer.cornerRadius = 18
+        bar.clipsToBounds = true
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bar)
+
+        confirmBtn.setTitle(isExcludeMode ? "Set Exclude Zone" : "Use Region", for: .normal)
+        confirmBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .bold)
+        confirmBtn.tintColor = isExcludeMode ? .systemRed : .systemCyan
+        confirmBtn.isEnabled = false
+        confirmBtn.addTarget(self, action: #selector(didTapConfirm), for: .touchUpInside)
+
+        fullBtn.setTitle(isExcludeMode ? "Clear Exclude" : "Full Screen", for: .normal)
+        fullBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        fullBtn.tintColor = .white
+        fullBtn.addTarget(self, action: #selector(didTapClearOrFull), for: .touchUpInside)
 
         cancelBtn.setTitle("Cancel", for: .normal)
-        cancelBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .bold)
-        cancelBtn.tintColor = .systemOrange
+        cancelBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
+        cancelBtn.tintColor = UIColor.white.withAlphaComponent(0.75)
         cancelBtn.addTarget(self, action: #selector(didTapCancel), for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [hintLabel, cancelBtn])
+        let stack = UIStackView(arrangedSubviews: [confirmBtn, fullBtn, cancelBtn])
         stack.axis = .horizontal
-        stack.spacing = 12
+        stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
-        hintPill.contentView.addSubview(stack)
+        bar.contentView.addSubview(stack)
+
         NSLayoutConstraint.activate([
-            hintPill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+            hintPill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
             hintPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            stack.topAnchor.constraint(equalTo: hintPill.contentView.topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: hintPill.contentView.bottomAnchor, constant: -8),
-            stack.leadingAnchor.constraint(equalTo: hintPill.contentView.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: hintPill.contentView.trailingAnchor, constant: -14),
+            hintLabel.topAnchor.constraint(equalTo: hintPill.contentView.topAnchor, constant: 7),
+            hintLabel.bottomAnchor.constraint(equalTo: hintPill.contentView.bottomAnchor, constant: -7),
+            hintLabel.leadingAnchor.constraint(equalTo: hintPill.contentView.leadingAnchor, constant: 14),
+            hintLabel.trailingAnchor.constraint(equalTo: hintPill.contentView.trailingAnchor, constant: -14),
+
+            bar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+            bar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            stack.topAnchor.constraint(equalTo: bar.contentView.topAnchor, constant: 8),
+            stack.bottomAnchor.constraint(equalTo: bar.contentView.bottomAnchor, constant: -8),
+            stack.leadingAnchor.constraint(equalTo: bar.contentView.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: bar.contentView.trailingAnchor, constant: -16),
         ])
 
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleDrag(_:)))
         view.addGestureRecognizer(pan)
         updateMask()
     }
@@ -1504,85 +1991,95 @@ private final class RealtimeRegionSelectViewController: UIViewController {
     }
 
     private func updateMask() {
-        let path = UIBezierPath(rect: view.bounds)
-        if selectedRect.width > 12, selectedRect.height > 12 {
-            path.append(UIBezierPath(roundedRect: selectedRect, cornerRadius: 8))
+        let outer = UIBezierPath(rect: view.bounds)
+        if selectedRect.width > 20, selectedRect.height > 20 {
+            outer.append(UIBezierPath(roundedRect: selectedRect, cornerRadius: 8))
             borderView.isHidden = false
             borderView.frame = selectedRect
+            confirmBtn.isEnabled = true
         } else {
             borderView.isHidden = true
+            confirmBtn.isEnabled = false
         }
-        dimLayer.path = path.cgPath
+        dimLayer.path = outer.cgPath
     }
 
-    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+    @objc private func handleDrag(_ gesture: UIPanGestureRecognizer) {
         let pt = gesture.location(in: view)
         switch gesture.state {
         case .began:
             dragStart = pt
             selectedRect = CGRect(origin: pt, size: .zero)
-            updateMask()
-        case .changed:
+        case .changed, .ended:
             selectedRect = CGRect(
                 x: min(dragStart.x, pt.x),
                 y: min(dragStart.y, pt.y),
                 width: abs(pt.x - dragStart.x),
                 height: abs(pt.y - dragStart.y)
-            )
-            updateMask()
-        case .ended, .cancelled:
-            if selectedRect.width >= 32, selectedRect.height >= 24, view.bounds.width > 0, view.bounds.height > 0 {
-                let norm = CGRect(
-                    x: selectedRect.minX / view.bounds.width,
-                    y: selectedRect.minY / view.bounds.height,
-                    width: selectedRect.width / view.bounds.width,
-                    height: selectedRect.height / view.bounds.height
-                )
-                finish(with: norm)
-            } else {
-                selectedRect = .zero
-                updateMask()
-            }
+            ).intersection(view.bounds)
         default:
             break
         }
     }
 
-    @objc private func didTapCancel() {
-        finish(with: nil)
+    @objc private func didTapConfirm() {
+        guard view.bounds.width > 0, view.bounds.height > 0 else {
+            closeWith(nil)
+            return
+        }
+        let norm = CGRect(
+            x: selectedRect.minX / view.bounds.width,
+            y: selectedRect.minY / view.bounds.height,
+            width: selectedRect.width / view.bounds.width,
+            height: selectedRect.height / view.bounds.height
+        )
+        closeWith(norm)
     }
 
-    private func finish(with norm: CGRect?) {
+    @objc private func didTapClearOrFull() {
+        closeWith(isExcludeMode ? .zero : CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    @objc private func didTapCancel() {
+        closeWith(nil)
+    }
+
+    private func closeWith(_ rect: CGRect?) {
         ownedWindow?.isHidden = true
         ownedWindow?.rootViewController = nil
         ownedWindow = nil
-        onFinish(norm)
+        onDone(rect)
     }
 }
 
-// MARK: - Quick Game Settings Sheet
+// MARK: - In-Game Settings Sheet
 
 private final class RealtimeGameSettingsController: UIViewController {
     private var options: RealtimeTranslateOptions
     private var glossary: String
     private let onApply: (RealtimeTranslateOptions, String) -> Void
 
-    private let languages = ["Vietnamese", "English", "Chinese", "Japanese", "Korean", "Thai", "French", "Spanish"]
     private let langControl = UISegmentedControl()
-    private let styleControl = UISegmentedControl(items: ["Transparent", "Dark HUD", "Adaptive"])
-    private let layoutControl = UISegmentedControl(items: ["Tight Fit", "Subtitle Box"])
-    private let speedControl = UISegmentedControl(items: ["Fast 0.65s", "Balanced 1.1s", "Eco 2.0s"])
+    private let styleControl = UISegmentedControl(items: OmniTranslateOverlayStyle.allCases.map(\.displayTitle))
+    private let layoutControl = UISegmentedControl(items: RealtimeLayoutMode.allCases.map(\.displayTitle))
+    private let speedControl = UISegmentedControl(items: ["Fast 0.6s", "Normal 1.1s", "Eco 2.0s"])
+    private let promptControl = UISegmentedControl(items: ["UI", "RPG", "Manga", "Literal"])
     private let alphaSlider = UISlider()
     private let fontSlider = UISlider()
+    private let matchInkSwitch = UISwitch()
+    private let dualLangSwitch = UISwitch()
     private let ignoreNumbersSwitch = UISwitch()
     private let passThroughSwitch = UISwitch()
     private let glossaryField = UITextView()
-    private var didTapResetRegion = false
     private var didTapClearCache = false
 
     var onClearCache: (() -> Void)?
 
-    init(options: RealtimeTranslateOptions, glossary: String, onApply: @escaping (RealtimeTranslateOptions, String) -> Void) {
+    init(
+        options: RealtimeTranslateOptions,
+        glossary: String,
+        onApply: @escaping (RealtimeTranslateOptions, String) -> Void
+    ) {
         self.options = options
         self.glossary = glossary
         self.onApply = onApply
@@ -1596,11 +2093,11 @@ private final class RealtimeGameSettingsController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(white: 0.11, alpha: 1)
+        view.backgroundColor = UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0)
 
         let titleLbl = UILabel()
-        titleLbl.text = "Realtime Game Translate"
-        titleLbl.font = .systemFont(ofSize: 17, weight: .bold)
+        titleLbl.text = "OmniTranslate · Game HUD"
+        titleLbl.font = .systemFont(ofSize: 16, weight: .bold)
         titleLbl.textColor = .white
 
         let doneBtn = UIButton(type: .system)
@@ -1619,7 +2116,7 @@ private final class RealtimeGameSettingsController: UIViewController {
         let langCodes = ["Vietnamese", "English", "Chinese", "Japanese", "Korean"]
         langControl.selectedSegmentIndex = langCodes.firstIndex(of: options.targetLanguage) ?? 0
 
-        styleControl.selectedSegmentIndex = RealtimeOverlayBgStyle.allCases.firstIndex(of: options.bgStyle) ?? 0
+        styleControl.selectedSegmentIndex = OmniTranslateOverlayStyle.allCases.firstIndex(of: options.bgStyle) ?? 0
         layoutControl.selectedSegmentIndex = RealtimeLayoutMode.allCases.firstIndex(of: options.layoutMode) ?? 0
         if options.intervalSeconds < 0.85 {
             speedControl.selectedSegmentIndex = 0
@@ -1627,6 +2124,14 @@ private final class RealtimeGameSettingsController: UIViewController {
             speedControl.selectedSegmentIndex = 2
         } else {
             speedControl.selectedSegmentIndex = 1
+        }
+
+        let currentStyle = OmniTranslateConfig.shared.settings.promptStyle
+        switch currentStyle {
+        case .conciseGameUI: promptControl.selectedSegmentIndex = 0
+        case .naturalRPG: promptControl.selectedSegmentIndex = 1
+        case .mangaComic: promptControl.selectedSegmentIndex = 2
+        case .literalLearning, .custom: promptControl.selectedSegmentIndex = 3
         }
 
         alphaSlider.minimumValue = 0.0
@@ -1637,6 +2142,8 @@ private final class RealtimeGameSettingsController: UIViewController {
         fontSlider.maximumValue = 1.4
         fontSlider.value = Float(options.fontScale)
 
+        matchInkSwitch.isOn = options.matchOriginalInk
+        dualLangSwitch.isOn = options.dualLanguageSubtitle
         ignoreNumbersSwitch.isOn = options.ignorePureNumbers
         passThroughSwitch.isOn = options.passThroughTouches
 
@@ -1653,6 +2160,12 @@ private final class RealtimeGameSettingsController: UIViewController {
         resetRegionBtn.isHidden = options.watchRegionNormalized == nil
         resetRegionBtn.addTarget(self, action: #selector(didTapResetRegionBtn(_:)), for: .touchUpInside)
 
+        let resetExcludeBtn = UIButton(type: .system)
+        resetExcludeBtn.setTitle("Clear Exclude Zone", for: .normal)
+        resetExcludeBtn.tintColor = .systemRed
+        resetExcludeBtn.isHidden = options.excludeRegionNormalized == nil
+        resetExcludeBtn.addTarget(self, action: #selector(didTapResetExcludeBtn(_:)), for: .touchUpInside)
+
         let clearCacheBtn = UIButton(type: .system)
         clearCacheBtn.setTitle("Clear Translation Memory Cache", for: .normal)
         clearCacheBtn.tintColor = .systemOrange
@@ -1665,15 +2178,19 @@ private final class RealtimeGameSettingsController: UIViewController {
         let stack = UIStackView(arrangedSubviews: [
             header,
             sectionLabel("Target Language"), langControl,
-            sectionLabel("Overlay Background"), styleControl,
-            sectionLabel("Background Opacity (for Dark HUD / Adaptive)"), alphaSlider,
+            sectionLabel("Background Blending Style"), styleControl,
+            sectionLabel("Adaptive / Dark HUD Opacity"), alphaSlider,
             sectionLabel("Layout Mode"), layoutControl,
+            sectionLabel("Translation Tone / Prompt Style"), promptControl,
             sectionLabel("Text Size Scale"), fontSlider,
             sectionLabel("Scan Speed"), speedControl,
+            switchRow("Match Original Text Color", toggle: matchInkSwitch),
+            switchRow("Dual-Language in Subtitle Box", toggle: dualLangSwitch),
             switchRow("Ignore Pure Numbers / FPS / HP Counters", toggle: ignoreNumbersSwitch),
             switchRow("Pass-Through Touches to Game", toggle: passThroughSwitch),
             sectionLabel("Game Context / Glossary (saved per game)"), glossaryField,
             resetRegionBtn,
+            resetExcludeBtn,
             clearCacheBtn,
         ])
         stack.axis = .vertical
@@ -1717,9 +2234,14 @@ private final class RealtimeGameSettingsController: UIViewController {
     }
 
     @objc private func didTapResetRegionBtn(_ sender: UIButton) {
-        didTapResetRegion = true
         options.watchRegionNormalized = nil
         sender.setTitle("Watch Region Reset ✓", for: .normal)
+        sender.isEnabled = false
+    }
+
+    @objc private func didTapResetExcludeBtn(_ sender: UIButton) {
+        options.excludeRegionNormalized = nil
+        sender.setTitle("Exclude Zone Cleared ✓", for: .normal)
         sender.isEnabled = false
     }
 
@@ -1733,17 +2255,25 @@ private final class RealtimeGameSettingsController: UIViewController {
         let langCodes = ["Vietnamese", "English", "Chinese", "Japanese", "Korean"]
         let idx = max(0, min(langCodes.count - 1, langControl.selectedSegmentIndex))
         options.targetLanguage = langCodes[idx]
-        options.bgStyle = RealtimeOverlayBgStyle.allCases[max(0, min(2, styleControl.selectedSegmentIndex))]
+        options.bgStyle = OmniTranslateOverlayStyle.allCases[max(0, min(OmniTranslateOverlayStyle.allCases.count - 1, styleControl.selectedSegmentIndex))]
         options.layoutMode = RealtimeLayoutMode.allCases[max(0, min(1, layoutControl.selectedSegmentIndex))]
         switch speedControl.selectedSegmentIndex {
-        case 0: options.intervalSeconds = 0.65
+        case 0: options.intervalSeconds = 0.60
         case 2: options.intervalSeconds = 2.0
         default: options.intervalSeconds = 1.1
         }
         options.overlayAlpha = Double(alphaSlider.value)
         options.fontScale = Double(fontSlider.value)
+        options.matchOriginalInk = matchInkSwitch.isOn
+        options.dualLanguageSubtitle = dualLangSwitch.isOn
         options.ignorePureNumbers = ignoreNumbersSwitch.isOn
         options.passThroughTouches = passThroughSwitch.isOn
+
+        let promptStyles: [OmniTranslatePromptStyle] = [.conciseGameUI, .naturalRPG, .mangaComic, .literalLearning]
+        let chosenPromptStyle = promptStyles[max(0, min(promptStyles.count - 1, promptControl.selectedSegmentIndex))]
+        OmniTranslateConfig.shared.update { s in
+            s.promptStyle = chosenPromptStyle
+        }
 
         let trimmedGlossary = (glossaryField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let shouldClear = didTapClearCache

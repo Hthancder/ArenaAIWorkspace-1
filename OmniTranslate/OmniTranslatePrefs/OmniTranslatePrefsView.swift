@@ -8,17 +8,41 @@ struct OmniTranslatePrefsView: View {
     @State private var baseURL: String
     @State private var apiKey: String
     @State private var model: String
+    @State private var visionModel: String
     @State private var availableModels: [String]
     @State private var pathMode: OmniTranslatePathMode
     @State private var timeoutSeconds: Int
+
+    @State private var temperature: Double
+    @State private var topP: Double
+    @State private var maxTokens: Int
+    @State private var stripThinkingTags: Bool
+    @State private var contextWindowLines: Int
+
+    @State private var promptStyle: OmniTranslatePromptStyle
     @State private var customSystemPrompt: String
     @State private var defaultTargetLanguage: String
     @State private var tapBubbleAction: OmniTranslateBubbleTapAction
+
+    @State private var defaultOverlayStyle: OmniTranslateOverlayStyle
+    @State private var matchOriginalInkColor: Bool
+    @State private var overlayCornerRadius: Double
+    @State private var overlayFontWeight: OmniTranslateFontWeight
+    @State private var dualLanguageSubtitle: Bool
+
+    @State private var ocrLanguagesText: String
+    @State private var ignorePhrasesText: String
+    @State private var persistentCacheEnabled: Bool
+    @State private var typewriterDebounceEnabled: Bool
+    @State private var madThreshold: Double
+
     @State private var floatingBubbleEnabled: Bool
     @State private var twoFingerLongPressEnabled: Bool
     @State private var threeFingerTapEnabled: Bool
     @State private var statusBarDoubleTapEnabled: Bool
     @State private var shakeEnabled: Bool
+    @State private var autoPauseOnKeyboard: Bool
+    @State private var autoPauseOnBackground: Bool
     @State private var disabledBundleIDsText: String
 
     @State private var revealKey = false
@@ -27,7 +51,10 @@ struct OmniTranslatePrefsView: View {
     @State private var statusMessage: String?
     @State private var statusIsError = false
 
-    private let languages = ["Vietnamese", "English", "Chinese", "Japanese", "Korean", "Thai", "Indonesian", "French", "German", "Spanish"]
+    private let languages = [
+        "Vietnamese", "English", "Chinese", "Japanese", "Korean",
+        "Thai", "Indonesian", "French", "German", "Spanish", "Russian", "Portuguese",
+    ]
 
     init() {
         let s = OmniTranslateConfig.shared.settings
@@ -36,301 +63,487 @@ struct OmniTranslatePrefsView: View {
         _baseURL = State(initialValue: s.baseURL)
         _apiKey = State(initialValue: s.apiKey)
         _model = State(initialValue: s.model)
+        _visionModel = State(initialValue: s.visionModel)
         _availableModels = State(initialValue: s.availableModels)
         _pathMode = State(initialValue: s.pathMode)
         _timeoutSeconds = State(initialValue: s.timeoutSeconds)
+
+        _temperature = State(initialValue: s.temperature)
+        _topP = State(initialValue: s.topP)
+        _maxTokens = State(initialValue: s.maxTokens)
+        _stripThinkingTags = State(initialValue: s.stripThinkingTags)
+        _contextWindowLines = State(initialValue: s.contextWindowLines)
+
+        _promptStyle = State(initialValue: s.promptStyle)
         _customSystemPrompt = State(initialValue: s.customSystemPrompt)
         _defaultTargetLanguage = State(initialValue: s.defaultTargetLanguage)
         _tapBubbleAction = State(initialValue: s.tapBubbleAction)
+
+        _defaultOverlayStyle = State(initialValue: s.defaultOverlayStyle)
+        _matchOriginalInkColor = State(initialValue: s.matchOriginalInkColor)
+        _overlayCornerRadius = State(initialValue: s.overlayCornerRadius)
+        _overlayFontWeight = State(initialValue: s.overlayFontWeight)
+        _dualLanguageSubtitle = State(initialValue: s.dualLanguageSubtitle)
+
+        _ocrLanguagesText = State(initialValue: s.ocrPreferredLanguages.joined(separator: ", "))
+        _ignorePhrasesText = State(initialValue: s.ignorePhrases.joined(separator: ", "))
+        _persistentCacheEnabled = State(initialValue: s.persistentCacheEnabled)
+        _typewriterDebounceEnabled = State(initialValue: s.typewriterDebounceEnabled)
+        _madThreshold = State(initialValue: s.madThreshold)
+
         _floatingBubbleEnabled = State(initialValue: s.floatingBubbleEnabled)
         _twoFingerLongPressEnabled = State(initialValue: s.twoFingerLongPressEnabled)
         _threeFingerTapEnabled = State(initialValue: s.threeFingerTapEnabled)
         _statusBarDoubleTapEnabled = State(initialValue: s.statusBarDoubleTapEnabled)
         _shakeEnabled = State(initialValue: s.shakeEnabled)
+        _autoPauseOnKeyboard = State(initialValue: s.autoPauseOnKeyboard)
+        _autoPauseOnBackground = State(initialValue: s.autoPauseOnBackground)
         _disabledBundleIDsText = State(initialValue: s.disabledBundleIDs.joined(separator: ", "))
     }
 
     var body: some View {
         Form {
-            Section {
-                HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(LinearGradient(colors: [.cyan, .teal, .blue], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: 44, height: 44)
-                        Image(systemName: "character.bubble.fill")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundColor(.white)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("OmniTranslate")
-                            .font(.headline)
-                        Text("Realtime Game & Screen Translator · v\(Bundle.ot_packageVersion())")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
+            headerSection
+            languageAndPromptSection
+            providerAndModelsSection
+            aiParametersSection
+            visualBlendingSection
+            ocrAndCacheSection
+            triggersSection
+            saveAndAboutSection
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { persistAll() }
+    }
+
+    private var headerSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(LinearGradient(colors: [.cyan, .teal, .blue], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: "character.bubble.fill")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundColor(.white)
                 }
-                .padding(.vertical, 4)
-
-                Toggle("Enable OmniTranslate", isOn: $enabled)
-            }
-
-            Section(header: Text("Translation Language & Behavior")) {
-                Picker("Target Language", selection: $defaultTargetLanguage) {
-                    ForEach(languages, id: \.self) { lang in
-                        Text(lang).tag(lang)
-                    }
-                }
-
-                Picker("Tap Floating Bubble", selection: $tapBubbleAction) {
-                    ForEach(OmniTranslateBubbleTapAction.allCases, id: \.self) { act in
-                        Text(act.displayName).tag(act)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Global Context / Prompt Hint (Optional)")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("OmniTranslate")
+                        .font(.headline)
+                    Text("Seamless Game & Screen Translator · v\(Bundle.ot_packageVersion())")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    TextField("e.g. Keep RPG skill names in English", text: $customSystemPrompt)
+                }
+            }
+            .padding(.vertical, 4)
+
+            Toggle("Enable OmniTranslate", isOn: $enabled)
+        }
+    }
+
+    private var languageAndPromptSection: some View {
+        Section(
+            header: Text("Translation & Prompt Customization"),
+            footer: Text("In Custom mode, you can use {targetLanguage} and {glossary} placeholders in your prompt template.")
+        ) {
+            Picker("Target Language", selection: $defaultTargetLanguage) {
+                ForEach(languages, id: \.self) { lang in
+                    Text(lang).tag(lang)
+                }
+            }
+
+            Picker("Prompt Style / Tone", selection: $promptStyle) {
+                ForEach(OmniTranslatePromptStyle.allCases, id: \.self) { style in
+                    Text(style.displayName).tag(style)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(promptStyle == .custom ? "Custom Prompt Template" : "Extra Prompt Hint / Context (Optional)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                if promptStyle == .custom {
+                    TextEditor(text: $customSystemPrompt)
+                        .font(.system(.caption, design: .monospaced))
+                        .frame(minHeight: 92)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
+                        )
+                } else {
+                    TextField("e.g. Keep RPG skill & item names in English", text: $customSystemPrompt)
                         .textFieldStyle(.roundedBorder)
                 }
             }
+        }
+    }
 
-            Section(
-                header: Text("AI Provider Endpoint"),
-                footer: Text("Auto uses your Custom API if an API key is set, otherwise automatically borrows OmniAI (AIGate) daemon on port 5540 if installed.")
-            ) {
-                Picker("Source", selection: $providerSource) {
-                    ForEach(OmniTranslateProviderSource.allCases, id: \.self) { src in
-                        Text(src.displayName).tag(src)
+    private var providerAndModelsSection: some View {
+        Section(
+            header: Text("AI Provider & Models"),
+            footer: Text("Auto uses Custom API if a key is set, else borrows OmniAI (AIGate:5540), or falls back to Google Translate Free if you choose Free mode.")
+        ) {
+            Picker("Provider Mode", selection: $providerSource) {
+                ForEach(OmniTranslateProviderSource.allCases, id: \.self) { src in
+                    Text(src.displayName).tag(src)
+                }
+            }
+
+            if providerSource != .googleFree && providerSource != .aigate {
+                Menu("Apply Quick Provider Preset") {
+                    Button("OpenAI (gpt-4o-mini)") {
+                        applyPreset(url: "https://api.openai.com/v1", model: "gpt-4o-mini", vision: "gpt-4o-mini", path: .chatCompletions)
+                    }
+                    Button("Google Gemini (OpenAI Compat)") {
+                        applyPreset(url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.0-flash", vision: "gemini-2.0-flash", path: .chatCompletions)
+                    }
+                    Button("Groq (Llama 3.3 70B)") {
+                        applyPreset(url: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", vision: "", path: .chatCompletions)
+                    }
+                    Button("DeepSeek (deepseek-chat)") {
+                        applyPreset(url: "https://api.deepseek.com/v1", model: "deepseek-chat", vision: "", path: .chatCompletions)
+                    }
+                    Button("OpenRouter") {
+                        applyPreset(url: "https://openrouter.ai/api/v1", model: "google/gemini-2.0-flash-001", vision: "google/gemini-2.0-flash-001", path: .chatCompletions)
+                    }
+                    Button("Local Ollama (127.0.0.1:11434)") {
+                        applyPreset(url: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b", vision: "", path: .chatCompletions)
                     }
                 }
 
-                if providerSource != .aigate {
-                    TextField("Base URL (e.g. https://api.openai.com/v1)", text: $baseURL)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                        .keyboardType(.URL)
+                TextField("Base URL (e.g. https://api.openai.com/v1)", text: $baseURL)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .keyboardType(.URL)
 
-                    HStack {
-                        if revealKey {
-                            TextField("API Key", text: $apiKey)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                        } else {
-                            SecureField("API Key", text: $apiKey)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                        }
-                        Button(revealKey ? "Hide" : "Show") {
-                            revealKey.toggle()
-                        }
-                        .font(.caption.bold())
+                HStack {
+                    if revealKey {
+                        TextField("API Key (optional for local Ollama)", text: $apiKey)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                    } else {
+                        SecureField("API Key (optional for local Ollama)", text: $apiKey)
                     }
+                    Button {
+                        revealKey.toggle()
+                    } label: {
+                        Image(systemName: revealKey ? "eye.slash" : "eye")
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
 
-                    TextField("Model ID (e.g. gpt-4o-mini, gemini-2.5-flash)", text: $model)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-
-                    if !availableModels.isEmpty {
-                        Picker("Quick Pick Model", selection: $model) {
-                            ForEach(availableModels, id: \.self) { m in
-                                Text(m).tag(m)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Primary Translation Model")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    HStack {
+                        TextField("e.g. gpt-4o-mini", text: $model)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                        if !availableModels.isEmpty {
+                            Menu {
+                                ForEach(availableModels, id: \.self) { m in
+                                    Button(m) { model = m }
+                                }
+                            } label: {
+                                Image(systemName: "chevron.down.circle")
                             }
                         }
                     }
-
-                    Picker("Path Mode", selection: $pathMode) {
-                        ForEach(OmniTranslatePathMode.allCases, id: \.self) { m in
-                            Text(m.displayName).tag(m)
-                        }
-                    }
-
-                    Stepper("Timeout: \(timeoutSeconds)s", value: $timeoutSeconds, in: 8 ... 90, step: 2)
                 }
 
-                HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Vision Model Override (Optional, for Screenshot AI)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    TextField("Leave blank to use Primary Model", text: $visionModel)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                }
+
+                Picker("Endpoint Path", selection: $pathMode) {
+                    ForEach(OmniTranslatePathMode.allCases, id: \.self) { p in
+                        Text(p.displayName).tag(p)
+                    }
+                }
+            }
+
+            HStack {
+                if providerSource != .googleFree && providerSource != .aigate {
                     Button {
-                        fetchModelsAction()
+                        fetchModelsNow()
                     } label: {
-                        HStack {
-                            if isFetchingModels { ProgressView().scaleEffect(0.8) }
+                        if isFetchingModels {
+                            ProgressView()
+                        } else {
                             Text("Fetch Models")
                         }
                     }
-                    .disabled(isFetchingModels || isTesting || providerSource == .aigate)
+                    .disabled(isFetchingModels)
+                }
 
-                    Spacer()
+                Spacer()
 
-                    Button {
-                        testConnectionAction()
-                    } label: {
-                        HStack {
-                            if isTesting { ProgressView().scaleEffect(0.8) }
-                            Text("Test Connection")
-                        }
+                Button {
+                    testConnectionNow()
+                } label: {
+                    if isTesting {
+                        ProgressView()
+                    } else {
+                        Text("Test Connection")
+                            .fontWeight(.semibold)
                     }
-                    .disabled(isTesting || isFetchingModels)
                 }
+                .disabled(isTesting)
+            }
 
-                if let statusMessage {
-                    Text(statusMessage)
-                        .font(.caption)
-                        .foregroundColor(statusIsError ? .red : .green)
+            if let statusMessage {
+                Text(statusMessage)
+                    .font(.caption)
+                    .foregroundColor(statusIsError ? .red : .green)
+            }
+        }
+    }
+
+    private var aiParametersSection: some View {
+        Section(header: Text("AI Parameters & Context")) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Temperature")
+                    Spacer()
+                    Text(String(format: "%.2f", temperature))
+                        .foregroundColor(.secondary)
+                }
+                Slider(value: $temperature, in: 0.0 ... 1.2, step: 0.05)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Top-P Nucleus Sampling")
+                    Spacer()
+                    Text(String(format: "%.2f", topP))
+                        .foregroundColor(.secondary)
+                }
+                Slider(value: $topP, in: 0.1 ... 1.0, step: 0.05)
+            }
+
+            Stepper("Max Output Tokens: \(maxTokens)", value: $maxTokens, in: 128 ... 4096, step: 128)
+            Stepper("Request Timeout: \(timeoutSeconds)s", value: $timeoutSeconds, in: 10 ... 120, step: 5)
+            Stepper("Rolling Dialogue Memory: \(contextWindowLines) lines", value: $contextWindowLines, in: 0 ... 6)
+            Toggle("Strip <think> Reasoning Tags", isOn: $stripThinkingTags)
+        }
+    }
+
+    private var visualBlendingSection: some View {
+        Section(
+            header: Text("Visual Blending & Overlay"),
+            footer: Text("Seamless Blend reconstructs a 4-edge background patch over the original text and matches original glyph ink colors for natural in-game immersion.")
+        ) {
+            Picker("Overlay Style", selection: $defaultOverlayStyle) {
+                ForEach(OmniTranslateOverlayStyle.allCases, id: \.self) { style in
+                    Text(style.displayName).tag(style)
                 }
             }
 
-            Section(header: Text("Triggers & Gestures")) {
-                Toggle("Floating Translate Bubble", isOn: $floatingBubbleEnabled)
-                Toggle("3-Finger Tap (Quick OCR)", isOn: $threeFingerTapEnabled)
-                Toggle("2-Finger Long Press", isOn: $twoFingerLongPressEnabled)
-                Toggle("Double-Tap Status Bar Area", isOn: $statusBarDoubleTapEnabled)
-                Toggle("Shake Device to Scan", isOn: $shakeEnabled)
+            Toggle("Match Original Ink Color (WCAG Boosted)", isOn: $matchOriginalInkColor)
+            Toggle("Dual-Language in Subtitle Box", isOn: $dualLanguageSubtitle)
+
+            Picker("Overlay Font Weight", selection: $overlayFontWeight) {
+                ForEach(OmniTranslateFontWeight.allCases, id: \.self) { w in
+                    Text(w.displayName).tag(w)
+                }
             }
 
-            Section(
-                header: Text("App Exclusions (Blacklist)"),
-                footer: Text("Comma-separated Bundle IDs where OmniTranslate bubble and gestures stay hidden (e.g. com.apple.camera).")
-            ) {
-                TextField("com.example.app1, com.example.app2", text: $disabledBundleIDsText)
+            Stepper("Box Corner Radius: \(Int(overlayCornerRadius))pt", value: $overlayCornerRadius, in: 0 ... 14, step: 1)
+        }
+    }
+
+    private var ocrAndCacheSection: some View {
+        Section(header: Text("OCR, Noise Filters & Cache")) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("OCR Preferred Languages (BCP-47)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                TextField("ja-JP, zh-Hans, ko-KR, en-US", text: $ocrLanguagesText)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
             }
 
-            Section {
-                Button("Reset to Default Settings", role: .destructive) {
-                    applySettings(.default)
-                    syncStates(from: .default)
-                    statusMessage = "Settings reset to defaults."
-                    statusIsError = false
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Ignore Phrases (comma-separated)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                TextField("FPS, Ping, Loading..., Skip", text: $ignorePhrasesText)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+
+            Toggle("Typewriter Dialogue Debounce", isOn: $typewriterDebounceEnabled)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Frame Diff Sensitivity (MAD)")
+                    Spacer()
+                    Text(String(format: "%.1f", madThreshold))
+                        .foregroundColor(.secondary)
                 }
+                Slider(value: $madThreshold, in: 0.8 ... 6.0, step: 0.2)
+            }
+
+            Toggle("Persistent Per-Game Cache (2,000 lines)", isOn: $persistentCacheEnabled)
+
+            Button(role: .destructive) {
+                OmniTranslateConfig.shared.bumpCacheClearEpoch()
+                statusMessage = "Cleared saved game translation cache."
+                statusIsError = false
+            } label: {
+                Text("Clear Saved Translation Cache")
             }
         }
-        .onChange(of: enabled) { _ in commit() }
-        .onChange(of: providerSource) { _ in commit() }
-        .onChange(of: baseURL) { _ in commit() }
-        .onChange(of: apiKey) { _ in commit() }
-        .onChange(of: model) { _ in commit() }
-        .onChange(of: pathMode) { _ in commit() }
-        .onChange(of: timeoutSeconds) { _ in commit() }
-        .onChange(of: customSystemPrompt) { _ in commit() }
-        .onChange(of: defaultTargetLanguage) { _ in commit() }
-        .onChange(of: tapBubbleAction) { _ in commit() }
-        .onChange(of: floatingBubbleEnabled) { _ in commit() }
-        .onChange(of: twoFingerLongPressEnabled) { _ in commit() }
-        .onChange(of: threeFingerTapEnabled) { _ in commit() }
-        .onChange(of: statusBarDoubleTapEnabled) { _ in commit() }
-        .onChange(of: shakeEnabled) { _ in commit() }
-        .onChange(of: disabledBundleIDsText) { _ in commit() }
     }
 
-    private func buildCurrentSettings() -> OmniTranslateSettings {
-        let blacklist = disabledBundleIDsText
+    private var triggersSection: some View {
+        Section(
+            header: Text("Triggers, Auto-Pause & App Exclusions"),
+            footer: Text("Tip: Long-press the floating bubble for full-screen OCR picker, or double-tap it to toggle Realtime Live mode.")
+        ) {
+            Picker("Tap Floating Bubble", selection: $tapBubbleAction) {
+                ForEach(OmniTranslateBubbleTapAction.allCases, id: \.self) { act in
+                    Text(act.displayName).tag(act)
+                }
+            }
+
+            Toggle("Floating Translate Bubble", isOn: $floatingBubbleEnabled)
+            Toggle("2-Finger Long Press", isOn: $twoFingerLongPressEnabled)
+            Toggle("3-Finger Double Tap", isOn: $threeFingerTapEnabled)
+            Toggle("Status Bar Double Tap", isOn: $statusBarDoubleTapEnabled)
+            Toggle("Shake Device", isOn: $shakeEnabled)
+            Toggle("Auto-Pause While Typing (Keyboard)", isOn: $autoPauseOnKeyboard)
+            Toggle("Auto-Pause in Background", isOn: $autoPauseOnBackground)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Disabled Bundle IDs (comma-separated)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                TextField("com.apple.mobilesafari, ...", text: $disabledBundleIDsText)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        }
+    }
+
+    private var saveAndAboutSection: some View {
+        Section {
+            Button("Save Settings Now") {
+                persistAll()
+                statusMessage = "Settings saved."
+                statusIsError = false
+            }
+        }
+    }
+
+    private func applyPreset(url: String, model: String, vision: String, path: OmniTranslatePathMode) {
+        baseURL = url
+        self.model = model
+        visionModel = vision
+        pathMode = path
+        if providerSource == .googleFree || providerSource == .aigate {
+            providerSource = .custom
+        }
+        statusMessage = "Preset applied (\(model)). Enter API Key if required and tap Test."
+        statusIsError = false
+    }
+
+    private func persistAll() {
+        let disabled = disabledBundleIDsText
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        return OmniTranslateSettings(
-            enabled: enabled,
-            providerSource: providerSource,
-            baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
-            model: model.trimmingCharacters(in: .whitespacesAndNewlines),
-            availableModels: availableModels,
-            pathMode: pathMode,
-            timeoutSeconds: timeoutSeconds,
-            customSystemPrompt: customSystemPrompt,
-            defaultTargetLanguage: defaultTargetLanguage,
-            ocrPreferredLanguages: config.settings.ocrPreferredLanguages,
-            tapBubbleAction: tapBubbleAction,
-            floatingBubbleEnabled: floatingBubbleEnabled,
-            twoFingerLongPressEnabled: twoFingerLongPressEnabled,
-            threeFingerTapEnabled: threeFingerTapEnabled,
-            statusBarDoubleTapEnabled: statusBarDoubleTapEnabled,
-            shakeEnabled: shakeEnabled,
-            disabledBundleIDs: blacklist
-        )
+        let ocrLangs = ocrLanguagesText
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let ignores = ignorePhrasesText
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        config.update { s in
+            s.enabled = enabled
+            s.providerSource = providerSource
+            s.baseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            s.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            s.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+            s.visionModel = visionModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            s.availableModels = availableModels
+            s.pathMode = pathMode
+            s.timeoutSeconds = timeoutSeconds
+            s.temperature = temperature
+            s.topP = topP
+            s.maxTokens = maxTokens
+            s.stripThinkingTags = stripThinkingTags
+            s.contextWindowLines = contextWindowLines
+            s.promptStyle = promptStyle
+            s.customSystemPrompt = customSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            s.defaultTargetLanguage = defaultTargetLanguage
+            s.tapBubbleAction = tapBubbleAction
+            s.defaultOverlayStyle = defaultOverlayStyle
+            s.matchOriginalInkColor = matchOriginalInkColor
+            s.overlayCornerRadius = overlayCornerRadius
+            s.overlayFontWeight = overlayFontWeight
+            s.dualLanguageSubtitle = dualLanguageSubtitle
+            s.ocrPreferredLanguages = ocrLangs.isEmpty ? ["ja-JP", "zh-Hans", "ko-KR", "en-US"] : ocrLangs
+            s.ignorePhrases = ignores
+            s.persistentCacheEnabled = persistentCacheEnabled
+            s.typewriterDebounceEnabled = typewriterDebounceEnabled
+            s.madThreshold = madThreshold
+            s.floatingBubbleEnabled = floatingBubbleEnabled
+            s.twoFingerLongPressEnabled = twoFingerLongPressEnabled
+            s.threeFingerTapEnabled = threeFingerTapEnabled
+            s.statusBarDoubleTapEnabled = statusBarDoubleTapEnabled
+            s.shakeEnabled = shakeEnabled
+            s.autoPauseOnKeyboard = autoPauseOnKeyboard
+            s.autoPauseOnBackground = autoPauseOnBackground
+            s.disabledBundleIDs = disabled
+        }
     }
 
-    private func commit() {
-        applySettings(buildCurrentSettings())
-    }
-
-    private func applySettings(_ next: OmniTranslateSettings) {
-        OmniTranslateConfig.shared.save(next)
-    }
-
-    private func syncStates(from s: OmniTranslateSettings) {
-        enabled = s.enabled
-        providerSource = s.providerSource
-        baseURL = s.baseURL
-        apiKey = s.apiKey
-        model = s.model
-        availableModels = s.availableModels
-        pathMode = s.pathMode
-        timeoutSeconds = s.timeoutSeconds
-        customSystemPrompt = s.customSystemPrompt
-        defaultTargetLanguage = s.defaultTargetLanguage
-        tapBubbleAction = s.tapBubbleAction
-        floatingBubbleEnabled = s.floatingBubbleEnabled
-        twoFingerLongPressEnabled = s.twoFingerLongPressEnabled
-        threeFingerTapEnabled = s.threeFingerTapEnabled
-        statusBarDoubleTapEnabled = s.statusBarDoubleTapEnabled
-        shakeEnabled = s.shakeEnabled
-        disabledBundleIDsText = s.disabledBundleIDs.joined(separator: ", ")
-    }
-
-    private func fetchModelsAction() {
-        let snapshot = buildCurrentSettings()
-        commit()
+    private func fetchModelsNow() {
+        persistAll()
         isFetchingModels = true
         statusMessage = nil
-        OmniTranslateClient.fetchModels(settings: snapshot) { result in
-            DispatchQueue.main.async {
-                isFetchingModels = false
-                switch result {
-                case let .success(ids):
-                    if ids.isEmpty {
-                        statusMessage = "Connected, but server returned 0 models."
-                        statusIsError = true
-                    } else {
-                        availableModels = ids
-                        if !ids.contains(model), let first = ids.first {
-                            model = first
-                        }
-                        commit()
-                        statusMessage = "Loaded \(ids.count) model(s)."
-                        statusIsError = false
-                    }
-                case let .failure(err):
-                    statusMessage = err.localizedDescription
-                    statusIsError = true
+        OmniTranslateClient.fetchModels { result in
+            isFetchingModels = false
+            switch result {
+            case let .success(list):
+                availableModels = list
+                if model.isEmpty, let first = list.first {
+                    model = first
                 }
+                persistAll()
+                statusMessage = "Loaded \(list.count) model(s)."
+                statusIsError = false
+            case let .failure(err):
+                statusMessage = err.localizedDescription
+                statusIsError = true
             }
         }
     }
 
-    private func testConnectionAction() {
-        let snapshot = buildCurrentSettings()
-        commit()
+    private func testConnectionNow() {
+        persistAll()
         isTesting = true
         statusMessage = nil
-        OmniTranslateClient.chatCompletion(
-            systemPrompt: "Reply with only OK.",
-            userPrompt: "Ping",
-            temperature: 0.0,
-            settings: snapshot
-        ) { result in
-            DispatchQueue.main.async {
-                isTesting = false
-                switch result {
-                case let .success(reply):
-                    statusMessage = "Connection OK: \(String(reply.prefix(80)))"
-                    statusIsError = false
-                case let .failure(err):
-                    statusMessage = err.localizedDescription
-                    statusIsError = true
-                }
+        OmniTranslateClient.testConnection { result in
+            isTesting = false
+            switch result {
+            case let .success(msg):
+                statusMessage = msg
+                statusIsError = false
+            case let .failure(err):
+                statusMessage = err.localizedDescription
+                statusIsError = true
             }
         }
     }

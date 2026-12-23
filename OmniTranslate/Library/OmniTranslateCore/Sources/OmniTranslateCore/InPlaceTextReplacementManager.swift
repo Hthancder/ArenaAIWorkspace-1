@@ -35,6 +35,9 @@ struct InPlaceReplacementEntry {
     var replacedText: String
     let backgroundColor: UIColor
     let textColor: UIColor
+    let inpaintedPatch: UIImage?
+    let needsStroke: Bool
+    let strokeColor: UIColor
     var showingOriginal: Bool = false
 }
 
@@ -453,17 +456,41 @@ final class InPlaceTextReplacementManager: NSObject {
     ) -> [InPlaceReplacementEntry] {
         guard !requests.isEmpty else { return [] }
         let resolvedSnap = snapshot ?? ScreenTextScanner.captureSnapshot(of: sourceWindow)
+        let settings = OmniTranslateConfig.shared.settings
+        let usePatch = settings.defaultOverlayStyle == .seamlessInpaint
         return requests.compactMap { item in
             let trimmed = item.replacedText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             let clampedFrame = clampFrame(item.frameInWindow, in: sourceWindow.bounds)
-            let colors = Self.sampleColors(in: resolvedSnap, rect: clampedFrame, windowBounds: sourceWindow.bounds)
+            if let snap = resolvedSnap {
+                let sampled = SeamlessInpainter.analyzeAndInpaint(
+                    in: snap,
+                    rectInWindow: clampedFrame,
+                    windowBounds: sourceWindow.bounds,
+                    matchOriginalInk: settings.matchOriginalInkColor,
+                    generatePatch: usePatch
+                )
+                return InPlaceReplacementEntry(
+                    frameInWindow: clampedFrame,
+                    originalText: item.originalText,
+                    replacedText: trimmed,
+                    backgroundColor: sampled.primaryBg,
+                    textColor: sampled.textColor,
+                    inpaintedPatch: sampled.inpaintedPatch,
+                    needsStroke: sampled.needsStroke,
+                    strokeColor: sampled.strokeColor,
+                    showingOriginal: false
+                )
+            }
             return InPlaceReplacementEntry(
                 frameInWindow: clampedFrame,
                 originalText: item.originalText,
                 replacedText: trimmed,
-                backgroundColor: colors.bg,
-                textColor: colors.fg,
+                backgroundColor: UIColor.black.withAlphaComponent(0.78),
+                textColor: .white,
+                inpaintedPatch: nil,
+                needsStroke: false,
+                strokeColor: .black,
                 showingOriginal: false
             )
         }
@@ -1050,6 +1077,7 @@ private final class InPlaceReplacementViewController: UIViewController {
 
 private final class InPlaceCardView: UIView {
     private var entry: InPlaceReplacementEntry
+    private let patchImageView = UIImageView()
     private let textView = UITextView()
     private let badgeLabel = UILabel()
 
@@ -1060,16 +1088,21 @@ private final class InPlaceCardView: UIView {
         self.entry = entry
         super.init(frame: .zero)
 
-        let minWidth = max(entry.frameInWindow.width, 100)
+        let cfg = OmniTranslateConfig.shared.settings
+        let minWidth = max(entry.frameInWindow.width, 64)
         let targetWidth = min(maxBounds.width - 16, minWidth)
         let originX = max(8, min(maxBounds.width - targetWidth - 8, entry.frameInWindow.origin.x))
 
         textView.backgroundColor = .clear
         textView.isEditable = false
         textView.isSelectable = false
-        textView.textContainerInset = UIEdgeInsets(top: 4, left: 5, bottom: 4, right: 5)
+        textView.textContainerInset = UIEdgeInsets(top: 3, left: 4, bottom: 3, right: 4)
         textView.textContainer.lineFragmentPadding = 0
-        textView.font = Self.pickBestFont(for: entry.replacedText, fitting: CGSize(width: targetWidth, height: entry.frameInWindow.height))
+        textView.font = Self.pickBestFont(
+            for: entry.replacedText,
+            fitting: CGSize(width: targetWidth, height: entry.frameInWindow.height),
+            weight: cfg.overlayFontWeight.uiFontWeight
+        )
 
         let measure = textView.sizeThatFits(CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude))
         let maxHeight = max(entry.frameInWindow.height, min(maxBounds.height * 0.48, ceil(measure.height) + 4))
@@ -1077,25 +1110,30 @@ private final class InPlaceCardView: UIView {
 
         frame = CGRect(x: originX, y: originY, width: targetWidth, height: maxHeight)
 
-        layer.cornerRadius = 6
-        layer.borderWidth = 0.6
+        layer.cornerRadius = CGFloat(max(0, min(16, cfg.overlayCornerRadius)))
+        layer.borderWidth = entry.inpaintedPatch != nil ? 0.0 : 0.5
         clipsToBounds = true
+
+        patchImageView.frame = bounds
+        patchImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        patchImageView.contentMode = .scaleToFill
+        addSubview(patchImageView)
 
         textView.frame = bounds
         textView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         textView.isScrollEnabled = measure.height > maxHeight + 2
         addSubview(textView)
 
-        badgeLabel.font = .systemFont(ofSize: 8, weight: .bold)
+        badgeLabel.font = .systemFont(ofSize: 7.5, weight: .bold)
         badgeLabel.textAlignment = .center
-        badgeLabel.layer.cornerRadius = 3.5
+        badgeLabel.layer.cornerRadius = 3
         badgeLabel.clipsToBounds = true
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(badgeLabel)
         NSLayoutConstraint.activate([
             badgeLabel.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             badgeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3),
-            badgeLabel.heightAnchor.constraint(equalToConstant: 12),
+            badgeLabel.heightAnchor.constraint(equalToConstant: 11),
         ])
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
@@ -1116,38 +1154,60 @@ private final class InPlaceCardView: UIView {
     func update(entry: InPlaceReplacementEntry) {
         self.entry = entry
         if entry.showingOriginal {
+            patchImageView.isHidden = true
             backgroundColor = UIColor.black.withAlphaComponent(0.04)
-            layer.borderColor = UIColor.systemGray.withAlphaComponent(0.42).cgColor
+            layer.borderWidth = 0.6
+            layer.borderColor = UIColor.systemGray.withAlphaComponent(0.45).cgColor
             textView.isHidden = true
+            badgeLabel.isHidden = false
             badgeLabel.text = " ORIG "
             badgeLabel.backgroundColor = UIColor.black.withAlphaComponent(0.65)
             badgeLabel.textColor = .white
         } else {
-            backgroundColor = entry.backgroundColor
-            layer.borderColor = entry.textColor.withAlphaComponent(0.18).cgColor
+            if let patch = entry.inpaintedPatch {
+                patchImageView.image = patch
+                patchImageView.isHidden = false
+                backgroundColor = .clear
+                layer.borderWidth = 0
+                badgeLabel.isHidden = true
+            } else {
+                patchImageView.isHidden = true
+                backgroundColor = entry.backgroundColor
+                layer.borderWidth = 0.5
+                layer.borderColor = entry.textColor.withAlphaComponent(0.14).cgColor
+                badgeLabel.isHidden = false
+                badgeLabel.text = " AI "
+                badgeLabel.backgroundColor = UIColor.systemCyan.withAlphaComponent(0.16)
+                badgeLabel.textColor = entry.textColor.withAlphaComponent(0.65)
+            }
             textView.isHidden = false
             textView.text = entry.replacedText
             textView.textColor = entry.textColor
-            badgeLabel.text = " AI "
-            badgeLabel.backgroundColor = UIColor.systemCyan.withAlphaComponent(0.22)
-            badgeLabel.textColor = entry.textColor.withAlphaComponent(0.75)
+            if entry.needsStroke {
+                textView.layer.shadowColor = entry.strokeColor.cgColor
+                textView.layer.shadowOffset = .zero
+                textView.layer.shadowRadius = 2.0
+                textView.layer.shadowOpacity = 0.85
+            } else {
+                textView.layer.shadowOpacity = 0
+            }
         }
     }
 
-    private static func pickBestFont(for text: String, fitting size: CGSize) -> UIFont {
-        for fontSize in stride(from: 14.5, through: 11.0, by: -1.0) {
-            let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+    private static func pickBestFont(for text: String, fitting size: CGSize, weight: UIFont.Weight) -> UIFont {
+        for fontSize in stride(from: 15.0, through: 10.5, by: -0.8) {
+            let font = UIFont.systemFont(ofSize: fontSize, weight: weight)
             let rect = (text as NSString).boundingRect(
                 with: CGSize(width: max(40, size.width - 10), height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
                 attributes: [.font: font],
                 context: nil
             )
-            if rect.height <= max(28, size.height * 1.35) {
+            if rect.height <= max(24, size.height * 1.32) {
                 return font
             }
         }
-        return UIFont.systemFont(ofSize: 11.5, weight: .medium)
+        return UIFont.systemFont(ofSize: 11.0, weight: weight)
     }
 
     @objc private func handleTap() {

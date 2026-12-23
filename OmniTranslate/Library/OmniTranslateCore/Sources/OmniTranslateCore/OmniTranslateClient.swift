@@ -8,12 +8,14 @@ import UIKit
 
 public enum OmniTranslateClient {
     public struct ResolvedEndpoint {
-        public let chatURL: URL
+        public let chatURL: URL?
         public let modelsURL: URL?
         public let apiKey: String
         public let model: String
+        public let visionModel: String
         public let timeoutSeconds: TimeInterval
         public let isAIGate: Bool
+        public let isGoogleFree: Bool
     }
 
     public static func resolveEndpoint(
@@ -23,26 +25,42 @@ public enum OmniTranslateClient {
         let customKey = settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let customBase = settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let customModel = settings.model.trimmingCharacters(in: .whitespacesAndNewlines)
-        let timeout = TimeInterval(max(8, min(120, settings.timeoutSeconds)))
+        let customVision = settings.visionModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveModel = customModel.isEmpty ? "gpt-4o-mini" : customModel
+        let effectiveVision = customVision.isEmpty ? effectiveModel : customVision
+        let timeout = TimeInterval(max(6, min(120, settings.timeoutSeconds)))
 
         switch settings.providerSource {
+        case .googleFree:
+            completion(.success(ResolvedEndpoint(
+                chatURL: nil,
+                modelsURL: nil,
+                apiKey: "",
+                model: "google-translate-free",
+                visionModel: "google-translate-free",
+                timeoutSeconds: timeout,
+                isAIGate: false,
+                isGoogleFree: true
+            )))
+
         case .custom:
-            if customBase.isEmpty {
-                completion(.failure(makeError("OmniTranslate Base URL is empty. Configure it in Settings -> OmniTranslate.")))
+            guard !customBase.isEmpty else {
+                completion(.failure(makeError("Base URL is empty. Configure it in Settings -> OmniTranslate.")))
                 return
             }
             guard let chatURL = buildEndpointURL(base: customBase, suffix: "chat/completions", mode: settings.pathMode) else {
                 completion(.failure(makeError("Invalid Base URL: \(customBase)")))
                 return
             }
-            let modelsURL = buildEndpointURL(base: customBase, suffix: "models", mode: settings.pathMode)
             completion(.success(ResolvedEndpoint(
                 chatURL: chatURL,
-                modelsURL: modelsURL,
+                modelsURL: buildEndpointURL(base: customBase, suffix: "models", mode: settings.pathMode),
                 apiKey: customKey,
-                model: customModel.isEmpty ? "gpt-4o-mini" : customModel,
+                model: effectiveModel,
+                visionModel: effectiveVision,
                 timeoutSeconds: timeout,
-                isAIGate: false
+                isAIGate: false,
+                isGoogleFree: false
             )))
 
         case .aigate:
@@ -53,27 +71,31 @@ public enum OmniTranslateClient {
                         modelsURL: URL(string: "http://127.0.0.1:5540/v1/models"),
                         apiKey: "user_activated_token",
                         model: "user_activated_model",
+                        visionModel: "user_activated_model",
                         timeoutSeconds: timeout,
-                        isAIGate: true
+                        isAIGate: true,
+                        isGoogleFree: false
                     )))
                 } else {
-                    completion(.failure(makeError("OmniAI (AIGate) daemon is not running on port 5540. Switch Provider Mode to Custom API in Settings -> OmniTranslate.")))
+                    completion(.failure(makeError("OmniAI (AIGate) daemon not found on port 5540.")))
                 }
             }
 
         case .auto:
-            if !customKey.isEmpty,
+            let isLocalNoKeyEndpoint = customBase.contains("127.0.0.1") || customBase.contains("localhost") || customBase.contains(":11434")
+            if (!customKey.isEmpty || isLocalNoKeyEndpoint),
                !customBase.isEmpty,
                let chatURL = buildEndpointURL(base: customBase, suffix: "chat/completions", mode: settings.pathMode)
             {
-                let modelsURL = buildEndpointURL(base: customBase, suffix: "models", mode: settings.pathMode)
                 completion(.success(ResolvedEndpoint(
                     chatURL: chatURL,
-                    modelsURL: modelsURL,
+                    modelsURL: buildEndpointURL(base: customBase, suffix: "models", mode: settings.pathMode),
                     apiKey: customKey,
-                    model: customModel.isEmpty ? "gpt-4o-mini" : customModel,
+                    model: effectiveModel,
+                    visionModel: effectiveVision,
                     timeoutSeconds: timeout,
-                    isAIGate: false
+                    isAIGate: false,
+                    isGoogleFree: false
                 )))
                 return
             }
@@ -84,33 +106,112 @@ public enum OmniTranslateClient {
                         modelsURL: URL(string: "http://127.0.0.1:5540/v1/models"),
                         apiKey: "user_activated_token",
                         model: "user_activated_model",
+                        visionModel: "user_activated_model",
                         timeoutSeconds: timeout,
-                        isAIGate: true
-                    )))
-                } else if !customBase.isEmpty,
-                          let chatURL = buildEndpointURL(base: customBase, suffix: "chat/completions", mode: settings.pathMode),
-                          !customBase.contains("api.openai.com") || !customKey.isEmpty
-                {
-                    completion(.success(ResolvedEndpoint(
-                        chatURL: chatURL,
-                        modelsURL: buildEndpointURL(base: customBase, suffix: "models", mode: settings.pathMode),
-                        apiKey: customKey,
-                        model: customModel.isEmpty ? "gpt-4o-mini" : customModel,
-                        timeoutSeconds: timeout,
-                        isAIGate: false
+                        isAIGate: true,
+                        isGoogleFree: false
                     )))
                 } else {
-                    completion(.failure(makeError("No API Key configured. Open Settings -> OmniTranslate to enter your API key or enable OmniAI.")))
+                    // Seamless no-key fallback: Google Translate Free
+                    completion(.success(ResolvedEndpoint(
+                        chatURL: nil,
+                        modelsURL: nil,
+                        apiKey: "",
+                        model: "google-translate-free",
+                        visionModel: "google-translate-free",
+                        timeoutSeconds: timeout,
+                        isAIGate: false,
+                        isGoogleFree: true
+                    )))
                 }
             }
         }
+    }
+
+    public static func buildGameSystemPrompt(
+        targetLanguage: String,
+        glossary: String,
+        recentHistory: [(original: String, translated: String)] = [],
+        settings: OmniTranslateSettings = OmniTranslateConfig.shared.settings,
+        numberedBatch: Bool = true
+    ) -> String {
+        let lang = targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Vietnamese"
+            : targetLanguage
+        let glossaryTrimmed = glossary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let glossaryClause = glossaryTrimmed.isEmpty
+            ? ""
+            : "Game context / glossary / character terms: \(glossaryTrimmed)"
+
+        let coreInstruction: String
+        switch settings.promptStyle {
+        case .conciseGameUI:
+            coreInstruction = """
+            You are a fast, accurate real-time game & UI translator.
+            Translate each line into natural, concise \(lang) so it fits cleanly over game HUD labels, buttons, menus, and dialogue boxes.
+            Preserve proper names, numbers, skill names, stats, and symbols. If a line is already in \(lang), keep it unchanged.
+            \(glossaryClause)
+            """
+        case .naturalRPG:
+            coreInstruction = """
+            You are a literary RPG & visual novel localizer.
+            Translate each line into expressive, natural \(lang) matching character tone and narrative flow. Keep pronouns consistent across dialogue.
+            Preserve skill names, stats, and formatting tags. If already in \(lang), keep it unchanged.
+            \(glossaryClause)
+            """
+        case .mangaComic:
+            coreInstruction = """
+            You are a manga & comic translator.
+            Translate each speech bubble into natural, punchy \(lang) preserving emotion, sound effects context, and casual/polite nuances.
+            Keep translations compact so they fit cleanly inside speech bubbles.
+            \(glossaryClause)
+            """
+        case .literalLearning:
+            coreInstruction = """
+            Translate accurately and faithfully into \(lang), preserving original phrasing and terminology without omitting nuance.
+            \(glossaryClause)
+            """
+        case .custom:
+            let tpl = settings.customPromptTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+            if tpl.isEmpty {
+                coreInstruction = "Translate into natural \(lang). \(glossaryClause)"
+            } else {
+                coreInstruction = tpl
+                    .replacingOccurrences(of: "{targetLanguage}", with: lang)
+                    .replacingOccurrences(of: "{glossary}", with: glossaryClause)
+            }
+        }
+
+        var parts = [coreInstruction.trimmingCharacters(in: .whitespacesAndNewlines)]
+
+        let maxHist = max(0, min(6, settings.contextWindowLines))
+        if maxHist > 0 && !recentHistory.isEmpty {
+            let slice = recentHistory.suffix(maxHist)
+            let histText = slice.map { "- \"\($0.original)\" -> \"\($0.translated)\"" }.joined(separator: "\n")
+            parts.append("Recent dialogue context (for pronoun & tone continuity, DO NOT re-output these):\n\(histText)")
+        }
+
+        let extraSys = settings.customSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !extraSys.isEmpty {
+            parts.append("Additional user instructions:\n\(extraSys)")
+        }
+
+        if numberedBatch {
+            parts.append("""
+            CRITICAL OUTPUT FORMAT:
+            Return ONLY the translated lines using the EXACT same [1], [2], ... numbering on separate lines, with no extra commentary.
+            """)
+        }
+
+        return parts.joined(separator: "\n\n")
     }
 
     public static func chatCompletion(
         systemPrompt: String,
         userPrompt: String,
         imageJPEGData: Data? = nil,
-        temperature: Double = 0.15,
+        targetLanguageForFreeFallback: String? = nil,
+        temperature: Double? = nil,
         settings: OmniTranslateSettings = OmniTranslateConfig.shared.settings,
         completion: @escaping (Result<String, Error>) -> Void
     ) {
@@ -119,6 +220,21 @@ public enum OmniTranslateClient {
             case let .failure(err):
                 completion(.failure(err))
             case let .success(ep):
+                if ep.isGoogleFree {
+                    if imageJPEGData != nil {
+                        completion(.failure(makeError("Vision screenshot requires a Custom AI or OmniAI endpoint (not available on Google Translate Free).")))
+                        return
+                    }
+                    let langName = targetLanguageForFreeFallback ?? settings.defaultTargetLanguage
+                    translateWithGoogleFree(userPrompt: userPrompt, targetLanguage: langName, timeout: ep.timeoutSeconds, completion: completion)
+                    return
+                }
+
+                guard let chatURL = ep.chatURL else {
+                    completion(.failure(makeError("Missing chat completion URL.")))
+                    return
+                }
+
                 var userMessage: [String: Any]
                 if let imageJPEGData {
                     let b64 = imageJPEGData.base64EncodedString()
@@ -136,25 +252,30 @@ public enum OmniTranslateClient {
                     ]
                 }
 
-                let extraSys = settings.customSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalSystem = extraSys.isEmpty ? systemPrompt : "\(systemPrompt)\n\nAdditional preference:\n\(extraSys)"
-
-                let payload: [String: Any] = [
-                    "model": ep.model,
-                    "temperature": temperature,
+                let activeModel = imageJPEGData != nil ? ep.visionModel : ep.model
+                let temp = temperature ?? settings.temperature
+                var payload: [String: Any] = [
+                    "model": activeModel,
+                    "temperature": max(0.0, min(1.5, temp)),
                     "stream": false,
                     "messages": [
-                        ["role": "system", "content": finalSystem],
+                        ["role": "system", "content": systemPrompt],
                         userMessage,
                     ],
                 ]
+                if settings.topP > 0.0 && settings.topP < 1.0 {
+                    payload["top_p"] = settings.topP
+                }
+                if settings.maxTokens >= 64 {
+                    payload["max_tokens"] = settings.maxTokens
+                }
 
                 guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else {
                     completion(.failure(makeError("Failed to encode JSON payload")))
                     return
                 }
 
-                var req = URLRequest(url: ep.chatURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: ep.timeoutSeconds)
+                var req = URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: ep.timeoutSeconds)
                 req.httpMethod = "POST"
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 if !ep.apiKey.isEmpty {
@@ -186,7 +307,9 @@ public enum OmniTranslateClient {
                         return
                     }
                     let extracted = extractMessageContent(from: obj)
-                    let cleaned = OmniTranslateConfig.stripThinkingTags(from: extracted)
+                    let cleaned = settings.stripThinkingTags
+                        ? OmniTranslateConfig.stripThinkingTags(from: extracted)
+                        : extracted.trimmingCharacters(in: .whitespacesAndNewlines)
                     if cleaned.isEmpty {
                         completion(.failure(makeError("Model returned empty content")))
                     } else {
@@ -194,6 +317,75 @@ public enum OmniTranslateClient {
                     }
                 }.resume()
             }
+        }
+    }
+
+    // MARK: - Google Translate Free (GTX) Fallback
+
+    private static func translateWithGoogleFree(
+        userPrompt: String,
+        targetLanguage: String,
+        timeout: TimeInterval,
+        completion: @escaping (Result<String, Error>) -> Void
+    ) {
+        let tl = googleLanguageCode(for: targetLanguage)
+        var components = URLComponents(string: "https://translate.googleapis.com/translate_a/single")
+        components?.queryItems = [
+            URLQueryItem(name: "client", value: "gtx"),
+            URLQueryItem(name: "sl", value: "auto"),
+            URLQueryItem(name: "tl", value: tl),
+            URLQueryItem(name: "dt", value: "t"),
+            URLQueryItem(name: "q", value: userPrompt),
+        ]
+        guard let url = components?.url else {
+            completion(.failure(makeError("Invalid Google Translate request URL")))
+            return
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        req.httpMethod = "GET"
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+
+        URLSession.shared.dataTask(with: req) { data, response, error in
+            if let error {
+                completion(.failure(error))
+                return
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard let data, (200 ..< 300).contains(status),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [Any],
+                  let segments = root.first as? [Any]
+            else {
+                completion(.failure(makeError("Google Translate Free HTTP \(status)")))
+                return
+            }
+            var out = ""
+            for seg in segments {
+                if let pair = seg as? [Any], let translatedPiece = pair.first as? String {
+                    out += translatedPiece
+                }
+            }
+            let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                completion(.failure(makeError("Google Translate returned empty response")))
+            } else {
+                completion(.success(trimmed))
+            }
+        }.resume()
+    }
+
+    private static func googleLanguageCode(for name: String) -> String {
+        switch name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "vietnamese", "vi": return "vi"
+        case "english", "en": return "en"
+        case "chinese", "zh", "zh-cn", "zh-hans": return "zh-CN"
+        case "japanese", "ja": return "ja"
+        case "korean", "ko": return "ko"
+        case "thai", "th": return "th"
+        case "indonesian", "id": return "id"
+        case "french", "fr": return "fr"
+        case "german", "de": return "de"
+        case "spanish", "es": return "es"
+        default: return name.count <= 5 ? name : "vi"
         }
     }
 
@@ -206,6 +398,10 @@ public enum OmniTranslateClient {
             case let .failure(err):
                 completion(.failure(err))
             case let .success(ep):
+                if ep.isGoogleFree {
+                    completion(.success(["google-translate-free"]))
+                    return
+                }
                 guard let url = ep.modelsURL else {
                     completion(.failure(makeError("Invalid models URL")))
                     return
@@ -283,7 +479,6 @@ public enum OmniTranslateClient {
         if trimmed.hasSuffix("/\(suffix)") {
             return URL(string: trimmed)
         }
-        // Check if path already ends with a version segment like /v1, /v2, /v4, /openai
         if let url = URL(string: trimmed) {
             let last = url.lastPathComponent.lowercased()
             let hasVersion = (last.hasPrefix("v") && last.dropFirst().allSatisfy(\.isNumber)) || last == "openai"

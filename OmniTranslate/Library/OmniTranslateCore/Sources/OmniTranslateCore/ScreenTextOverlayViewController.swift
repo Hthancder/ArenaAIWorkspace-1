@@ -462,7 +462,7 @@ final class ScreenTextOverlayViewController: UIViewController {
         OmniTranslateClient.chatCompletion(
             systemPrompt: sysPrompt,
             userPrompt: combined,
-            temperature: 0.2
+            targetLanguageForFreeFallback: targetLang
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -507,18 +507,21 @@ final class ScreenTextOverlayViewController: UIViewController {
             "[\(idx + 1)] \(blk.text.replacingOccurrences(of: "\n", with: " "))"
         }.joined(separator: "\n")
 
-        let targetLang = OmniTranslateConfig.shared.settings.defaultTargetLanguage
+        let cfg = OmniTranslateConfig.shared.settings
+        let targetLang = cfg.defaultTargetLanguage
         let defaultTarget = targetLang.isEmpty ? "Vietnamese" : targetLang
-        let sysPrompt = """
-        Translate each numbered line below into natural \(defaultTarget) (if a line is already in that language, keep or lightly refine it naturally).
-        CRITICAL OUTPUT FORMAT:
-        Return ONLY the translated lines using the EXACT same [1], [2], ... numbering on separate lines, with no extra commentary.
-        """
+        let sysPrompt = OmniTranslateClient.buildGameSystemPrompt(
+            targetLanguage: defaultTarget,
+            glossary: "",
+            recentHistory: [],
+            settings: cfg,
+            numberedBatch: true
+        )
 
         OmniTranslateClient.chatCompletion(
             systemPrompt: sysPrompt,
             userPrompt: numberedInput,
-            temperature: 0.2
+            targetLanguageForFreeFallback: defaultTarget
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
