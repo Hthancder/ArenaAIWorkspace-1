@@ -199,29 +199,6 @@ static void new_UIWindow_sendEvent_(UIWindow *self, SEL _cmd, UIEvent *event) {
     old_UIWindow_sendEvent_(self, _cmd, event);
 }
 
-static void (*old_UIWindow_becomeKeyWindow)(UIWindow *, SEL);
-static void new_UIWindow_becomeKeyWindow(UIWindow *self, SEL _cmd) {
-    old_UIWindow_becomeKeyWindow(self, _cmd);
-    if (self.windowLevel == UIWindowLevelNormal) {
-        NSString *clsName = NSStringFromClass([self class]);
-        if (![clsName containsString:@"TextEffects"] && ![clsName containsString:@"WriteNow"]) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [[WritingToolsPresenter sharedInstance] attachScreenPickerToWindow:self];
-            });
-        }
-    }
-}
-
-static void (*old_UIWindow_motionEnded_withEvent_)(UIWindow *, SEL, UIEventSubtype, UIEvent *);
-static void new_UIWindow_motionEnded_withEvent_(UIWindow *self, SEL _cmd, UIEventSubtype motion, UIEvent *event) {
-    old_UIWindow_motionEnded_withEvent_(self, _cmd, motion, event);
-    if (motion == UIEventSubtypeMotionShake && self.windowLevel == UIWindowLevelNormal && !WT_IsIgnoredInternalWindowOrView(self)) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [[WritingToolsPresenter sharedInstance] handleShakeToOCRInWindow:self];
-        });
-    }
-}
-
 static UIView * _Nullable WT_FindCopyActionViewInRoot(UIView *root, UIWindow *window) {
     if (!root || !window || root.isHidden || root.alpha <= 0.05) { return nil; }
     CGRect winBounds = window.bounds;
@@ -912,23 +889,9 @@ __attribute__((always_inline)) BOOL WTAddMessageExecute(Class cls, SEL selName, 
 
         WTHookMessageExecute(
             [UIWindow class],
-            @selector(becomeKeyWindow),
-            (IMP)new_UIWindow_becomeKeyWindow,
-            (IMP *)&old_UIWindow_becomeKeyWindow
-        );
-
-        WTHookMessageExecute(
-            [UIWindow class],
             @selector(makeKeyAndVisible),
             (IMP)new_UIWindow_makeKeyAndVisible,
             (IMP *)&old_UIWindow_makeKeyAndVisible
-        );
-
-        WTHookMessageExecute(
-            [UIWindow class],
-            @selector(motionEnded:withEvent:),
-            (IMP)new_UIWindow_motionEnded_withEvent_,
-            (IMP *)&old_UIWindow_motionEnded_withEvent_
         );
 
         WTHookMessageExecute(

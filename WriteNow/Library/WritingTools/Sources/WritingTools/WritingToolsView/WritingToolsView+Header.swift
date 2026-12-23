@@ -248,9 +248,9 @@ extension WritingToolsView {
 
     var screenOCRButton: some View {
         Button {
-            launchScreenOCRFromHeader()
+            launchScreenRegionCapture()
         } label: {
-            Image(systemName: "text.viewfinder")
+            Image(systemName: "crop")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundColor(.cyan)
                 .frame(width: 24, height: 24)
@@ -262,23 +262,6 @@ extension WritingToolsView {
         }
         .buttonStyle(.plain)
         .disabled(isRunning)
-        .contextMenu {
-            Button {
-                launchScreenOCRFromHeader()
-            } label: {
-                Label("Full-Screen OCR", systemImage: "text.viewfinder")
-            }
-            Button {
-                launchRealtimeGameTranslate()
-            } label: {
-                Label("Realtime Game Translate", systemImage: "play.circle.fill")
-            }
-            Button {
-                launchScreenRegionCapture()
-            } label: {
-                Label("Capture Region", systemImage: "crop")
-            }
-        }
     }
 
     func resolveUnderlyingHostWindow() -> UIWindow? {
@@ -299,32 +282,6 @@ extension WritingToolsView {
         return nil
     }
 
-    func launchScreenOCRFromHeader() {
-        let hostWin = resolveUnderlyingHostWindow()
-        if isRunning {
-            stopStreaming()
-        }
-        dismiss()
-        if let hostWin {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
-                ScreenPickerCoordinator.shared.presentPicker(in: hostWin, forceFullOCR: true)
-            }
-        }
-    }
-
-    func launchRealtimeGameTranslate() {
-        let hostWin = resolveUnderlyingHostWindow()
-        if isRunning {
-            stopStreaming()
-        }
-        dismiss()
-        if let hostWin {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                RealtimeScreenTranslator.shared.start(in: hostWin)
-            }
-        }
-    }
-
     func launchScreenRegionCapture() {
         let hostWin = resolveUnderlyingHostWindow()
         let preservedText = textProxy.selectedText
@@ -335,11 +292,10 @@ extension WritingToolsView {
         dismiss()
         if let hostWin {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                ScreenPickerCoordinator.shared.presentRegionCapture(
+                Presenter.shared.presentRegionCapture(
                     in: hostWin,
                     existingText: preservedText,
-                    existingImages: preservedImages,
-                    mode: .attachImage
+                    existingImages: preservedImages
                 )
             }
         }

@@ -1,0 +1,16 @@
+.theos
+.cache
+packages
+compile_commands.json
+*.xcarchive
+*.tipa
+*.ipa
+*.deb
+*.d
+*.o
+*.swiftdeps
+*.swiftdeps~
+/Frameworks/*.xcframework
+/Frameworks/_Simulator/*.xcframework
+/Library/OmniTranslateCore/*.xcframework
+.DS_Store

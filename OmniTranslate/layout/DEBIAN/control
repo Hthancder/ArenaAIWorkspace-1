@@ -1,0 +1,9 @@
+Package: wiki.qaq.omnitranslate
+Name: OmniTranslate
+Version: 1.0-1
+Architecture: iphoneos-arm
+Description: OmniTranslate — Realtime Game & Screen Translator, Vision OCR & In-Place Translation Overlay.
+Maintainer: OmniAI
+Author: OmniAI
+Section: Tweaks
+Depends: firmware (>= 15.0), mobilesubstrate, preferenceloader

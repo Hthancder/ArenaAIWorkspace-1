@@ -744,20 +744,6 @@ extension WritingToolsView {
                 Label("OCR Text from Photo".localized, systemImage: "text.viewfinder")
             }
 
-            if cfg.settings.readOnlyEnabled {
-                Button {
-                    launchScreenOCRFromHeader()
-                } label: {
-                    Label("Screen OCR".localized, systemImage: "viewfinder")
-                }
-
-                Button {
-                    launchRealtimeGameTranslate()
-                } label: {
-                    Label("Realtime Game Translate".localized, systemImage: "play.circle.fill")
-                }
-            }
-
             if count > 0 {
                 Divider()
                 Button(role: .destructive) {

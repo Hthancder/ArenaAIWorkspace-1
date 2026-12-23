@@ -1,9 +1,8 @@
 //
 //  ScreenTextOverlayViewController.swift
-//  WritingTools
+//  OmniTranslateCore
 //
 
-import OpenAI
 import UIKit
 
 final class ScreenTextOverlayViewController: UIViewController {
@@ -46,7 +45,6 @@ final class ScreenTextOverlayViewController: UIViewController {
     private let selectionBoxView = UIView()
     private var dragStartPoint: CGPoint?
     private var isProcessingOCR = false
-    private weak var activeAnchorHostView: UIView?
 
     init(sourceWindow: UIWindow, snapshot: UIImage?, initialBlocks: [DetectedScreenTextBlock]) {
         self.sourceWindow = sourceWindow
@@ -208,7 +206,7 @@ final class ScreenTextOverlayViewController: UIViewController {
         translateHereButton.isHidden = true
         translateHereButton.addTarget(self, action: #selector(didTapTranslateOnScreen), for: .touchUpInside)
 
-        askMultiButton.setTitle("OmniAI", for: .normal)
+        askMultiButton.setTitle("Popup", for: .normal)
         askMultiButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .bold)
         askMultiButton.backgroundColor = UIColor.systemCyan.withAlphaComponent(0.85)
         askMultiButton.setTitleColor(.black, for: .normal)
@@ -309,7 +307,7 @@ final class ScreenTextOverlayViewController: UIViewController {
             translateHereButton.isHidden = selectedIndices.isEmpty
             translateHereButton.setTitle(" On Screen", for: .normal)
             askMultiButton.isHidden = selectedIndices.isEmpty
-            askMultiButton.setTitle("OmniAI (\(selectedIndices.count))", for: .normal)
+            askMultiButton.setTitle("Popup (\(selectedIndices.count))", for: .normal)
         case .drawOCR:
             hintLabel.text = "Drag a rectangle over any text, image, or video"
             selectAllMultiButton.isHidden = true
@@ -350,25 +348,43 @@ final class ScreenTextOverlayViewController: UIViewController {
 
     @objc private func didTapAskWithScreenshot() {
         let img = snapshot ?? ScreenTextScanner.captureSnapshot(of: sourceWindow)
-        guard let img, let attached = AttachedImageItem.fromUIImage(img, label: "Screen") else {
+        guard let img, let jpeg = img.jpegData(compressionQuality: 0.72) else {
             hintLabel.text = "Could not capture screen image."
             return
         }
-        let combinedText = selectedIndices
-            .compactMap { blocks.indices.contains($0) ? blocks[$0].text : nil }
-            .joined(separator: "\n\n")
-        let anchorRect = CGRect(
-            x: max(16, view.bounds.midX - 60),
-            y: max(80, view.bounds.midY - 30),
-            width: 120,
-            height: 60
-        )
-        presentWriteNow(
-            withText: combinedText,
-            anchorRect: anchorRect,
-            sourceView: nil,
-            attachedImages: [attached]
-        )
+        guard !isProcessingOCR else { return }
+        isProcessingOCR = true
+        ocrSpinner.startAnimating()
+        translateHereButton.isEnabled = false
+        hintLabel.text = "Translating screenshot via Vision AI..."
+
+        let targetLang = OmniTranslateConfig.shared.settings.defaultTargetLanguage
+        let sysPrompt = "You are a visual screen & game translator. Translate all visible foreign text in the screenshot concisely into \(targetLang), grouped cleanly by area/UI element."
+        OmniTranslateClient.chatCompletion(
+            systemPrompt: sysPrompt,
+            userPrompt: "Translate all visible text in this screenshot into \(targetLang).",
+            imageJPEGData: jpeg,
+            temperature: 0.2
+        ) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isProcessingOCR = false
+                self.ocrSpinner.stopAnimating()
+                self.translateHereButton.isEnabled = true
+
+                switch result {
+                case let .success(text):
+                    let alert = UIAlertController(title: "Vision Screenshot Translation", message: text, preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: "Copy", style: .default) { _ in
+                        UIPasteboard.general.string = text
+                    })
+                    alert.addAction(UIAlertAction(title: "Done", style: .cancel))
+                    self.present(alert, animated: true)
+                case let .failure(err):
+                    self.hintLabel.text = err.localizedDescription
+                }
+            }
+        }
     }
 
     @objc private func didTapBlock(_ sender: UIButton) {
@@ -387,7 +403,7 @@ final class ScreenTextOverlayViewController: UIViewController {
         }
 
         let block = blocks[idx]
-        presentWriteNow(withText: block.text, anchorRect: block.rectInWindow, sourceView: block.sourceView)
+        translateBlocksOnScreen([block])
     }
 
     @objc private func didLongPressBlock(_ gesture: UILongPressGestureRecognizer) {
@@ -434,12 +450,39 @@ final class ScreenTextOverlayViewController: UIViewController {
             guard blocks.indices.contains(idx) else { return nil }
             return blocks[idx].text
         }
-        guard !texts.isEmpty else { return }
+        guard !texts.isEmpty, !isProcessingOCR else { return }
         let combined = texts.joined(separator: "\n\n")
-        let unionRect = selectedIndices
-            .compactMap { blocks.indices.contains($0) ? blocks[$0].rectInWindow : nil }
-            .reduce(CGRect.null) { $0.isNull ? $1 : $0.union($1) }
-        presentWriteNow(withText: combined, anchorRect: unionRect.isNull ? view.bounds : unionRect, sourceView: nil)
+        isProcessingOCR = true
+        ocrSpinner.startAnimating()
+        translateHereButton.isEnabled = false
+        hintLabel.text = "Translating selection..."
+
+        let targetLang = OmniTranslateConfig.shared.settings.defaultTargetLanguage
+        let sysPrompt = "Translate the user's selected screen text naturally and accurately into \(targetLang). Output only the translation."
+        OmniTranslateClient.chatCompletion(
+            systemPrompt: sysPrompt,
+            userPrompt: combined,
+            temperature: 0.2
+        ) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isProcessingOCR = false
+                self.ocrSpinner.stopAnimating()
+                self.translateHereButton.isEnabled = true
+
+                switch result {
+                case let .success(translated):
+                    let alert = UIAlertController(title: "OmniTranslate", message: translated, preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: "Copy", style: .default) { _ in
+                        UIPasteboard.general.string = translated
+                    })
+                    alert.addAction(UIAlertAction(title: "Done", style: .cancel))
+                    self.present(alert, animated: true)
+                case let .failure(err):
+                    self.hintLabel.text = err.localizedDescription
+                }
+            }
+        }
     }
 
     @objc private func didTapTranslateOnScreen() {
@@ -464,24 +507,19 @@ final class ScreenTextOverlayViewController: UIViewController {
             "[\(idx + 1)] \(blk.text.replacingOccurrences(of: "\n", with: " "))"
         }.joined(separator: "\n")
 
-        let preferredLang = Locale.preferredLanguages.first?.lowercased() ?? "vi"
-        let defaultTarget = preferredLang.hasPrefix("vi") ? "natural Vietnamese" : "natural English (or Vietnamese if already English)"
+        let targetLang = OmniTranslateConfig.shared.settings.defaultTargetLanguage
+        let defaultTarget = targetLang.isEmpty ? "Vietnamese" : targetLang
         let sysPrompt = """
-        Translate each numbered line below into \(defaultTarget) (if a line is already in that language, keep or lightly refine it naturally).
+        Translate each numbered line below into natural \(defaultTarget) (if a line is already in that language, keep or lightly refine it naturally).
         CRITICAL OUTPUT FORMAT:
         Return ONLY the translated lines using the EXACT same [1], [2], ... numbering on separate lines, with no extra commentary.
         """
 
-        let query = ChatQuery(
-            messages: [
-                .system(.init(content: sysPrompt)),
-                .user(.init(content: .string(numberedInput))),
-            ],
-            model: Configurator.shared.mid,
+        OmniTranslateClient.chatCompletion(
+            systemPrompt: sysPrompt,
+            userPrompt: numberedInput,
             temperature: 0.2
-        )
-
-        Configurator.shared.openAI.chats(query: query) { [weak self] result in
+        ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isProcessingOCR = false
@@ -489,11 +527,7 @@ final class ScreenTextOverlayViewController: UIViewController {
                 self.translateHereButton.isEnabled = true
 
                 switch result {
-                case let .success(res):
-                    let rawJoined = res.choices.compactMap { $0.message.content?.string }.joined()
-                    let raw = Configurator.shared.settings.stripThinkingTags
-                        ? PromptComposer.stripThinkingTags(from: rawJoined)
-                        : rawJoined
+                case let .success(raw):
                     let parsed = Self.parseNumberedTranslations(raw, expectedCount: limited.count)
                     var requests: [InPlaceReplacementRequest] = []
                     for (idx, blk) in limited.enumerated() {
@@ -606,7 +640,7 @@ final class ScreenTextOverlayViewController: UIViewController {
             in: snapshot,
             windowBounds: view.bounds,
             regionInWindow: nil,
-            preferredLanguages: Configurator.shared.settings.ocrPreferredLanguages
+            preferredLanguages: OmniTranslateConfig.shared.settings.ocrPreferredLanguages
         ) { [weak self] ocrBlocks in
             guard let self else { return }
             self.isProcessingOCR = false
@@ -633,45 +667,17 @@ final class ScreenTextOverlayViewController: UIViewController {
             in: snapshot,
             windowBounds: view.bounds,
             regionInWindow: rect,
-            preferredLanguages: Configurator.shared.settings.ocrPreferredLanguages
+            preferredLanguages: OmniTranslateConfig.shared.settings.ocrPreferredLanguages
         ) { [weak self] ocrBlocks in
             guard let self else { return }
             self.isProcessingOCR = false
             self.ocrSpinner.stopAnimating()
 
-            let combined = ocrBlocks.map(\.text).joined(separator: "\n")
-            if !combined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                self.presentWriteNow(withText: combined, anchorRect: rect, sourceView: nil)
+            if !ocrBlocks.isEmpty {
+                self.translateBlocksOnScreen(ocrBlocks)
             } else {
                 self.hintLabel.text = "No text found in that region."
             }
         }
-    }
-
-    private func presentWriteNow(
-        withText text: String,
-        anchorRect: CGRect,
-        sourceView: UIView?,
-        attachedImages: [AttachedImageItem] = []
-    ) {
-        activeAnchorHostView?.removeFromSuperview()
-        let hostView = UIView(frame: anchorRect)
-        hostView.backgroundColor = .clear
-        hostView.isUserInteractionEnabled = false
-        view.addSubview(hostView)
-        activeAnchorHostView = hostView
-
-        Presenter.shared.presentExtractedText(
-            text,
-            fromHostView: hostView,
-            nativeSourceView: sourceView,
-            parentController: self,
-            anchorRectInHost: hostView.bounds,
-            slotIndex: 0,
-            initialAttachedImages: attachedImages,
-            onCompleteAndClose: { [weak self] in
-                self?.didTapClose()
-            }
-        )
     }
 }

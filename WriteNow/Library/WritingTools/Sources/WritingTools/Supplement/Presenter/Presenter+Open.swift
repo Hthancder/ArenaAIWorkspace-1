@@ -119,9 +119,68 @@ public extension Presenter {
                     slotIndex: slotIndex
                 )
             } else {
-                ScreenPickerCoordinator.shared.presentPicker(in: win, forceFullOCR: false)
+                if let anchorView {
+                    self.presentUnavailable(anchorView)
+                }
             }
         }
+    }
+
+    func presentRegionCapture(
+        in window: UIWindow,
+        existingText: String = "",
+        existingImages: [AttachedImageItem] = []
+    ) {
+        let snapshot = ScreenTextScanner.captureSnapshot(of: window)
+        let cropVC = ScreenRegionCropViewController(
+            sourceWindow: window,
+            snapshot: snapshot,
+            initialMode: .attachImage
+        ) { [weak self] imageItem, ocrText, rect in
+            guard let self else { return }
+            var mergedImages = existingImages
+            if let imageItem, mergedImages.count < 4 {
+                mergedImages.append(imageItem)
+            }
+            let finalText: String
+            if let ocrText, !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                finalText = existingText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? ocrText
+                    : "\(existingText)\n\n\(ocrText)"
+            } else {
+                finalText = existingText
+            }
+            guard !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !mergedImages.isEmpty else {
+                return
+            }
+            let host = UIView(frame: rect.isEmpty ? CGRect(x: window.bounds.midX - 40, y: window.bounds.midY - 20, width: 80, height: 40) : rect)
+            host.backgroundColor = .clear
+            host.isUserInteractionEnabled = false
+            window.addSubview(host)
+            self.presentExtractedText(
+                finalText,
+                fromHostView: host,
+                parentController: nil,
+                anchorRectInHost: host.bounds,
+                slotIndex: 0,
+                initialAttachedImages: mergedImages,
+                onCompleteAndClose: { [weak host] in host?.removeFromSuperview() }
+            )
+        }
+
+        let overlayWindow: UIWindow
+        if let scene = window.windowScene {
+            overlayWindow = WriteNowPopoverHostWindow(windowScene: scene)
+        } else {
+            overlayWindow = WriteNowPopoverHostWindow(frame: window.bounds)
+        }
+        overlayWindow.frame = window.bounds
+        overlayWindow.backgroundColor = .clear
+        overlayWindow.isOpaque = false
+        overlayWindow.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.statusBar.rawValue + 50)
+        overlayWindow.rootViewController = cropVC
+        overlayWindow.makeKeyAndVisible()
+        cropVC.ownedOverlayWindow = overlayWindow
     }
 
     private static func findNormalAppWindow() -> UIWindow? {

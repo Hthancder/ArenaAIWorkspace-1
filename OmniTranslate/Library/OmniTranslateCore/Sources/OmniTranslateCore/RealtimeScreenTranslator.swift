@@ -1,9 +1,8 @@
 //
 //  RealtimeScreenTranslator.swift
-//  WritingTools
+//  OmniTranslateCore
 //
 
-import OpenAI
 import UIKit
 
 enum RealtimeOverlayBgStyle: String, CaseIterable {
@@ -33,10 +32,7 @@ enum RealtimeLayoutMode: String, CaseIterable {
 }
 
 struct RealtimeTranslateOptions: Codable, Equatable {
-    var targetLanguage: String = {
-        let lang = Locale.preferredLanguages.first?.lowercased() ?? "vi"
-        return lang.hasPrefix("vi") ? "Vietnamese" : "English"
-    }()
+    var targetLanguage: String = OmniTranslateConfig.shared.settings.defaultTargetLanguage
     var intervalSeconds: Double = 1.1
     var bgStyleRaw: String = RealtimeOverlayBgStyle.transparentOutline.rawValue
     var overlayAlpha: Double = 0.35
@@ -245,22 +241,26 @@ final class RealtimeScreenTranslator: NSObject {
             }
         }
         vc.onInspectItem = { [weak self] item in
-            guard let self, let win = self.sourceWindow else { return }
+            guard let self, let hudVC = self.hudController else { return }
             self.isPaused = true
             self.scanTimer?.invalidate()
-            self.hudController?.updateState(isPaused: true, isTranslating: false, options: self.options, glossary: self.gameGlossary)
-            let host = UIView(frame: item.sourceRect)
-            host.backgroundColor = .clear
-            host.isUserInteractionEnabled = false
-            win.addSubview(host)
-            Presenter.shared.presentExtractedText(
-                item.originalText,
-                fromHostView: host,
-                parentController: nil,
-                anchorRectInHost: host.bounds,
-                slotIndex: 0,
-                onCompleteAndClose: { [weak host] in host?.removeFromSuperview() }
+            hudVC.updateState(isPaused: true, isTranslating: false, options: self.options, glossary: self.gameGlossary)
+
+            let alert = UIAlertController(
+                title: "Inspect Translation",
+                message: "Original:\n\(item.originalText)\n\nTranslated:\n\(item.translatedText)",
+                preferredStyle: .alert
             )
+            alert.addAction(UIAlertAction(title: "Copy Translation", style: .default) { _ in
+                UIPasteboard.general.string = item.translatedText
+            })
+            alert.addAction(UIAlertAction(title: "Copy Original", style: .default) { _ in
+                UIPasteboard.general.string = item.originalText
+            })
+            alert.addAction(UIAlertAction(title: "Resume", style: .cancel) { [weak self] _ in
+                self?.togglePause()
+            })
+            hudVC.present(alert, animated: true)
         }
         vc.onStop = { [weak self] in
             self?.stop()
@@ -328,6 +328,14 @@ final class RealtimeScreenTranslator: NSObject {
         if isActive && !isPaused {
             triggerScanCycle(force: true)
         }
+    }
+
+    func setWatchRegionNormalizedAndStart(_ norm: CGRect, in window: UIWindow) {
+        options.watchRegionNormalized = norm
+        saveOptions()
+        lastFrameSignature = nil
+        lastSubmittedKeys = []
+        start(in: window)
     }
 
     private func toggleOrPickRegion() {
@@ -429,7 +437,7 @@ final class RealtimeScreenTranslator: NSObject {
             in: snapshot,
             windowBounds: win.bounds,
             regionInWindow: watchRect,
-            preferredLanguages: Configurator.shared.settings.ocrPreferredLanguages,
+            preferredLanguages: OmniTranslateConfig.shared.settings.ocrPreferredLanguages,
             tightParagraphMerge: true
         ) { [weak self] rawBlocks in
             guard let self, self.isActive, self.activeSessionToken == token else { return }
@@ -523,26 +531,17 @@ final class RealtimeScreenTranslator: NSObject {
         Return ONLY the translated lines using the EXACT same [1], [2], ... numbering on separate lines, with no extra commentary.
         """
 
-        let query = ChatQuery(
-            messages: [
-                .system(.init(content: sysPrompt)),
-                .user(.init(content: .string(numberedInput))),
-            ],
-            model: Configurator.shared.mid,
+        OmniTranslateClient.chatCompletion(
+            systemPrompt: sysPrompt,
+            userPrompt: numberedInput,
             temperature: 0.2
-        )
-
-        Configurator.shared.openAI.chats(query: query) { [weak self] result in
+        ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self, self.isActive, self.activeSessionToken == token else { return }
                 self.isCycleInFlight = false
 
                 switch result {
-                case let .success(res):
-                    let rawJoined = res.choices.compactMap { $0.message.content?.string }.joined()
-                    let raw = Configurator.shared.settings.stripThinkingTags
-                        ? PromptComposer.stripThinkingTags(from: rawJoined)
-                        : rawJoined
+                case let .success(raw):
                     let parsed = Self.parseNumberedTranslations(raw, expectedCount: uncachedBlocks.count)
                     for (localIdx, blk) in uncachedBlocks.enumerated() {
                         if let translated = parsed[localIdx], !translated.isEmpty {

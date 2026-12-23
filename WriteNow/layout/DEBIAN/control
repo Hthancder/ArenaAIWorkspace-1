@@ -2,7 +2,7 @@ Package: wiki.qaq.writenow
 Name: OmniAI
 Version: 2.4-1
 Architecture: iphoneos-arm
-Description: OmniAI — All-in-one AI assistant for translation, Q&A, notes, OCR & writing.
+Description: OmniAI — AI assistant for writing, translation, smart reply, Q&A & voice.
 Maintainer: Lessica <82flex@gmail.com>
 Author: Lessica <82flex@gmail.com>
 Section: Tweaks

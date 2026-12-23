@@ -7,6 +7,7 @@ on:
       - 'arena/*'
     paths:
       - 'WriteNow/**'
+      - 'OmniTranslate/**'
       - '.github/workflows/build-writenow.yml'
 
 env:
@@ -104,6 +105,28 @@ jobs:
           done
         fi
 
+    - name: Build OmniTranslate (RootHide arm64e)
+      working-directory: OmniTranslate
+      run: |
+        source devkit/roothide.sh
+        set +e
+        set -o pipefail
+        make clean package 2>&1 | tee /tmp/omnitranslate-build.log
+        STATUS=$?
+        set -e
+        if [ "$STATUS" -ne 0 ]; then
+          grep -E "❌|error:|fatal error:|Undefined symbols|ld:|^\*\*\*" /tmp/omnitranslate-build.log | head -n 15 | while IFS= read -r line; do
+            echo "::error::$line"
+          done
+          tail -n 20 /tmp/omnitranslate-build.log | while IFS= read -r line; do
+            if [ -n "$line" ]; then
+              echo "::warning::$line"
+            fi
+          done
+          exit "$STATUS"
+        fi
+        ls -lh ./packages/
+
     - name: Read Version
       working-directory: WriteNow
       run: |
@@ -117,3 +140,4 @@ jobs:
         name: packages-${{ env.VERSION }}
         path: |
           ./WriteNow/packages/*.deb
+          ./OmniTranslate/packages/*.deb

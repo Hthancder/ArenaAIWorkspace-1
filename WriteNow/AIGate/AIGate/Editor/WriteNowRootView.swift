@@ -3447,18 +3447,6 @@ struct ReadOnlyAndMenuSettingsView: View {
                 Section {
                     Toggle("Inject into App Long-Press Context Menus", isOn: $injectIntoContextMenus)
                     Toggle("Force-Unlock Blocked Selection (Web & UITextView)", isOn: $unlockBlockedSelection)
-                } header: {
-                    Text("Restricted & Copy-Only Components")
-                } footer: {
-                    Text("Adds OmniAI into app-custom long-press menus (e.g. Messenger, Telegram, X) and Copy-only menus. Force-Unlock enables text selection on locked UITextView and web pages.")
-                }
-
-                Section {
-                    Toggle("3-Finger Tap Anywhere (Quick OCR)", isOn: $pickerThreeFingerTapEnabled)
-                    Toggle("2-Finger Long Press Anywhere", isOn: $pickerTwoFingerLongPressEnabled)
-                    Toggle("Double-Tap Status Bar Area", isOn: $pickerStatusBarDoubleTapEnabled)
-                    Toggle("Shake Device for Screen OCR", isOn: $pickerShakeEnabled)
-                    Toggle("Floating Screen Picker Button", isOn: $floatingPickerBubbleEnabled)
 
                     HStack {
                         Text("OCR Languages")
@@ -3469,9 +3457,9 @@ struct ReadOnlyAndMenuSettingsView: View {
                             .disableAutocorrection(true)
                     }
                 } header: {
-                    Text("Universal Screen Text Picker & Offline OCR")
+                    Text("Restricted & Copy-Only Components")
                 } footer: {
-                    Text("Works on ANY unselectable or uncopyable text (labels, SwiftUI views, locked chats, images, videos). Single-tap bubble to scan screen, double-tap bubble for instant full-screen OCR, or drag a box.")
+                    Text("Adds OmniAI into app-custom long-press menus (e.g. Messenger, Telegram, X) and Copy-only menus. Force-Unlock enables text selection on locked UITextView and web pages. For realtime game & full-screen translation, install OmniTranslate.")
                 }
             }
 
