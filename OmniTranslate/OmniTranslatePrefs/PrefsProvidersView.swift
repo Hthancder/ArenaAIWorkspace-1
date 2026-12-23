@@ -179,14 +179,16 @@ struct PrefsProvidersView: View {
         isTestingActive = true
         activeTestStatus = nil
         OmniTranslateClient.testConnection(settings: config.settings) { res in
-            isTestingActive = false
-            switch res {
-            case let .success(msg):
-                activeTestStatus = msg
-                activeTestError = false
-            case let .failure(err):
-                activeTestStatus = err.localizedDescription
-                activeTestError = true
+            DispatchQueue.main.async {
+                isTestingActive = false
+                switch res {
+                case let .success(msg):
+                    activeTestStatus = msg
+                    activeTestError = false
+                case let .failure(err):
+                    activeTestStatus = err.localizedDescription
+                    activeTestError = true
+                }
             }
         }
     }
@@ -424,7 +426,7 @@ struct ProfileEditorView: View {
                 switch res {
                 case let .success(list):
                     availableModels = list
-                    if model.isEmpty, let first = list.first { model = first }
+                    if model.isEmpty, let first = list.first { model = first.id }
                     saveProfile()
                     let visionCount = list.filter(\.inferredSupportsVision).count
                     statusMsg = "Fetched \(list.count) model(s) (\(visionCount) with Vision)."
@@ -446,14 +448,16 @@ struct ProfileEditorView: View {
             overrideProfile: currentSnapshotProfile(),
             overrideEngine: .customAIProfile
         ) { res in
-            isTesting = false
-            switch res {
-            case let .success(msg):
-                statusMsg = msg
-                statusIsErr = false
-            case let .failure(err):
-                statusMsg = err.localizedDescription
-                statusIsErr = true
+            DispatchQueue.main.async {
+                isTesting = false
+                switch res {
+                case let .success(msg):
+                    statusMsg = msg
+                    statusIsErr = false
+                case let .failure(err):
+                    statusMsg = err.localizedDescription
+                    statusIsErr = true
+                }
             }
         }
     }
