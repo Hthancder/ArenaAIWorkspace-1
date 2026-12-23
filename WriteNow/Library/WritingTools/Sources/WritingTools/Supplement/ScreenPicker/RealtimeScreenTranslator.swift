@@ -99,7 +99,7 @@ private struct LiveTranslatedItem {
     let sourceRect: CGRect
     var displayRect: CGRect
     let translatedText: String
-    let fontSize: CGFloat
+    var fontSize: CGFloat
     let bgColor: UIColor
     let fgColor: UIColor
 }
