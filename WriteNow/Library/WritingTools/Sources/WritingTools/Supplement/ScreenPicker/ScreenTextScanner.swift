@@ -23,13 +23,24 @@ struct DetectedScreenTextBlock: Identifiable {
 }
 
 enum ScreenTextScanner {
-    static func captureSnapshot(of window: UIWindow) -> UIImage? {
+    private static let floatingBubbleTag = 0x574E4255
+
+    static func captureSnapshot(of window: UIWindow, afterScreenUpdates: Bool = true) -> UIImage? {
+        var temporarilyHidden: [UIView] = []
+        for sub in window.subviews where sub.tag == floatingBubbleTag && !sub.isHidden {
+            sub.isHidden = true
+            temporarilyHidden.append(sub)
+        }
+        defer {
+            temporarilyHidden.forEach { $0.isHidden = false }
+        }
+
         let format = UIGraphicsImageRendererFormat()
-        format.scale = min(window.screen.scale, 2.0)
+        format.scale = afterScreenUpdates ? min(window.screen.scale, 2.0) : min(window.screen.scale, 1.5)
         format.opaque = false
 
         let primary = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: afterScreenUpdates)
         }
         if imageHasVisibleContent(primary) {
             return primary
@@ -133,6 +144,7 @@ enum ScreenTextScanner {
         windowBounds: CGRect,
         regionInWindow: CGRect?,
         preferredLanguages: [String],
+        tightParagraphMerge: Bool = false,
         completion: @escaping ([DetectedScreenTextBlock]) -> Void
     ) {
         guard let cgImage = image.cgImage else {
@@ -206,7 +218,7 @@ enum ScreenTextScanner {
                         sourceKind: .ocr
                     )
                 }
-                let grouped = mergeAdjacentOCRBlocks(blocks)
+                let grouped = mergeAdjacentOCRBlocks(blocks, tight: tightParagraphMerge)
                 DispatchQueue.main.async {
                     completion(grouped)
                 }
@@ -218,7 +230,7 @@ enum ScreenTextScanner {
         }
     }
 
-    private static func mergeAdjacentOCRBlocks(_ lines: [DetectedScreenTextBlock]) -> [DetectedScreenTextBlock] {
+    private static func mergeAdjacentOCRBlocks(_ lines: [DetectedScreenTextBlock], tight: Bool = false) -> [DetectedScreenTextBlock] {
         guard lines.count > 1 else { return lines }
         let sorted = lines.sorted {
             if abs($0.rectInWindow.minY - $1.rectInWindow.minY) > 10 {
@@ -236,10 +248,13 @@ enum ScreenTextScanner {
             let lineHeight = max(14, min(lastLineRect.height, next.rectInWindow.height))
             let verticalGap = next.rectInWindow.minY - lastLineRect.maxY
             let horizontalOverlap = min(currentRect.maxX, next.rectInWindow.maxX) - max(currentRect.minX, next.rectInWindow.minX)
-            let alignedLeft = abs(next.rectInWindow.minX - currentRect.minX) <= 32
-            let sameParagraph = verticalGap >= -lineHeight * 0.4
-                && verticalGap <= lineHeight * 1.15
-                && (alignedLeft || horizontalOverlap > 24)
+            let alignedLeft = abs(next.rectInWindow.minX - currentRect.minX) <= (tight ? 22 : 32)
+            let alignedCenter = abs(next.rectInWindow.midX - currentRect.midX) <= 22
+            let maxGapRatio: CGFloat = tight ? 0.68 : 1.15
+            let sameParagraph = verticalGap >= -lineHeight * 0.35
+                && verticalGap <= lineHeight * maxGapRatio
+                && (alignedLeft || (tight ? (alignedCenter && horizontalOverlap > 28) : (horizontalOverlap > 24)))
+                && (!tight || abs(next.rectInWindow.height - lastLineRect.height) <= max(8, lineHeight * 0.45))
 
             if sameParagraph {
                 currentText += "\n" + next.text

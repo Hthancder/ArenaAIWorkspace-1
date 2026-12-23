@@ -57,6 +57,7 @@ extension WritingToolsLocalizable {
             "Attach File": "Gắn tệp (PDF, TXT, Code...)",
             "OCR Text from Photo": "OCR chữ từ Ảnh",
             "Screen OCR": "OCR màn hình",
+            "Realtime Game Translate": "Dịch Realtime (Game / Màn hình)",
             "Minimal UI": "Giao diện tối giản",
             "Full UI": "Giao diện đầy đủ",
             "Expand": "Mở rộng",

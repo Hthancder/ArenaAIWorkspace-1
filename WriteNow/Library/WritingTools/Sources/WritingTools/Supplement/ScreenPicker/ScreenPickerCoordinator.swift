@@ -361,6 +361,15 @@ final class ScreenPickerCoordinator: NSObject, UIGestureRecognizerDelegate {
 
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         let sheet = UIAlertController(title: "OmniAI Screen Tools", message: nil, preferredStyle: .actionSheet)
+        if RealtimeScreenTranslator.shared.isActive {
+            sheet.addAction(UIAlertAction(title: "Stop Realtime Game Translate", style: .destructive) { _ in
+                RealtimeScreenTranslator.shared.stop()
+            })
+        } else {
+            sheet.addAction(UIAlertAction(title: "Realtime Game / Screen Translate", style: .default) { _ in
+                RealtimeScreenTranslator.shared.start(in: window)
+            })
+        }
         if InPlaceTextReplacementManager.shared.isShowingOverlay {
             sheet.addAction(UIAlertAction(title: "Revert Screen Text Overlay", style: .destructive) { _ in
                 InPlaceTextReplacementManager.shared.clearAll()

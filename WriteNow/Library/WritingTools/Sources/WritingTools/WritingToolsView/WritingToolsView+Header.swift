@@ -262,6 +262,23 @@ extension WritingToolsView {
         }
         .buttonStyle(.plain)
         .disabled(isRunning)
+        .contextMenu {
+            Button {
+                launchScreenOCRFromHeader()
+            } label: {
+                Label("Full-Screen OCR", systemImage: "text.viewfinder")
+            }
+            Button {
+                launchRealtimeGameTranslate()
+            } label: {
+                Label("Realtime Game Translate", systemImage: "play.circle.fill")
+            }
+            Button {
+                launchScreenRegionCapture()
+            } label: {
+                Label("Capture Region", systemImage: "crop")
+            }
+        }
     }
 
     func resolveUnderlyingHostWindow() -> UIWindow? {
@@ -291,6 +308,19 @@ extension WritingToolsView {
         if let hostWin {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
                 ScreenPickerCoordinator.shared.presentPicker(in: hostWin, forceFullOCR: true)
+            }
+        }
+    }
+
+    func launchRealtimeGameTranslate() {
+        let hostWin = resolveUnderlyingHostWindow()
+        if isRunning {
+            stopStreaming()
+        }
+        dismiss()
+        if let hostWin {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                RealtimeScreenTranslator.shared.start(in: hostWin)
             }
         }
     }

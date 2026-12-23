@@ -56,6 +56,7 @@ extension WritingToolsLocalizable {
             "Attach File": "附加文件",
             "OCR Text from Photo": "图片文字识别",
             "Screen OCR": "屏幕 OCR",
+            "Realtime Game Translate": "实时游戏/屏幕翻译",
 
             "Made with ♥ by OwnGoal Studio": "OmniAI",
 

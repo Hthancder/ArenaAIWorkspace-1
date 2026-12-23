@@ -31,6 +31,7 @@ final class ScreenTextOverlayViewController: UIViewController {
     private let topBar = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
     private let modeControl = UISegmentedControl(items: ["Tap", "Multi", "OCR Box"])
     private let fullOCRButton = UIButton(type: .system)
+    private let liveTranslateButton = UIButton(type: .system)
     private let askImageButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
 
@@ -122,6 +123,12 @@ final class ScreenTextOverlayViewController: UIViewController {
         fullOCRButton.tintColor = .systemCyan
         fullOCRButton.addTarget(self, action: #selector(didTapFullOCR), for: .touchUpInside)
 
+        liveTranslateButton.setImage(UIImage(systemName: "play.circle.fill"), for: .normal)
+        liveTranslateButton.setTitle(" Live", for: .normal)
+        liveTranslateButton.titleLabel?.font = .systemFont(ofSize: 11.5, weight: .bold)
+        liveTranslateButton.tintColor = .systemOrange
+        liveTranslateButton.addTarget(self, action: #selector(didTapLiveTranslate), for: .touchUpInside)
+
         askImageButton.setImage(UIImage(systemName: "photo.badge.plus"), for: .normal)
         askImageButton.tintColor = .systemGreen
         askImageButton.addTarget(self, action: #selector(didTapAskWithScreenshot), for: .touchUpInside)
@@ -130,17 +137,17 @@ final class ScreenTextOverlayViewController: UIViewController {
         closeButton.tintColor = UIColor.white.withAlphaComponent(0.85)
         closeButton.addTarget(self, action: #selector(didTapClose), for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [modeControl, fullOCRButton, askImageButton, closeButton])
+        let stack = UIStackView(arrangedSubviews: [modeControl, fullOCRButton, liveTranslateButton, askImageButton, closeButton])
         stack.axis = .horizontal
-        stack.spacing = 8
+        stack.spacing = 7
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         topBar.contentView.addSubview(stack)
 
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            topBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 10),
-            topBar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -10),
+            topBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 8),
+            topBar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -8),
             topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
 
             stack.topAnchor.constraint(equalTo: topBar.contentView.topAnchor, constant: 6),
@@ -148,7 +155,7 @@ final class ScreenTextOverlayViewController: UIViewController {
             stack.leadingAnchor.constraint(equalTo: topBar.contentView.leadingAnchor, constant: 10),
             stack.trailingAnchor.constraint(equalTo: topBar.contentView.trailingAnchor, constant: -10),
 
-            modeControl.widthAnchor.constraint(greaterThanOrEqualToConstant: 156),
+            modeControl.widthAnchor.constraint(greaterThanOrEqualToConstant: 144),
             askImageButton.widthAnchor.constraint(equalToConstant: 26),
             askImageButton.heightAnchor.constraint(equalToConstant: 26),
             closeButton.widthAnchor.constraint(equalToConstant: 28),
@@ -331,6 +338,14 @@ final class ScreenTextOverlayViewController: UIViewController {
 
     @objc private func didTapFullOCR() {
         runFullScreenOCR()
+    }
+
+    @objc private func didTapLiveTranslate() {
+        let win = sourceWindow
+        didTapClose()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+            RealtimeScreenTranslator.shared.start(in: win)
+        }
     }
 
     @objc private func didTapAskWithScreenshot() {

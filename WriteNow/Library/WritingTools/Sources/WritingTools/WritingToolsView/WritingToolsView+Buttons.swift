@@ -750,6 +750,12 @@ extension WritingToolsView {
                 } label: {
                     Label("Screen OCR".localized, systemImage: "viewfinder")
                 }
+
+                Button {
+                    launchRealtimeGameTranslate()
+                } label: {
+                    Label("Realtime Game Translate".localized, systemImage: "play.circle.fill")
+                }
             }
 
             if count > 0 {
