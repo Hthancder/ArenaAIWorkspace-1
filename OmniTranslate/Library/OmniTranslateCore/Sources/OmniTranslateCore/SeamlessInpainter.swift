@@ -23,6 +23,8 @@ enum SeamlessInpainter {
         let b: Int
     }
 
+    private static let sharedRGBSpace = CGColorSpaceCreateDeviceRGB()
+
     static func analyzeAndInpaint(
         in snapshot: UIImage,
         rectInWindow: CGRect,
@@ -83,7 +85,7 @@ enum SeamlessInpainter {
             height: sH,
             bitsPerComponent: 8,
             bytesPerRow: sW * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: sharedRGBSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return fallback }
         ctx.interpolationQuality = .medium
@@ -148,10 +150,10 @@ enum SeamlessInpainter {
             alpha: 1.0
         )
 
-        // Extract original glyph ink color (pixels sufficiently distant from background)
+        // Extract original glyph ink color (pixels sufficiently distant from background: 56^2 = 3136)
         var resolvedTextColor: UIColor?
         if matchOriginalInk && !inside.isEmpty {
-            let ink = inside.filter { colorDistance($0, domBg) > 56.0 }
+            let ink = inside.filter { colorDistanceSq($0, domBg) > 3136 }
             if Double(ink.count) >= Double(inside.count) * 0.03 {
                 let domInk = dominantColor(in: ink)
                 let rawUIColor = UIColor(
@@ -247,23 +249,33 @@ enum SeamlessInpainter {
             return (sr / 3.0, sg / 3.0, sb / 3.0)
         }
 
+        // Precompute top/bottom edge colors once per X column (avoids outH redundant lookups)
+        var topEdgeColors = [(Double, Double, Double)]()
+        var bottomEdgeColors = [(Double, Double, Double)]()
+        topEdgeColors.reserveCapacity(outW)
+        bottomEdgeColors.reserveCapacity(outW)
+        for px in 0 ..< outW {
+            let srcX = inLeft + px
+            topEdgeColors.append(smoothedEdgePixel(srcX, topEdgeY, horizontal: true))
+            bottomEdgeColors.append(smoothedEdgePixel(srcX, bottomEdgeY, horizontal: true))
+        }
+
         for py in 0 ..< outH {
             let srcY = inTop + py
             let leftP = smoothedEdgePixel(leftEdgeX, srcY, horizontal: false)
             let rightP = smoothedEdgePixel(rightEdgeX, srcY, horizontal: false)
             let vNorm = Double(py + 1) / Double(outH + 1)
+            let wTop = 1.0 / (vNorm + 0.08)
+            let wBottom = 1.0 / ((1.0 - vNorm) + 0.08)
 
             for px in 0 ..< outW {
-                let srcX = inLeft + px
-                let topP = smoothedEdgePixel(srcX, topEdgeY, horizontal: true)
-                let bottomP = smoothedEdgePixel(srcX, bottomEdgeY, horizontal: true)
+                let topP = topEdgeColors[px]
+                let bottomP = bottomEdgeColors[px]
                 let uNorm = Double(px + 1) / Double(outW + 1)
 
                 // Inverse-distance weights to all 4 outer edges
                 let wLeft = 1.0 / (uNorm + 0.08)
                 let wRight = 1.0 / ((1.0 - uNorm) + 0.08)
-                let wTop = 1.0 / (vNorm + 0.08)
-                let wBottom = 1.0 / ((1.0 - vNorm) + 0.08)
                 let wSum = wLeft + wRight + wTop + wBottom
 
                 var r = (leftP.0 * wLeft + rightP.0 * wRight + topP.0 * wTop + bottomP.0 * wBottom) / wSum
@@ -293,7 +305,7 @@ enum SeamlessInpainter {
                   bitsPerComponent: 8,
                   bitsPerPixel: 32,
                   bytesPerRow: outW * 4,
-                  space: CGColorSpaceCreateDeviceRGB(),
+                  space: sharedRGBSpace,
                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                   provider: provider,
                   decode: nil,
@@ -309,6 +321,7 @@ enum SeamlessInpainter {
     private static func dominantColor(in pixels: [RGBPixel]) -> RGBPixel {
         guard !pixels.isEmpty else { return RGBPixel(r: 18, g: 22, b: 28) }
         var buckets: [Int: (count: Int, sr: Int, sg: Int, sb: Int)] = [:]
+        buckets.reserveCapacity(min(pixels.count, 32))
         for p in pixels {
             let key = ((p.r >> 4) << 8) | ((p.g >> 4) << 4) | (p.b >> 4)
             if var cur = buckets[key] {
@@ -326,18 +339,24 @@ enum SeamlessInpainter {
         }
         let seed = RGBPixel(r: best.sr / best.count, g: best.sg / best.count, b: best.sb / best.count)
         var cr = 0, cg = 0, cb = 0, cc = 0
-        for p in pixels where colorDistance(p, seed) <= 40.0 {
+        for p in pixels where colorDistanceSq(p, seed) <= 1600 {
             cr += p.r; cg += p.g; cb += p.b; cc += 1
         }
         if cc == 0 { return seed }
         return RGBPixel(r: cr / cc, g: cg / cc, b: cb / cc)
     }
 
+    @inline(__always)
+    private static func colorDistanceSq(_ a: RGBPixel, _ b: RGBPixel) -> Int {
+        let dr = a.r - b.r
+        let dg = a.g - b.g
+        let db = a.b - b.b
+        return dr * dr + dg * dg + db * db
+    }
+
+    @inline(__always)
     private static func colorDistance(_ a: RGBPixel, _ b: RGBPixel) -> Double {
-        let dr = Double(a.r - b.r)
-        let dg = Double(a.g - b.g)
-        let db = Double(a.b - b.b)
-        return sqrt(dr * dr + dg * dg + db * db)
+        sqrt(Double(colorDistanceSq(a, b)))
     }
 
     // MARK: - OverTranslate Text Color Tuning & Contrast

@@ -3,22 +3,38 @@ import SwiftUI
 struct PrefsAppearanceView: View {
     @ObservedObject private var config = OmniTranslateConfig.shared
     @State private var showFontBrowser = false
+    @State private var previewBgIndex: Int = 0
+
+    private let previewBackgrounds: [(name: String, colors: [Color])] = [
+        ("Dark Game", [Color(red: 0.11, green: 0.18, blue: 0.28), Color(red: 0.22, green: 0.14, blue: 0.28)]),
+        ("Bright Sky", [Color(red: 0.62, green: 0.80, blue: 0.96), Color(red: 0.86, green: 0.92, blue: 0.98)]),
+        ("Boss UI", [Color(red: 0.42, green: 0.12, blue: 0.14), Color(red: 0.16, green: 0.08, blue: 0.10)]),
+    ]
 
     var body: some View {
         let s = config.settings
         Form {
             Section(header: Text("Live Overlay Preview")) {
-                ZStack {
-                    LinearGradient(
-                        colors: [Color(red: 0.14, green: 0.24, blue: 0.36), Color(red: 0.25, green: 0.18, blue: 0.32)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    .frame(height: 112)
-                    .cornerRadius(12)
+                VStack(spacing: 8) {
+                    ZStack {
+                        LinearGradient(
+                            colors: previewBackgrounds[previewBgIndex].colors,
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .frame(height: 112)
+                        .cornerRadius(12)
 
-                    previewOverlayBox(s)
-                        .padding(14)
+                        previewOverlayBox(s)
+                            .padding(14)
+                    }
+
+                    Picker("Preview Scene", selection: $previewBgIndex) {
+                        ForEach(0 ..< previewBackgrounds.count, id: \.self) { idx in
+                            Text(previewBackgrounds[idx].name).tag(idx)
+                        }
+                    }
+                    .pickerStyle(.segmented)
                 }
                 .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
             }
@@ -123,7 +139,20 @@ struct PrefsAppearanceView: View {
                 }
             }
 
-            Section(header: Text("Text Outline, Box Shape & Subtitles")) {
+            Section(header: Text("Text Outline, Box Shape & Layout")) {
+                Picker("Default Overlay Layout", selection: Binding(
+                    get: {
+                        let raw = config.settings.defaultLayoutModeRaw
+                        return (raw == "subtitle" || raw == "subtitle_dock") ? "subtitle" : "tight"
+                    },
+                    set: { newVal in
+                        config.update { $0.defaultLayoutModeRaw = newVal }
+                    }
+                )) {
+                    Text("On-Screen Floating").tag("tight")
+                    Text("Bottom Subtitle Box").tag("subtitle")
+                }
+
                 Picker("Text Outline / Stroke", selection: binding(\.strokeMode)) {
                     ForEach(OmniTranslateStrokeMode.allCases, id: \.self) { m in
                         Text(m.displayName).tag(m)
@@ -146,6 +175,8 @@ struct PrefsAppearanceView: View {
                 Stepper("Box Corner Radius: \(Int(s.overlayCornerRadius)) pt", value: binding(\.overlayCornerRadius), in: 0 ... 18, step: 1)
                 Stepper("Inner Padding: \(Int(s.boxPadding)) pt", value: binding(\.boxPadding), in: 1 ... 12, step: 1)
                 Toggle("Dual-Language in Subtitle Box", isOn: binding(\.dualLanguageSubtitle))
+                Toggle("Show Region Outlines on Screen", isOn: binding(\.showRegionGuides))
+                Toggle("Overlay Blur Effect (Higher GPU Usage)", isOn: binding(\.enableOverlayBlur))
             }
         }
         .navigationTitle("Appearance")

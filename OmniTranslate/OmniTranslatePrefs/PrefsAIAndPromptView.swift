@@ -10,14 +10,20 @@ struct PrefsAIAndPromptView: View {
         let s = config.settings
         Form {
             Section(header: Text("Core Sampling & Limits")) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Temperature")
                         Spacer()
                         Text(String(format: "%.2f", s.temperature))
+                            .font(.subheadline.monospacedDigit())
                             .foregroundColor(.secondary)
                     }
                     Slider(value: binding(\.temperature), in: 0.0 ... 2.0, step: 0.05)
+                    HStack(spacing: 8) {
+                        tempPresetButton("Exact 0.0", value: 0.0, current: s.temperature)
+                        tempPresetButton("Balanced 0.25", value: 0.25, current: s.temperature)
+                        tempPresetButton("Natural 0.55", value: 0.55, current: s.temperature)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -37,7 +43,7 @@ struct PrefsAIAndPromptView: View {
 
             Section(
                 header: Text("Reasoning / Thinking & Reproducibility"),
-                footer: Text("Thinking Effort sends reasoning_effort (or enable_thinking=false for Qwen3 when Off). Seed requests deterministic output on supported providers.")
+                footer: Text("Thinking Effort sends reasoning_effort only on compatible models/endpoints; DashScope Qwen3 receives enable_thinking=false when Off. Seed requests deterministic output on supported providers.")
             ) {
                 Toggle("Enable Thinking / Reasoning", isOn: binding(\.thinkingEnabled))
 
@@ -61,6 +67,8 @@ struct PrefsAIAndPromptView: View {
                             .multilineTextAlignment(.trailing)
                             .frame(width: 110)
                             .textFieldStyle(.roundedBorder)
+                            .onSubmit { persistTexts() }
+                            .onChange(of: seedText) { _ in persistTexts() }
                     }
                 }
             }
@@ -116,6 +124,7 @@ struct PrefsAIAndPromptView: View {
                         .font(.caption).foregroundColor(.secondary)
                     TextField("e.g. Keep RPG skill & item names in English", text: $extraHint)
                         .textFieldStyle(.roundedBorder)
+                        .onSubmit { persistTexts() }
                 }
             }
 
@@ -165,6 +174,22 @@ struct PrefsAIAndPromptView: View {
             get: { config.settings[keyPath: keyPath] },
             set: { val in config.update { $0[keyPath: keyPath] = val } }
         )
+    }
+
+    private func tempPresetButton(_ label: String, value: Double, current: Double) -> some View {
+        let isSelected = abs(current - value) < 0.03
+        return Button {
+            config.update { $0.temperature = value }
+        } label: {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundColor(isSelected ? .white : .blue)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(isSelected ? Color.blue : Color.blue.opacity(0.12))
+                .cornerRadius(8)
+        }
+        .buttonStyle(.borderless)
     }
 }
 

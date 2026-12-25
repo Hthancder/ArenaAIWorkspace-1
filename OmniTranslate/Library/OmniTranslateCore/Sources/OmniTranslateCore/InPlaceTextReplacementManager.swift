@@ -801,10 +801,10 @@ final class InPlaceTextReplacementManager: NSObject {
     }
 
     private func clampFrame(_ rect: CGRect, in bounds: CGRect) -> CGRect {
-        let validW = max(84, min(bounds.width - 16, rect.width > 12 ? rect.width : bounds.width * 0.72))
-        let validH = max(28, min(bounds.height * 0.55, rect.height > 12 ? rect.height : 68))
-        let x = max(8, min(bounds.width - validW - 8, rect.origin.x))
-        let y = max(44, min(bounds.height - validH - 44, rect.origin.y))
+        let validW = max(24, min(bounds.width - 12, rect.width > 8 ? rect.width : bounds.width * 0.72))
+        let validH = max(18, min(bounds.height * 0.65, rect.height > 8 ? rect.height : 48))
+        let x = max(6, min(bounds.width - validW - 6, rect.origin.x))
+        let y = max(8, min(bounds.height - validH - 8, rect.origin.y))
         return CGRect(x: x, y: y, width: validW, height: validH)
     }
 
@@ -1019,21 +1019,64 @@ private final class InPlaceReplacementViewController: UIViewController {
     }
 
     private func rebuildCards() {
-        cardViews.values.forEach { $0.removeFromSuperview() }
-        cardViews.removeAll()
-
         let bounds = view.bounds
-        for entry in entries {
-            let card = InPlaceCardView(entry: entry, maxBounds: bounds)
-            card.onTapToggle = { [weak self] id in
-                self?.toggleEntry(id: id)
+        let safeInsets = view.safeAreaInsets
+        let safeMinY = max(8, safeInsets.top + 6)
+        let safeMaxY = max(safeMinY + 40, bounds.height - max(8, safeInsets.bottom + 6))
+
+        let sortedEntries = entries.sorted {
+            if abs($0.frameInWindow.minY - $1.frameInWindow.minY) > 10 {
+                return $0.frameInWindow.minY < $1.frameInWindow.minY
             }
-            card.onLongPress = { [weak self] id, anchorView in
-                self?.showCardMenu(id: id, from: anchorView)
-            }
-            view.insertSubview(card, belowSubview: toolbar)
-            cardViews[entry.id] = card
+            return $0.frameInWindow.minX < $1.frameInWindow.minX
         }
+
+        var nextCardViews: [UUID: InPlaceCardView] = [:]
+        nextCardViews.reserveCapacity(sortedEntries.count)
+        var placedFrames: [CGRect] = []
+        placedFrames.reserveCapacity(sortedEntries.count)
+        let minGap: CGFloat = 3.0
+
+        for entry in sortedEntries {
+            let card: InPlaceCardView
+            if let existing = cardViews.removeValue(forKey: entry.id), existing.matchesLayoutKey(entry) {
+                existing.update(entry: entry)
+                card = existing
+            } else {
+                card = InPlaceCardView(entry: entry, maxBounds: bounds, safeInsets: safeInsets)
+                card.onTapToggle = { [weak self] id in
+                    self?.toggleEntry(id: id)
+                }
+                card.onLongPress = { [weak self] id, anchorView in
+                    self?.showCardMenu(id: id, from: anchorView)
+                }
+                view.insertSubview(card, belowSubview: toolbar)
+            }
+
+            var rect = card.preferredUnplacedFrame(maxBounds: bounds, safeInsets: safeInsets) ?? card.frame
+            var safety = 0
+            while safety < 14 {
+                safety += 1
+                let expanded = rect
+                let overlapping = placedFrames.filter { $0.insetBy(dx: -1.5, dy: -minGap * 0.5).intersects(expanded) }
+                guard !overlapping.isEmpty else { break }
+                let maxBottom = overlapping.map(\.maxY).max() ?? rect.minY
+                let nextY = maxBottom + minGap
+                if nextY + rect.height <= safeMaxY {
+                    rect.origin.y = nextY
+                } else {
+                    break
+                }
+            }
+            card.frame = rect
+            placedFrames.append(rect)
+            nextCardViews[entry.id] = card
+        }
+
+        for leftover in cardViews.values {
+            leftover.removeFromSuperview()
+        }
+        cardViews = nextCardViews
     }
 
     private func toggleEntry(id: UUID) {
@@ -1114,6 +1157,7 @@ private final class InPlaceReplacementViewController: UIViewController {
 
 private final class InPlaceCardView: UIView {
     private var entry: InPlaceReplacementEntry
+    private var baseFrame: CGRect = .zero
     private let patchImageView = UIImageView()
     private let textView = UITextView()
     private let badgeLabel = UILabel()
@@ -1121,46 +1165,72 @@ private final class InPlaceCardView: UIView {
     var onTapToggle: ((UUID) -> Void)?
     var onLongPress: ((UUID, UIView) -> Void)?
 
-    init(entry: InPlaceReplacementEntry, maxBounds: CGRect) {
+    init(entry: InPlaceReplacementEntry, maxBounds: CGRect, safeInsets: UIEdgeInsets) {
         self.entry = entry
         super.init(frame: .zero)
 
         let cfg = OmniTranslateConfig.shared.effectiveSettings()
-        let minWidth = max(entry.frameInWindow.width, 64)
-        let targetWidth = min(maxBounds.width - 16, minWidth)
-        let originX = max(8, min(maxBounds.width - targetWidth - 8, entry.frameInWindow.origin.x))
-
         let pad = CGFloat(max(1, min(12, cfg.boxPadding)))
+        let padV = max(1, pad * 0.45)
+
         textView.backgroundColor = .clear
         textView.isEditable = false
         textView.isSelectable = false
-        textView.textContainerInset = UIEdgeInsets(top: max(1, pad * 0.6), left: pad, bottom: max(1, pad * 0.6), right: pad)
+        textView.textContainerInset = UIEdgeInsets(top: padV, left: pad, bottom: padV, right: pad)
         textView.textContainer.lineFragmentPadding = 0
-        if cfg.fontSizeMode == .fixed {
-            let fixedSz = CGFloat(max(9, min(32, cfg.fixedFontSize)))
-            textView.font = cfg.fontFamily.makeUIFont(size: fixedSz, weight: cfg.overlayFontWeight.uiFontWeight, customName: cfg.customFontName)
+        textView.text = entry.replacedText
+
+        let origLines = max(1, entry.originalText.components(separatedBy: .newlines).count)
+        let safeW = max(60, maxBounds.width - max(12, safeInsets.left + safeInsets.right + 12))
+        let maxAllowedW: CGFloat
+        if origLines >= 2 {
+            maxAllowedW = min(safeW, max(entry.frameInWindow.width * 1.15, entry.frameInWindow.width + 36))
         } else {
-            textView.font = Self.pickBestFont(
+            maxAllowedW = min(safeW, max(entry.frameInWindow.width * 1.35, entry.frameInWindow.width + 56))
+        }
+
+        let font: UIFont
+        if cfg.fontSizeMode == .fixed {
+            let fixedSz = CGFloat(max(9, min(48, cfg.fixedFontSize)))
+            font = cfg.fontFamily.makeUIFont(size: fixedSz, weight: cfg.overlayFontWeight.uiFontWeight, customName: cfg.customFontName)
+        } else {
+            font = Self.pickBestFont(
                 for: entry.replacedText,
                 originalText: entry.originalText,
-                fitting: CGSize(width: targetWidth, height: entry.frameInWindow.height),
+                fitting: CGSize(width: maxAllowedW, height: entry.frameInWindow.height),
                 cfg: cfg
             )
         }
+        textView.font = font
+
+        let singleSize = textView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: 140))
+        let isTransparent = (cfg.defaultOverlayStyle == .transparentOutline)
+        let minBoxW: CGFloat = isTransparent ? 28 : max(entry.frameInWindow.width + 4, 28)
+        let targetWidth = min(maxAllowedW, max(minBoxW, ceil(singleSize.width) + 2))
 
         let measure = textView.sizeThatFits(CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude))
-        let maxHeight = max(entry.frameInWindow.height, min(maxBounds.height * 0.48, ceil(measure.height) + 4))
-        let originY = max(44, min(maxBounds.height - maxHeight - 40, entry.frameInWindow.origin.y))
+        let minBoxH: CGFloat = isTransparent ? 18 : max(entry.frameInWindow.height + 2, 18)
+        let maxHeight = max(minBoxH, min(maxBounds.height * 0.52, ceil(measure.height) + 2))
 
-        frame = CGRect(x: originX, y: originY, width: targetWidth, height: maxHeight)
+        let safeMinX = max(6, safeInsets.left + 6)
+        let safeMaxX = max(safeMinX + targetWidth, maxBounds.width - max(6, safeInsets.right + 6))
+        let safeMinY = max(8, safeInsets.top + 6)
+        let safeMaxY = max(safeMinY + maxHeight, maxBounds.height - max(8, safeInsets.bottom + 6))
 
-        layer.cornerRadius = CGFloat(max(0, min(16, cfg.overlayCornerRadius)))
-        layer.borderWidth = entry.inpaintedPatch != nil ? 0.0 : 0.5
-        clipsToBounds = true
+        let originX = max(safeMinX, min(safeMaxX - targetWidth, entry.frameInWindow.origin.x))
+        let originY = max(safeMinY, min(safeMaxY - maxHeight, entry.frameInWindow.origin.y))
+
+        let computed = CGRect(x: originX, y: originY, width: targetWidth, height: maxHeight)
+        self.baseFrame = computed
+        self.frame = computed
+
+        layer.cornerRadius = isTransparent ? 2 : CGFloat(max(0, min(16, cfg.overlayCornerRadius)))
+        clipsToBounds = !isTransparent
 
         patchImageView.frame = bounds
         patchImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         patchImageView.contentMode = .scaleToFill
+        patchImageView.alpha = CGFloat(max(0.0, min(1.0, cfg.bgOpacity)))
         addSubview(patchImageView)
 
         textView.frame = bounds
@@ -1172,6 +1242,7 @@ private final class InPlaceCardView: UIView {
         badgeLabel.textAlignment = .center
         badgeLabel.layer.cornerRadius = 3
         badgeLabel.clipsToBounds = true
+        badgeLabel.isHidden = true
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(badgeLabel)
         NSLayoutConstraint.activate([
@@ -1195,6 +1266,14 @@ private final class InPlaceCardView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func matchesLayoutKey(_ candidate: InPlaceReplacementEntry) -> Bool {
+        entry.replacedText == candidate.replacedText && entry.frameInWindow == candidate.frameInWindow
+    }
+
+    func preferredUnplacedFrame(maxBounds: CGRect, safeInsets: UIEdgeInsets) -> CGRect? {
+        baseFrame
+    }
+
     func update(entry: InPlaceReplacementEntry) {
         self.entry = entry
         if entry.showingOriginal {
@@ -1208,21 +1287,18 @@ private final class InPlaceCardView: UIView {
             badgeLabel.backgroundColor = UIColor.black.withAlphaComponent(0.65)
             badgeLabel.textColor = .white
         } else {
+            badgeLabel.isHidden = true
             if let patch = entry.inpaintedPatch {
                 patchImageView.image = patch
                 patchImageView.isHidden = false
                 backgroundColor = .clear
                 layer.borderWidth = 0
-                badgeLabel.isHidden = true
             } else {
                 patchImageView.isHidden = true
                 backgroundColor = entry.backgroundColor
-                layer.borderWidth = 0.5
+                let isTransparent = (entry.backgroundColor == .clear)
+                layer.borderWidth = isTransparent ? 0 : 0.45
                 layer.borderColor = entry.textColor.withAlphaComponent(0.14).cgColor
-                badgeLabel.isHidden = false
-                badgeLabel.text = " AI "
-                badgeLabel.backgroundColor = UIColor.systemCyan.withAlphaComponent(0.16)
-                badgeLabel.textColor = entry.textColor.withAlphaComponent(0.65)
             }
             textView.isHidden = false
             textView.text = entry.replacedText
@@ -1230,8 +1306,8 @@ private final class InPlaceCardView: UIView {
             if entry.needsStroke {
                 textView.layer.shadowColor = entry.strokeColor.cgColor
                 textView.layer.shadowOffset = .zero
-                textView.layer.shadowRadius = 2.0
-                textView.layer.shadowOpacity = 0.85
+                textView.layer.shadowRadius = entry.backgroundColor == .clear ? 2.4 : 1.6
+                textView.layer.shadowOpacity = 0.90
             } else {
                 textView.layer.shadowOpacity = 0
             }
@@ -1244,22 +1320,38 @@ private final class InPlaceCardView: UIView {
         let estLineH = size.height / CGFloat(origLines)
         let startSize = min(56.0, max(12.0, estLineH * 0.82)) * scale
         let minSize = max(9.5, min(startSize, estLineH * 0.48))
-        let maxFitHeight = max(size.height * 1.45, estLineH * 1.65)
-        let step: CGFloat = startSize > 24 ? 1.5 : 0.8
+        let maxFitHeight = max(24.0, max(size.height * 1.45, estLineH * 1.65))
+        let fitW = max(40.0, size.width - 10)
+        let nsText = text as NSString
 
-        for fontSize in stride(from: startSize, through: minSize, by: -step) {
+        func fits(_ fontSize: CGFloat) -> (ok: Bool, font: UIFont) {
             let font = cfg.fontFamily.makeUIFont(size: fontSize, weight: cfg.overlayFontWeight.uiFontWeight, customName: cfg.customFontName)
-            let rect = (text as NSString).boundingRect(
-                with: CGSize(width: max(40, size.width - 10), height: .greatestFiniteMagnitude),
+            let rect = nsText.boundingRect(
+                with: CGSize(width: fitW, height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
                 attributes: [.font: font],
                 context: nil
             )
-            if rect.height <= max(24, maxFitHeight) {
-                return font
+            return (rect.height <= maxFitHeight, font)
+        }
+
+        let highCheck = fits(startSize)
+        if highCheck.ok { return highCheck.font }
+
+        var lo = minSize
+        var hi = startSize
+        var bestFont = fits(minSize).font
+        for _ in 0 ..< 7 {
+            let mid = (lo + hi) * 0.5
+            let res = fits(mid)
+            if res.ok {
+                bestFont = res.font
+                lo = mid
+            } else {
+                hi = mid
             }
         }
-        return cfg.fontFamily.makeUIFont(size: minSize, weight: cfg.overlayFontWeight.uiFontWeight, customName: cfg.customFontName)
+        return bestFont
     }
 
     @objc private func handleTap() {

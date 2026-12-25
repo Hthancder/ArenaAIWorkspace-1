@@ -186,12 +186,15 @@ final class ScreenRegionCropViewController: UIViewController {
         liveWatchButton.isEnabled = false
         hintLabel.text = "Recognizing & translating region..."
 
+        let eff = OmniTranslateConfig.shared.effectiveSettings()
         ScreenTextScanner.recognizeText(
             in: snap,
             windowBounds: view.bounds,
             regionInWindow: selectedRect,
-            preferredLanguages: OmniTranslateConfig.shared.settings.ocrPreferredLanguages,
-            tightParagraphMerge: true
+            preferredLanguages: eff.ocrPreferredLanguages,
+            tightParagraphMerge: true,
+            ocrEngine: eff.ocrEngine,
+            sourceWindow: sourceWindow
         ) { [weak self] blocks in
             guard let self else { return }
             guard !blocks.isEmpty else {
@@ -206,17 +209,20 @@ final class ScreenRegionCropViewController: UIViewController {
             let numbered = limited.enumerated().map { idx, b in
                 "[\(idx + 1)] \(b.text.replacingOccurrences(of: "\n", with: " "))"
             }.joined(separator: "\n")
-            let targetLang = OmniTranslateConfig.shared.settings.defaultTargetLanguage
-            let sysPrompt = """
-            Translate each numbered line below into concise, natural \(targetLang).
-            CRITICAL OUTPUT FORMAT:
-            Return ONLY the translated lines using [1], [2], ... numbering on separate lines.
-            """
+            let targetLang = eff.defaultTargetLanguage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "Vietnamese"
+                : eff.defaultTargetLanguage
+            let sysPrompt = OmniTranslateClient.buildGameSystemPrompt(
+                targetLanguage: targetLang,
+                customSystemPrompt: eff.customSystemPrompt
+            )
 
             OmniTranslateClient.chatCompletion(
                 systemPrompt: sysPrompt,
                 userPrompt: numbered,
-                temperature: 0.2
+                targetLanguageForFreeFallback: targetLang,
+                temperature: 0.2,
+                settings: eff
             ) { [weak self] result in
                 DispatchQueue.main.async {
                     guard let self else { return }
@@ -225,22 +231,7 @@ final class ScreenRegionCropViewController: UIViewController {
 
                     switch result {
                     case let .success(raw):
-                        var parsed: [Int: String] = [:]
-                        var curIdx: Int?
-                        for line in raw.components(separatedBy: .newlines) {
-                            let t = line.trimmingCharacters(in: .whitespaces)
-                            guard !t.isEmpty else { continue }
-                            if t.hasPrefix("["), let close = t.firstIndex(of: "]"),
-                               let num = Int(t[t.index(after: t.startIndex) ..< close]),
-                               num >= 1, num <= limited.count
-                            {
-                                curIdx = num - 1
-                                let after = t[t.index(after: close)...].trimmingCharacters(in: .whitespaces)
-                                if !after.isEmpty { parsed[num - 1] = after }
-                            } else if let idx = curIdx {
-                                parsed[idx] = (parsed[idx].map { $0 + " " } ?? "") + t
-                            }
-                        }
+                        let parsed = OmniTranslateClient.parseNumberedLines(raw, expectedCount: limited.count)
                         let requests: [InPlaceReplacementRequest] = limited.enumerated().compactMap { idx, blk in
                             guard let tr = parsed[idx], !tr.isEmpty else { return nil }
                             return InPlaceReplacementRequest(

@@ -198,6 +198,7 @@ public struct OmniTranslateProviderProfile: Codable, Equatable, Identifiable {
     public var apiKey: String
     public var model: String
     public var visionModel: String
+    public var fallbackModels: [String]
     public var pathMode: OmniTranslatePathMode
     public var availableModels: [OmniTranslateModelInfo]
     public var organizationOrExtraHeader: String
@@ -209,6 +210,7 @@ public struct OmniTranslateProviderProfile: Codable, Equatable, Identifiable {
         apiKey: String = "",
         model: String,
         visionModel: String = "",
+        fallbackModels: [String] = [],
         pathMode: OmniTranslatePathMode = .auto,
         availableModels: [OmniTranslateModelInfo] = [],
         organizationOrExtraHeader: String = ""
@@ -219,9 +221,139 @@ public struct OmniTranslateProviderProfile: Codable, Equatable, Identifiable {
         self.apiKey = apiKey
         self.model = model
         self.visionModel = visionModel
+        self.fallbackModels = fallbackModels
         self.pathMode = pathMode
         self.availableModels = availableModels
         self.organizationOrExtraHeader = organizationOrExtraHeader
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, baseURL, apiKey, model, visionModel, fallbackModels, pathMode, availableModels, organizationOrExtraHeader
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+        name = (try? c.decode(String.self, forKey: .name)) ?? "AI Profile"
+        baseURL = (try? c.decode(String.self, forKey: .baseURL)) ?? "https://api.openai.com/v1"
+        apiKey = (try? c.decode(String.self, forKey: .apiKey)) ?? ""
+        model = (try? c.decode(String.self, forKey: .model)) ?? "gpt-4o-mini"
+        visionModel = (try? c.decode(String.self, forKey: .visionModel)) ?? ""
+        fallbackModels = (try? c.decode([String].self, forKey: .fallbackModels)) ?? []
+        pathMode = (try? c.decode(OmniTranslatePathMode.self, forKey: .pathMode)) ?? .auto
+        availableModels = (try? c.decode([OmniTranslateModelInfo].self, forKey: .availableModels)) ?? []
+        organizationOrExtraHeader = (try? c.decode(String.self, forKey: .organizationOrExtraHeader)) ?? ""
+    }
+}
+
+// MARK: - iOS Version & Runtime Capabilities Detection
+
+public enum OmniTranslateSystemCapabilities {
+    public static var osVersion: OperatingSystemVersion {
+        ProcessInfo.processInfo.operatingSystemVersion
+    }
+
+    public static var iosMajorVersion: Int {
+        osVersion.majorVersion
+    }
+
+    public static var iosMinorVersion: Int {
+        osVersion.minorVersion
+    }
+
+    public static var iosVersionString: String {
+        if osVersion.patchVersion > 0 {
+            return "iOS \(osVersion.majorVersion).\(osVersion.minorVersion).\(osVersion.patchVersion)"
+        }
+        return "iOS \(osVersion.majorVersion).\(osVersion.minorVersion)"
+    }
+
+    public static var isIOS16OrLater: Bool {
+        if #available(iOS 16.0, *) { return true }
+        return false
+    }
+
+    public static var isIOS17OrLater: Bool {
+        if #available(iOS 17.0, *) { return true }
+        return false
+    }
+
+    public static var visionRevisionLabel: String {
+        isIOS16OrLater ? "Vision Rev 3 (CJK + VN + Auto-Lang)" : "Vision Rev 2 (iOS 15 Base)"
+    }
+
+    public static var iosCompatibilityNote: String {
+        if isIOS16OrLater {
+            return "\(iosVersionString) detected · All on-device Vision Rev 3 (CJK/Vietnamese/Auto-Detect), CoreImage Metal, and Cloud OCR engines are active."
+        }
+        return "\(iosVersionString) detected · iOS 16+ Vision Rev 3 & Auto-Lang options are hidden automatically. Apple Vision on iOS 15 works best with Latin & Chinese; for Japanese/Korean/Vietnamese on iOS 15, use Game Enhancer, Cloud OCR (Google/Baidu/OCR.space), or Direct Vision AI."
+    }
+}
+
+// MARK: - OCR Engines (On-Device + Best Cloud OCR Providers)
+
+public enum OmniTranslateOCREngine: String, Codable, CaseIterable {
+    case appleAccurate = "apple_accurate"
+    case appleFast = "apple_fast"
+    case appleVisionRev3Auto = "apple_vision_rev3_auto"
+    case appleGameEnhanced = "apple_game_enhanced"
+    case appleNativePlusOCR = "apple_native_plus_ocr"
+    case googleCloudVision = "google_cloud_vision"
+    case azureVision = "azure_vision"
+    case ocrSpace = "ocr_space"
+    case baiduOCR = "baidu_ocr"
+    case youdaoOCR = "youdao_ocr"
+
+    public var isSupportedOnCurrentIOS: Bool {
+        switch self {
+        case .appleVisionRev3Auto:
+            return OmniTranslateSystemCapabilities.isIOS16OrLater
+        default:
+            return true
+        }
+    }
+
+    public static var availableForCurrentIOS: [OmniTranslateOCREngine] {
+        allCases.filter(\.isSupportedOnCurrentIOS)
+    }
+
+    public var displayName: String {
+        switch self {
+        case .appleAccurate: return "Apple Vision Accurate (On-Device)"
+        case .appleFast: return "Apple Vision Fast (On-Device Game)"
+        case .appleVisionRev3Auto: return "Apple Vision Rev 3 Auto-Lang (iOS 16+)"
+        case .appleGameEnhanced: return "Apple Vision + Game Enhancer (CoreImage)"
+        case .appleNativePlusOCR: return "Hybrid Native UI + Apple Vision"
+        case .googleCloudVision: return "Google Cloud Vision OCR (Best Cloud)"
+        case .azureVision: return "Microsoft Azure AI Vision Read OCR"
+        case .ocrSpace: return "OCR.space API (Free Key Supported)"
+        case .baiduOCR: return "Baidu OCR (Best CJK/Manhua)"
+        case .youdaoOCR: return "Youdao OCR (CJK/Game API)"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .appleAccurate: return "Vision Acc"
+        case .appleFast: return "Vision Fast"
+        case .appleVisionRev3Auto: return "Vision Auto"
+        case .appleGameEnhanced: return "Game Enhancer"
+        case .appleNativePlusOCR: return "Native+OCR"
+        case .googleCloudVision: return "Google Vision"
+        case .azureVision: return "Azure OCR"
+        case .ocrSpace: return "OCR.space"
+        case .baiduOCR: return "Baidu OCR"
+        case .youdaoOCR: return "Youdao OCR"
+        }
+    }
+
+    public var isCloudEngine: Bool {
+        switch self {
+        case .appleAccurate, .appleFast, .appleVisionRev3Auto, .appleGameEnhanced, .appleNativePlusOCR:
+            return false
+        case .googleCloudVision, .azureVision, .ocrSpace, .baiduOCR, .youdaoOCR:
+            return true
+        }
     }
 }
 
@@ -499,10 +631,12 @@ public struct OmniTranslateAppOverride: Codable, Equatable, Identifiable {
     public var profileID: UUID?
     public var modelOverride: String?
     public var visionModelOverride: String?
+    public var fallbackModelsOverride: [String]?
 
     // Language & Recognition override
     public var targetLanguage: String?
     public var recognitionMode: OmniTranslateRecognitionMode?
+    public var ocrEngine: OmniTranslateOCREngine?
 
     // Custom Prompt & Glossary for this specific App
     public var promptStyle: OmniTranslatePromptStyle?
@@ -550,6 +684,53 @@ public struct OmniTranslateAppOverride: Codable, Equatable, Identifiable {
         self.enabled = enabled
         self.glossaryEntries = glossaryEntries
     }
+
+    public var overrideCount: Int {
+        var count = 0
+        if enabled != nil { count += 1 }
+        if engineKind != nil { count += 1 }
+        if profileID != nil { count += 1 }
+        if !(modelOverride ?? "").isEmpty { count += 1 }
+        if !(visionModelOverride ?? "").isEmpty { count += 1 }
+        if !(fallbackModelsOverride ?? []).isEmpty { count += 1 }
+        if targetLanguage != nil { count += 1 }
+        if recognitionMode != nil { count += 1 }
+        if ocrEngine != nil { count += 1 }
+        if promptStyle != nil { count += 1 }
+        if !(customPromptTemplate ?? "").isEmpty { count += 1 }
+        if !(customSystemPrompt ?? "").isEmpty { count += 1 }
+        if overlayStyle != nil { count += 1 }
+        if textColorMode != nil { count += 1 }
+        if customTextColorHex != nil { count += 1 }
+        if textOpacity != nil { count += 1 }
+        if customBgColorHex != nil { count += 1 }
+        if bgOpacity != nil { count += 1 }
+        if fontFamily != nil { count += 1 }
+        if !(customFontName ?? "").isEmpty { count += 1 }
+        if fontSizeMode != nil { count += 1 }
+        if fixedFontSize != nil { count += 1 }
+        if autoFontScale != nil { count += 1 }
+        if fontWeight != nil { count += 1 }
+        if strokeMode != nil { count += 1 }
+        if strokeColorHex != nil { count += 1 }
+        if strokeWidth != nil { count += 1 }
+        if overlayCornerRadius != nil { count += 1 }
+        if boxPadding != nil { count += 1 }
+        if dualLanguageSubtitle != nil { count += 1 }
+        if instantClearOnChange != nil { count += 1 }
+        if scanIntervalSeconds != nil { count += 1 }
+        if minTextHeightPercent != nil { count += 1 }
+        if maxTextHeightPercent != nil { count += 1 }
+        if minOCRConfidence != nil { count += 1 }
+        if !(ignorePhrases ?? []).isEmpty { count += 1 }
+        if enableOverlayBlur != nil { count += 1 }
+        return count
+    }
+
+    public mutating func resetOverrides(keepGlossary: Bool = true) {
+        let savedGlossary = keepGlossary ? glossaryEntries : []
+        self = OmniTranslateAppOverride(bundleID: bundleID, appName: appName, enabled: nil, glossaryEntries: savedGlossary)
+    }
 }
 
 // MARK: - Legacy Provider Source Compat
@@ -580,12 +761,14 @@ public struct OmniTranslateSettings: Codable, Equatable {
     // Named AI Provider Profiles
     public var providerProfiles: [OmniTranslateProviderProfile]
     public var activeProfileID: UUID?
+    public var fallbackProfileID: UUID?
 
     // Legacy / Quick-access fields synced with Active Profile
     public var baseURL: String
     public var apiKey: String
     public var model: String
     public var visionModel: String
+    public var fallbackModels: [String]
     public var availableModels: [OmniTranslateModelInfo]
     public var pathMode: OmniTranslatePathMode
     public var timeoutSeconds: Int
@@ -613,6 +796,16 @@ public struct OmniTranslateSettings: Codable, Equatable {
 
     // Prompt, Language, Recognition & Global Glossary
     public var recognitionMode: OmniTranslateRecognitionMode
+    public var ocrEngine: OmniTranslateOCREngine
+    public var googleVisionAPIKey: String
+    public var azureVisionEndpoint: String
+    public var azureVisionAPIKey: String
+    public var ocrSpaceAPIKey: String
+    public var ocrSpaceEngine: Int
+    public var baiduOCRAPIKey: String
+    public var baiduOCRSecretKey: String
+    public var youdaoOCRAppKey: String
+    public var youdaoOCRAppSecret: String
     public var promptStyle: OmniTranslatePromptStyle
     public var customPromptTemplate: String
     public var customSystemPrompt: String
@@ -643,6 +836,12 @@ public struct OmniTranslateSettings: Codable, Equatable {
     public var dualLanguageSubtitle: Bool
 
     // Realtime Performance, Eviction, Detection Thresholds & Cache
+    public var defaultScanIntervalSeconds: Double
+    public var defaultLayoutModeRaw: String
+    public var ignorePureNumbers: Bool
+    public var defaultPassThroughTouches: Bool
+    public var showRegionGuides: Bool
+    public var ocrAutoDetectLanguage: Bool
     public var instantClearOnChange: Bool
     public var sceneCutClearThreshold: Double
     public var persistentCacheEnabled: Bool
@@ -664,12 +863,18 @@ public struct OmniTranslateSettings: Codable, Equatable {
     public var autoPauseOnBackground: Bool
     public var disabledBundleIDs: [String]
     public var appOverrides: [OmniTranslateAppOverride]
+    public var updatedAt: TimeInterval
 
     public var activeProfile: OmniTranslateProviderProfile? {
         if let activeProfileID, let found = providerProfiles.first(where: { $0.id == activeProfileID }) {
             return found
         }
         return providerProfiles.first
+    }
+
+    public var fallbackProfile: OmniTranslateProviderProfile? {
+        guard let fallbackProfileID, fallbackProfileID != activeProfile?.id else { return nil }
+        return providerProfiles.first(where: { $0.id == fallbackProfileID })
     }
 
     public static let defaultCustomPromptTemplate = """
@@ -685,6 +890,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
             apiKey: "",
             model: "gpt-4o-mini",
             visionModel: "gpt-4o-mini",
+            fallbackModels: [],
             pathMode: .auto,
             availableModels: []
         )
@@ -694,10 +900,12 @@ public struct OmniTranslateSettings: Codable, Equatable {
             fallbackEngine: .googleFree,
             providerProfiles: [initialProfile],
             activeProfileID: initialProfile.id,
+            fallbackProfileID: nil,
             baseURL: initialProfile.baseURL,
             apiKey: "",
             model: initialProfile.model,
             visionModel: initialProfile.visionModel,
+            fallbackModels: [],
             availableModels: [],
             pathMode: .auto,
             timeoutSeconds: 30,
@@ -719,6 +927,16 @@ public struct OmniTranslateSettings: Codable, Equatable {
             presencePenalty: 0.0,
             contextWindowLines: 3,
             recognitionMode: .appleOCR,
+            ocrEngine: .appleAccurate,
+            googleVisionAPIKey: "",
+            azureVisionEndpoint: "",
+            azureVisionAPIKey: "",
+            ocrSpaceAPIKey: "helloworld",
+            ocrSpaceEngine: 2,
+            baiduOCRAPIKey: "",
+            baiduOCRSecretKey: "",
+            youdaoOCRAppKey: "",
+            youdaoOCRAppSecret: "",
             promptStyle: .conciseGameUI,
             customPromptTemplate: defaultCustomPromptTemplate,
             customSystemPrompt: "",
@@ -745,6 +963,12 @@ public struct OmniTranslateSettings: Codable, Equatable {
             overlayCornerRadius: 6.0,
             boxPadding: 4.0,
             dualLanguageSubtitle: false,
+            defaultScanIntervalSeconds: 1.0,
+            defaultLayoutModeRaw: "tight",
+            ignorePureNumbers: true,
+            defaultPassThroughTouches: true,
+            showRegionGuides: true,
+            ocrAutoDetectLanguage: OmniTranslateSystemCapabilities.isIOS16OrLater,
             instantClearOnChange: true,
             sceneCutClearThreshold: 6.5,
             persistentCacheEnabled: true,
@@ -756,14 +980,15 @@ public struct OmniTranslateSettings: Codable, Equatable {
             enableOverlayBlur: false,
             floatingBubbleEnabled: true,
             tapBubbleAction: .realtime,
-            twoFingerLongPressEnabled: true,
-            threeFingerTapEnabled: true,
-            statusBarDoubleTapEnabled: true,
+            twoFingerLongPressEnabled: false,
+            threeFingerTapEnabled: false,
+            statusBarDoubleTapEnabled: false,
             shakeEnabled: false,
             autoPauseOnKeyboard: true,
             autoPauseOnBackground: true,
             disabledBundleIDs: [],
-            appOverrides: []
+            appOverrides: [],
+            updatedAt: 0
         )
     }
 
@@ -807,17 +1032,20 @@ public struct OmniTranslateSettings: Codable, Equatable {
                 apiKey: decodedKey,
                 model: decodedModel,
                 visionModel: decodedVision,
+                fallbackModels: [],
                 pathMode: decodedPath,
                 availableModels: decodedModels
             )
             providerProfiles = [migrated]
             activeProfileID = migrated.id
         }
+        fallbackProfileID = try? c.decode(UUID.self, forKey: .fallbackProfileID)
 
         baseURL = decodedBase
         apiKey = decodedKey
         model = decodedModel
         visionModel = decodedVision
+        fallbackModels = (try? c.decode([String].self, forKey: .fallbackModels)) ?? d.fallbackModels
         availableModels = decodedModels
         pathMode = decodedPath
         timeoutSeconds = (try? c.decode(Int.self, forKey: .timeoutSeconds)) ?? d.timeoutSeconds
@@ -842,6 +1070,16 @@ public struct OmniTranslateSettings: Codable, Equatable {
         contextWindowLines = (try? c.decode(Int.self, forKey: .contextWindowLines)) ?? d.contextWindowLines
 
         recognitionMode = (try? c.decode(OmniTranslateRecognitionMode.self, forKey: .recognitionMode)) ?? d.recognitionMode
+        ocrEngine = (try? c.decode(OmniTranslateOCREngine.self, forKey: .ocrEngine)) ?? d.ocrEngine
+        googleVisionAPIKey = (try? c.decode(String.self, forKey: .googleVisionAPIKey)) ?? d.googleVisionAPIKey
+        azureVisionEndpoint = (try? c.decode(String.self, forKey: .azureVisionEndpoint)) ?? d.azureVisionEndpoint
+        azureVisionAPIKey = (try? c.decode(String.self, forKey: .azureVisionAPIKey)) ?? d.azureVisionAPIKey
+        ocrSpaceAPIKey = (try? c.decode(String.self, forKey: .ocrSpaceAPIKey)) ?? d.ocrSpaceAPIKey
+        ocrSpaceEngine = (try? c.decode(Int.self, forKey: .ocrSpaceEngine)) ?? d.ocrSpaceEngine
+        baiduOCRAPIKey = (try? c.decode(String.self, forKey: .baiduOCRAPIKey)) ?? d.baiduOCRAPIKey
+        baiduOCRSecretKey = (try? c.decode(String.self, forKey: .baiduOCRSecretKey)) ?? d.baiduOCRSecretKey
+        youdaoOCRAppKey = (try? c.decode(String.self, forKey: .youdaoOCRAppKey)) ?? d.youdaoOCRAppKey
+        youdaoOCRAppSecret = (try? c.decode(String.self, forKey: .youdaoOCRAppSecret)) ?? d.youdaoOCRAppSecret
         promptStyle = (try? c.decode(OmniTranslatePromptStyle.self, forKey: .promptStyle)) ?? d.promptStyle
         customPromptTemplate = (try? c.decode(String.self, forKey: .customPromptTemplate)) ?? d.customPromptTemplate
         customSystemPrompt = (try? c.decode(String.self, forKey: .customSystemPrompt)) ?? d.customSystemPrompt
@@ -874,6 +1112,12 @@ public struct OmniTranslateSettings: Codable, Equatable {
         boxPadding = (try? c.decode(Double.self, forKey: .boxPadding)) ?? d.boxPadding
         dualLanguageSubtitle = (try? c.decode(Bool.self, forKey: .dualLanguageSubtitle)) ?? d.dualLanguageSubtitle
 
+        defaultScanIntervalSeconds = (try? c.decode(Double.self, forKey: .defaultScanIntervalSeconds)) ?? d.defaultScanIntervalSeconds
+        defaultLayoutModeRaw = (try? c.decode(String.self, forKey: .defaultLayoutModeRaw)) ?? d.defaultLayoutModeRaw
+        ignorePureNumbers = (try? c.decode(Bool.self, forKey: .ignorePureNumbers)) ?? d.ignorePureNumbers
+        defaultPassThroughTouches = (try? c.decode(Bool.self, forKey: .defaultPassThroughTouches)) ?? d.defaultPassThroughTouches
+        showRegionGuides = (try? c.decode(Bool.self, forKey: .showRegionGuides)) ?? d.showRegionGuides
+        ocrAutoDetectLanguage = (try? c.decode(Bool.self, forKey: .ocrAutoDetectLanguage)) ?? d.ocrAutoDetectLanguage
         instantClearOnChange = (try? c.decode(Bool.self, forKey: .instantClearOnChange)) ?? d.instantClearOnChange
         sceneCutClearThreshold = (try? c.decode(Double.self, forKey: .sceneCutClearThreshold)) ?? d.sceneCutClearThreshold
         persistentCacheEnabled = (try? c.decode(Bool.self, forKey: .persistentCacheEnabled)) ?? d.persistentCacheEnabled
@@ -894,6 +1138,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
         autoPauseOnBackground = (try? c.decode(Bool.self, forKey: .autoPauseOnBackground)) ?? d.autoPauseOnBackground
         disabledBundleIDs = (try? c.decode([String].self, forKey: .disabledBundleIDs)) ?? d.disabledBundleIDs
         appOverrides = (try? c.decode([OmniTranslateAppOverride].self, forKey: .appOverrides)) ?? d.appOverrides
+        updatedAt = (try? c.decode(TimeInterval.self, forKey: .updatedAt)) ?? d.updatedAt
     }
 
     public init(
@@ -902,10 +1147,12 @@ public struct OmniTranslateSettings: Codable, Equatable {
         fallbackEngine: OmniTranslateFallbackEngine,
         providerProfiles: [OmniTranslateProviderProfile],
         activeProfileID: UUID?,
+        fallbackProfileID: UUID?,
         baseURL: String,
         apiKey: String,
         model: String,
         visionModel: String,
+        fallbackModels: [String],
         availableModels: [OmniTranslateModelInfo],
         pathMode: OmniTranslatePathMode,
         timeoutSeconds: Int,
@@ -927,6 +1174,16 @@ public struct OmniTranslateSettings: Codable, Equatable {
         presencePenalty: Double,
         contextWindowLines: Int,
         recognitionMode: OmniTranslateRecognitionMode,
+        ocrEngine: OmniTranslateOCREngine = .appleAccurate,
+        googleVisionAPIKey: String = "",
+        azureVisionEndpoint: String = "",
+        azureVisionAPIKey: String = "",
+        ocrSpaceAPIKey: String = "helloworld",
+        ocrSpaceEngine: Int = 2,
+        baiduOCRAPIKey: String = "",
+        baiduOCRSecretKey: String = "",
+        youdaoOCRAppKey: String = "",
+        youdaoOCRAppSecret: String = "",
         promptStyle: OmniTranslatePromptStyle,
         customPromptTemplate: String,
         customSystemPrompt: String,
@@ -953,6 +1210,12 @@ public struct OmniTranslateSettings: Codable, Equatable {
         overlayCornerRadius: Double,
         boxPadding: Double,
         dualLanguageSubtitle: Bool,
+        defaultScanIntervalSeconds: Double = 1.0,
+        defaultLayoutModeRaw: String = "tight",
+        ignorePureNumbers: Bool = true,
+        defaultPassThroughTouches: Bool = true,
+        showRegionGuides: Bool = true,
+        ocrAutoDetectLanguage: Bool = OmniTranslateSystemCapabilities.isIOS16OrLater,
         instantClearOnChange: Bool,
         sceneCutClearThreshold: Double,
         persistentCacheEnabled: Bool,
@@ -971,17 +1234,20 @@ public struct OmniTranslateSettings: Codable, Equatable {
         autoPauseOnKeyboard: Bool,
         autoPauseOnBackground: Bool,
         disabledBundleIDs: [String],
-        appOverrides: [OmniTranslateAppOverride]
+        appOverrides: [OmniTranslateAppOverride],
+        updatedAt: TimeInterval = 0
     ) {
         self.enabled = enabled
         self.engineKind = engineKind
         self.fallbackEngine = fallbackEngine
         self.providerProfiles = providerProfiles
         self.activeProfileID = activeProfileID
+        self.fallbackProfileID = fallbackProfileID
         self.baseURL = baseURL
         self.apiKey = apiKey
         self.model = model
         self.visionModel = visionModel
+        self.fallbackModels = fallbackModels
         self.availableModels = availableModels
         self.pathMode = pathMode
         self.timeoutSeconds = timeoutSeconds
@@ -1003,6 +1269,16 @@ public struct OmniTranslateSettings: Codable, Equatable {
         self.presencePenalty = presencePenalty
         self.contextWindowLines = contextWindowLines
         self.recognitionMode = recognitionMode
+        self.ocrEngine = ocrEngine
+        self.googleVisionAPIKey = googleVisionAPIKey
+        self.azureVisionEndpoint = azureVisionEndpoint
+        self.azureVisionAPIKey = azureVisionAPIKey
+        self.ocrSpaceAPIKey = ocrSpaceAPIKey
+        self.ocrSpaceEngine = ocrSpaceEngine
+        self.baiduOCRAPIKey = baiduOCRAPIKey
+        self.baiduOCRSecretKey = baiduOCRSecretKey
+        self.youdaoOCRAppKey = youdaoOCRAppKey
+        self.youdaoOCRAppSecret = youdaoOCRAppSecret
         self.promptStyle = promptStyle
         self.customPromptTemplate = customPromptTemplate
         self.customSystemPrompt = customSystemPrompt
@@ -1029,6 +1305,12 @@ public struct OmniTranslateSettings: Codable, Equatable {
         self.overlayCornerRadius = overlayCornerRadius
         self.boxPadding = boxPadding
         self.dualLanguageSubtitle = dualLanguageSubtitle
+        self.defaultScanIntervalSeconds = defaultScanIntervalSeconds
+        self.defaultLayoutModeRaw = defaultLayoutModeRaw
+        self.ignorePureNumbers = ignorePureNumbers
+        self.defaultPassThroughTouches = defaultPassThroughTouches
+        self.showRegionGuides = showRegionGuides
+        self.ocrAutoDetectLanguage = ocrAutoDetectLanguage
         self.instantClearOnChange = instantClearOnChange
         self.sceneCutClearThreshold = sceneCutClearThreshold
         self.persistentCacheEnabled = persistentCacheEnabled
@@ -1048,31 +1330,38 @@ public struct OmniTranslateSettings: Codable, Equatable {
         self.autoPauseOnBackground = autoPauseOnBackground
         self.disabledBundleIDs = disabledBundleIDs
         self.appOverrides = appOverrides
+        self.updatedAt = updatedAt
     }
 
     private enum CodingKeys: String, CodingKey {
         case enabled, engineKind, fallbackEngine
         case legacyProviderSource = "providerSource"
-        case providerProfiles, activeProfileID
-        case baseURL, apiKey, model, visionModel, availableModels, pathMode, timeoutSeconds
+        case providerProfiles, activeProfileID, fallbackProfileID
+        case baseURL, apiKey, model, visionModel, fallbackModels, availableModels, pathMode, timeoutSeconds
         case deeplAPIKey, deeplCustomURL, yandexAPIKey, youdaoAppKey, youdaoAppSecret, tencentAPIKey
         case temperature, topP, maxTokens, useSeed, seedValue
         case thinkingEnabled, thinkingEffort, stripThinkingTags
         case frequencyPenalty, presencePenalty, contextWindowLines
-        case recognitionMode, promptStyle, customPromptTemplate, customSystemPrompt
+        case recognitionMode, ocrEngine
+        case googleVisionAPIKey, azureVisionEndpoint, azureVisionAPIKey
+        case ocrSpaceAPIKey, ocrSpaceEngine, baiduOCRAPIKey, baiduOCRSecretKey
+        case youdaoOCRAppKey, youdaoOCRAppSecret
+        case promptStyle, customPromptTemplate, customSystemPrompt
         case defaultTargetLanguage, ocrPreferredLanguages, ignorePhrases, globalGlossary
         case defaultOverlayStyle, matchOriginalInkColor
         case textColorMode, customTextColorHex, textOpacity
         case customBgColorHex, bgOpacity
         case fontFamily, customFontName, fontSizeMode, fixedFontSize, autoFontScale, overlayFontWeight
         case strokeMode, strokeColorHex, strokeWidth, overlayCornerRadius, boxPadding, dualLanguageSubtitle
+        case defaultScanIntervalSeconds, defaultLayoutModeRaw, ignorePureNumbers
+        case defaultPassThroughTouches, showRegionGuides, ocrAutoDetectLanguage
         case instantClearOnChange, sceneCutClearThreshold
         case persistentCacheEnabled, typewriterDebounceEnabled, madThreshold
         case minTextHeightPercent, maxTextHeightPercent, minOCRConfidence, enableOverlayBlur
         case floatingBubbleEnabled, tapBubbleAction
         case twoFingerLongPressEnabled, threeFingerTapEnabled, statusBarDoubleTapEnabled
         case shakeEnabled, autoPauseOnKeyboard, autoPauseOnBackground
-        case disabledBundleIDs, appOverrides
+        case disabledBundleIDs, appOverrides, updatedAt
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1082,10 +1371,12 @@ public struct OmniTranslateSettings: Codable, Equatable {
         try c.encode(fallbackEngine, forKey: .fallbackEngine)
         try c.encode(providerProfiles, forKey: .providerProfiles)
         try c.encodeIfPresent(activeProfileID, forKey: .activeProfileID)
+        try c.encodeIfPresent(fallbackProfileID, forKey: .fallbackProfileID)
         try c.encode(baseURL, forKey: .baseURL)
         try c.encode(apiKey, forKey: .apiKey)
         try c.encode(model, forKey: .model)
         try c.encode(visionModel, forKey: .visionModel)
+        try c.encode(fallbackModels, forKey: .fallbackModels)
         try c.encode(availableModels, forKey: .availableModels)
         try c.encode(pathMode, forKey: .pathMode)
         try c.encode(timeoutSeconds, forKey: .timeoutSeconds)
@@ -1107,6 +1398,16 @@ public struct OmniTranslateSettings: Codable, Equatable {
         try c.encode(presencePenalty, forKey: .presencePenalty)
         try c.encode(contextWindowLines, forKey: .contextWindowLines)
         try c.encode(recognitionMode, forKey: .recognitionMode)
+        try c.encode(ocrEngine, forKey: .ocrEngine)
+        try c.encode(googleVisionAPIKey, forKey: .googleVisionAPIKey)
+        try c.encode(azureVisionEndpoint, forKey: .azureVisionEndpoint)
+        try c.encode(azureVisionAPIKey, forKey: .azureVisionAPIKey)
+        try c.encode(ocrSpaceAPIKey, forKey: .ocrSpaceAPIKey)
+        try c.encode(ocrSpaceEngine, forKey: .ocrSpaceEngine)
+        try c.encode(baiduOCRAPIKey, forKey: .baiduOCRAPIKey)
+        try c.encode(baiduOCRSecretKey, forKey: .baiduOCRSecretKey)
+        try c.encode(youdaoOCRAppKey, forKey: .youdaoOCRAppKey)
+        try c.encode(youdaoOCRAppSecret, forKey: .youdaoOCRAppSecret)
         try c.encode(promptStyle, forKey: .promptStyle)
         try c.encode(customPromptTemplate, forKey: .customPromptTemplate)
         try c.encode(customSystemPrompt, forKey: .customSystemPrompt)
@@ -1133,6 +1434,12 @@ public struct OmniTranslateSettings: Codable, Equatable {
         try c.encode(overlayCornerRadius, forKey: .overlayCornerRadius)
         try c.encode(boxPadding, forKey: .boxPadding)
         try c.encode(dualLanguageSubtitle, forKey: .dualLanguageSubtitle)
+        try c.encode(defaultScanIntervalSeconds, forKey: .defaultScanIntervalSeconds)
+        try c.encode(defaultLayoutModeRaw, forKey: .defaultLayoutModeRaw)
+        try c.encode(ignorePureNumbers, forKey: .ignorePureNumbers)
+        try c.encode(defaultPassThroughTouches, forKey: .defaultPassThroughTouches)
+        try c.encode(showRegionGuides, forKey: .showRegionGuides)
+        try c.encode(ocrAutoDetectLanguage, forKey: .ocrAutoDetectLanguage)
         try c.encode(instantClearOnChange, forKey: .instantClearOnChange)
         try c.encode(sceneCutClearThreshold, forKey: .sceneCutClearThreshold)
         try c.encode(persistentCacheEnabled, forKey: .persistentCacheEnabled)
@@ -1152,6 +1459,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
         try c.encode(autoPauseOnBackground, forKey: .autoPauseOnBackground)
         try c.encode(disabledBundleIDs, forKey: .disabledBundleIDs)
         try c.encode(appOverrides, forKey: .appOverrides)
+        try c.encode(updatedAt, forKey: .updatedAt)
     }
 
     // MARK: - Resolve Effective Settings for a Specific App
@@ -1163,6 +1471,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
             resolved.apiKey = active.apiKey
             resolved.model = active.model
             resolved.visionModel = active.visionModel
+            resolved.fallbackModels = active.fallbackModels
             resolved.pathMode = active.pathMode
             resolved.availableModels = active.availableModels
         }
@@ -1177,13 +1486,16 @@ public struct OmniTranslateSettings: Codable, Equatable {
             resolved.apiKey = prof.apiKey
             resolved.model = prof.model
             resolved.visionModel = prof.visionModel
+            resolved.fallbackModels = prof.fallbackModels
             resolved.pathMode = prof.pathMode
             resolved.availableModels = prof.availableModels
         }
         if let v = ov.modelOverride, !v.isEmpty { resolved.model = v }
         if let v = ov.visionModelOverride, !v.isEmpty { resolved.visionModel = v }
+        if let v = ov.fallbackModelsOverride { resolved.fallbackModels = v }
         if let v = ov.targetLanguage, !v.isEmpty { resolved.defaultTargetLanguage = v }
         if let v = ov.recognitionMode { resolved.recognitionMode = v }
+        if let v = ov.ocrEngine { resolved.ocrEngine = v }
         if let v = ov.promptStyle { resolved.promptStyle = v }
         if let v = ov.customPromptTemplate, !v.isEmpty { resolved.customPromptTemplate = v }
         if let v = ov.customSystemPrompt, !v.isEmpty { resolved.customSystemPrompt = v }
@@ -1211,6 +1523,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
         if let v = ov.overlayCornerRadius { resolved.overlayCornerRadius = v }
         if let v = ov.boxPadding { resolved.boxPadding = v }
         if let v = ov.dualLanguageSubtitle { resolved.dualLanguageSubtitle = v }
+        if let v = ov.scanIntervalSeconds { resolved.defaultScanIntervalSeconds = v }
         if let v = ov.instantClearOnChange { resolved.instantClearOnChange = v }
         if let v = ov.minTextHeightPercent { resolved.minTextHeightPercent = v }
         if let v = ov.maxTextHeightPercent { resolved.maxTextHeightPercent = v }
@@ -1223,7 +1536,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
     }
 }
 
-// MARK: - Config Singleton & Darwin Notification Sync
+// MARK: - Config Singleton & Cross-Process Sync
 
 public final class OmniTranslateConfig: ObservableObject {
     public static let shared = OmniTranslateConfig()
@@ -1232,14 +1545,40 @@ public final class OmniTranslateConfig: ObservableObject {
     private static let settingsKey = "OmniTranslateSettingsV2"
     private static let legacySettingsKeyV1 = "OmniTranslateSettingsV1"
     private static let cacheEpochKey = "OmniTranslateCacheClearEpoch"
+    private static let localPendingKey = "OmniTranslateLocalPendingSettingsV2"
+    private static let sharedJSONPath = "/var/mobile/Library/Preferences/wiki.qaq.omnitranslate.json"
     public static let darwinSettingsChangedName = "wiki.qaq.omnitranslate.settings.changed"
     public static let settingsDidUpdateNotification = Notification.Name("OmniTranslateSettingsDidUpdate")
 
     @Published public private(set) var settings: OmniTranslateSettings
+    @Published public private(set) var lastSaveSyncedGlobally: Bool = true
+
+    private let stateLock = NSLock()
+    private var cachedEffective: (bundleID: String, updatedAt: TimeInterval, resolved: OmniTranslateSettings)?
+    private var cachedEpoch: Int
+
+    private static var isPreferencesProcess: Bool {
+        Bundle.main.bundleIdentifier == "com.apple.Preferences"
+    }
 
     private init() {
+        Self.sanitizeSandboxedSuiteContainerIfNeeded()
         settings = Self.loadFromStore()
+        cachedEpoch = Self.readGlobalCacheEpoch()
         registerDarwinObserver()
+    }
+
+    /// Prevent sandboxed app containers from shadowing global Preferences with a stale local plist copy.
+    private static func sanitizeSandboxedSuiteContainerIfNeeded() {
+        guard !isPreferencesProcess else { return }
+        if let suite = UserDefaults(suiteName: suiteName) {
+            if suite.data(forKey: settingsKey) != nil || suite.data(forKey: legacySettingsKeyV1) != nil {
+                suite.removeObject(forKey: settingsKey)
+                suite.removeObject(forKey: legacySettingsKeyV1)
+                suite.removeObject(forKey: cacheEpochKey)
+                suite.synchronize()
+            }
+        }
     }
 
     public var isEnabledForCurrentApp: Bool {
@@ -1269,7 +1608,24 @@ public final class OmniTranslateConfig: ObservableObject {
     }
 
     public func effectiveSettings(for bundleID: String = Bundle.main.bundleIdentifier ?? "") -> OmniTranslateSettings {
-        settings.resolvedForApp(bundleID: bundleID)
+        stateLock.lock()
+        let currentSettings = settings
+        if let cached = cachedEffective,
+           cached.bundleID == bundleID,
+           cached.updatedAt == currentSettings.updatedAt
+        {
+            stateLock.unlock()
+            return cached.resolved
+        }
+        stateLock.unlock()
+
+        let resolved = currentSettings.resolvedForApp(bundleID: bundleID)
+        stateLock.lock()
+        if settings.updatedAt == currentSettings.updatedAt {
+            cachedEffective = (bundleID, currentSettings.updatedAt, resolved)
+        }
+        stateLock.unlock()
+        return resolved
     }
 
     public func updateCurrentAppOverride(_ mutate: (inout OmniTranslateAppOverride) -> Void) {
@@ -1289,16 +1645,56 @@ public final class OmniTranslateConfig: ObservableObject {
         }
     }
 
+    public func resetCurrentAppOverrides(keepGlossary: Bool = true) {
+        let bid = Bundle.main.bundleIdentifier ?? ""
+        guard !bid.isEmpty else { return }
+        update { s in
+            guard let idx = s.appOverrides.firstIndex(where: { $0.bundleID.caseInsensitiveCompare(bid) == .orderedSame }) else { return }
+            s.appOverrides[idx].resetOverrides(keepGlossary: keepGlossary)
+            if s.appOverrides[idx].overrideCount == 0 && s.appOverrides[idx].glossaryEntries.isEmpty {
+                s.appOverrides.remove(at: idx)
+            }
+        }
+    }
+
+    public func resetAllToDefaults(keepProfiles: Bool = true) {
+        update { s in
+            let savedProfiles = s.providerProfiles
+            let savedActiveID = s.activeProfileID
+            let savedFallbackID = s.fallbackProfileID
+            var fresh = OmniTranslateSettings.default
+            if keepProfiles && !savedProfiles.isEmpty {
+                fresh.providerProfiles = savedProfiles
+                fresh.activeProfileID = savedActiveID ?? savedProfiles.first?.id
+                fresh.fallbackProfileID = savedFallbackID
+            }
+            s = fresh
+        }
+    }
+
+    private static func readGlobalCacheEpoch() -> Int {
+        CFPreferencesSynchronize(suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        CFPreferencesAppSynchronize(suiteName as CFString)
+        let v1 = (CFPreferencesCopyValue(cacheEpochKey as CFString, suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? NSNumber)?.intValue
+        let v2 = (CFPreferencesCopyAppValue(cacheEpochKey as CFString, suiteName as CFString) as? NSNumber)?.intValue
+        return max(v1 ?? 0, v2 ?? 0)
+    }
+
     public var cacheClearEpoch: Int {
-        CFPreferencesAppSynchronize(Self.suiteName as CFString)
-        return (CFPreferencesCopyAppValue(Self.cacheEpochKey as CFString, Self.suiteName as CFString) as? NSNumber)?.intValue ?? 0
+        stateLock.lock()
+        let val = cachedEpoch
+        stateLock.unlock()
+        return val
     }
 
     public func bumpCacheClearEpoch() {
-        let next = cacheClearEpoch + 1
-        CFPreferencesSetAppValue(Self.cacheEpochKey as CFString, next as NSNumber, Self.suiteName as CFString)
-        CFPreferencesAppSynchronize(Self.suiteName as CFString)
-        if let suite = UserDefaults(suiteName: Self.suiteName) {
+        let next = Self.readGlobalCacheEpoch() + 1
+        stateLock.lock()
+        cachedEpoch = next
+        stateLock.unlock()
+        CFPreferencesSetValue(Self.cacheEpochKey as CFString, next as NSNumber, Self.suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        CFPreferencesSynchronize(Self.suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        if Self.isPreferencesProcess, let suite = UserDefaults(suiteName: Self.suiteName) {
             suite.set(next, forKey: Self.cacheEpochKey)
             suite.synchronize()
         }
@@ -1311,72 +1707,232 @@ public final class OmniTranslateConfig: ObservableObject {
     }
 
     public func update(_ transform: (inout OmniTranslateSettings) -> Void) {
-        var next = settings
-        transform(&next)
-        // Keep active profile synced with top-level baseURL/apiKey/model/visionModel
-        if let pid = next.activeProfileID, let idx = next.providerProfiles.firstIndex(where: { $0.id == pid }) {
-            next.baseURL = next.providerProfiles[idx].baseURL
-            next.apiKey = next.providerProfiles[idx].apiKey
-            next.model = next.providerProfiles[idx].model
-            next.visionModel = next.providerProfiles[idx].visionModel
-            next.pathMode = next.providerProfiles[idx].pathMode
-            next.availableModels = next.providerProfiles[idx].availableModels
+        let applyUpdate: () -> OmniTranslateSettings = {
+            self.stateLock.lock()
+            var next = self.settings
+            transform(&next)
+            next.updatedAt = Date().timeIntervalSince1970
+            // Keep active profile synced with top-level baseURL/apiKey/model/visionModel/fallbackModels
+            if let pid = next.activeProfileID, let idx = next.providerProfiles.firstIndex(where: { $0.id == pid }) {
+                next.baseURL = next.providerProfiles[idx].baseURL
+                next.apiKey = next.providerProfiles[idx].apiKey
+                next.model = next.providerProfiles[idx].model
+                next.visionModel = next.providerProfiles[idx].visionModel
+                next.fallbackModels = next.providerProfiles[idx].fallbackModels
+                next.pathMode = next.providerProfiles[idx].pathMode
+                next.availableModels = next.providerProfiles[idx].availableModels
+            }
+            self.settings = next
+            self.cachedEffective = nil
+            self.stateLock.unlock()
+            return next
         }
-        settings = next
-        saveToStore(next)
+
+        let committed: OmniTranslateSettings
+        if Thread.isMainThread {
+            committed = applyUpdate()
+        } else {
+            var temp: OmniTranslateSettings!
+            DispatchQueue.main.sync {
+                temp = applyUpdate()
+            }
+            committed = temp
+        }
+
+        let synced = saveToStore(committed)
+        if Thread.isMainThread {
+            lastSaveSyncedGlobally = synced
+            NotificationCenter.default.post(name: Self.settingsDidUpdateNotification, object: nil)
+        } else {
+            DispatchQueue.main.async {
+                self.lastSaveSyncedGlobally = synced
+                NotificationCenter.default.post(name: Self.settingsDidUpdateNotification, object: nil)
+            }
+        }
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(),
             CFNotificationName(Self.darwinSettingsChangedName as CFString),
             nil, nil, true
         )
-        NotificationCenter.default.post(name: Self.settingsDidUpdateNotification, object: nil)
     }
 
     public func reload() {
         let loaded = Self.loadFromStore()
-        if loaded != settings {
+        let latestEpoch = Self.readGlobalCacheEpoch()
+        stateLock.lock()
+        let settingsChanged = loaded != settings
+        let epochChanged = latestEpoch != cachedEpoch
+        cachedEpoch = latestEpoch
+        if settingsChanged {
+            cachedEffective = nil
+        }
+        stateLock.unlock()
+
+        if settingsChanged || epochChanged {
             DispatchQueue.main.async {
-                self.settings = loaded
+                self.stateLock.lock()
+                if loaded != self.settings && loaded.updatedAt >= self.settings.updatedAt {
+                    self.settings = loaded
+                    self.cachedEffective = nil
+                }
+                self.stateLock.unlock()
                 NotificationCenter.default.post(name: Self.settingsDidUpdateNotification, object: nil)
             }
         }
     }
 
-    private static func loadFromStore() -> OmniTranslateSettings {
+    private static func readGlobalStore() -> OmniTranslateSettings? {
+        CFPreferencesSynchronize(suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
         CFPreferencesAppSynchronize(suiteName as CFString)
-        if let data = CFPreferencesCopyAppValue(settingsKey as CFString, suiteName as CFString) as? Data,
+
+        var candidates: [OmniTranslateSettings] = []
+
+        if let data = CFPreferencesCopyValue(settingsKey as CFString, suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? Data,
            let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: data)
         {
-            return decoded
+            candidates.append(decoded)
         }
+        if let dataApp = CFPreferencesCopyAppValue(settingsKey as CFString, suiteName as CFString) as? Data,
+           let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: dataApp)
+        {
+            candidates.append(decoded)
+        }
+        if let jsonData = try? Data(contentsOf: URL(fileURLWithPath: sharedJSONPath)),
+           let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: jsonData)
+        {
+            candidates.append(decoded)
+        }
+        if isPreferencesProcess, let suite = UserDefaults(suiteName: suiteName),
+           let data = suite.data(forKey: settingsKey),
+           let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: data)
+        {
+            candidates.append(decoded)
+        }
+
+        if let newest = candidates.max(by: { $0.updatedAt < $1.updatedAt }) {
+            return newest
+        }
+
         if let dataV1 = CFPreferencesCopyAppValue(legacySettingsKeyV1 as CFString, suiteName as CFString) as? Data,
            let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: dataV1)
         {
             return decoded
         }
-        if let suite = UserDefaults(suiteName: suiteName) {
-            if let data = suite.data(forKey: settingsKey),
-               let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: data)
-            {
-                return decoded
-            }
-            if let dataV1 = suite.data(forKey: legacySettingsKeyV1),
-               let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: dataV1)
-            {
-                return decoded
-            }
-        }
-        return .default
+        return nil
     }
 
-    private func saveToStore(_ value: OmniTranslateSettings) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
-        CFPreferencesSetAppValue(Self.settingsKey as CFString, data as CFData, Self.suiteName as CFString)
-        CFPreferencesAppSynchronize(Self.suiteName as CFString)
-        if let suite = UserDefaults(suiteName: Self.suiteName) {
-            suite.set(data, forKey: Self.settingsKey)
-            suite.synchronize()
+    private static func loadFromStore() -> OmniTranslateSettings {
+        let global = readGlobalStore()
+        if !isPreferencesProcess,
+           let localData = UserDefaults.standard.data(forKey: localPendingKey),
+           let local = try? JSONDecoder().decode(OmniTranslateSettings.self, from: localData)
+        {
+            if let global {
+                if global.updatedAt >= local.updatedAt {
+                    // Settings app updated more recently; adopt global and clear local fallback.
+                    UserDefaults.standard.removeObject(forKey: localPendingKey)
+                    return global
+                }
+                return local
+            }
+            return local
         }
+        return global ?? .default
+    }
+
+    @discardableResult
+    private func saveToStore(_ value: OmniTranslateSettings) -> Bool {
+        guard let data = try? JSONEncoder().encode(value) else { return false }
+
+        CFPreferencesSetValue(Self.settingsKey as CFString, data as CFData, Self.suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        let cfSyncOK = CFPreferencesSynchronize(Self.suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+
+        var jsonWriteOK = false
+        let jsonURL = URL(fileURLWithPath: Self.sharedJSONPath)
+        if let _ = try? data.write(to: jsonURL, options: [.atomic]) {
+            let _ = try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: Self.sharedJSONPath)
+            jsonWriteOK = true
+        }
+
+        if Self.isPreferencesProcess {
+            if let suite = UserDefaults(suiteName: Self.suiteName) {
+                suite.set(data, forKey: Self.settingsKey)
+                suite.synchronize()
+            }
+            UserDefaults.standard.removeObject(forKey: Self.localPendingKey)
+            return true
+        }
+
+        // Verify whether CFPreferences persisted globally across sandbox boundary
+        var verifiedGlobal = jsonWriteOK
+        if cfSyncOK,
+           let readBack = CFPreferencesCopyValue(Self.settingsKey as CFString, Self.suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? Data,
+           let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: readBack),
+           abs(decoded.updatedAt - value.updatedAt) < 0.001
+        {
+            verifiedGlobal = true
+        }
+
+        if verifiedGlobal {
+            UserDefaults.standard.removeObject(forKey: Self.localPendingKey)
+            return true
+        } else {
+            // App sandbox blocked writing global prefs: persist locally so changes immediately apply in this app
+            UserDefaults.standard.set(data, forKey: Self.localPendingKey)
+            return false
+        }
+    }
+
+    public static func popularModelSuggestions(for baseURL: String) -> [OmniTranslateModelInfo] {
+        let lower = baseURL.lowercased()
+        if lower.contains("generativelanguage.googleapis.com") || lower.contains("gemini") {
+            return [
+                OmniTranslateModelInfo(id: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", contextWindow: 1_048_576, supportsVision: true, supportsReasoning: true),
+                OmniTranslateModelInfo(id: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro", contextWindow: 1_048_576, supportsVision: true, supportsReasoning: true),
+                OmniTranslateModelInfo(id: "gemini-2.0-flash", displayName: "Gemini 2.0 Flash", contextWindow: 1_048_576, supportsVision: true, supportsReasoning: false),
+                OmniTranslateModelInfo(id: "gemini-2.0-flash-lite", displayName: "Gemini 2.0 Flash Lite", contextWindow: 1_048_576, supportsVision: true, supportsReasoning: false),
+            ]
+        }
+        if lower.contains("deepseek.com") {
+            return [
+                OmniTranslateModelInfo(id: "deepseek-chat", displayName: "DeepSeek Chat (V3)", contextWindow: 64_000, supportsVision: false, supportsReasoning: false),
+                OmniTranslateModelInfo(id: "deepseek-reasoner", displayName: "DeepSeek Reasoner (R1)", contextWindow: 64_000, supportsVision: false, supportsReasoning: true),
+            ]
+        }
+        if lower.contains("anthropic.com") {
+            return [
+                OmniTranslateModelInfo(id: "claude-sonnet-4-20250514", displayName: "Claude Sonnet 4", contextWindow: 200_000, supportsVision: true, supportsReasoning: true),
+                OmniTranslateModelInfo(id: "claude-3-5-haiku-20241022", displayName: "Claude 3.5 Haiku", contextWindow: 200_000, supportsVision: true, supportsReasoning: false),
+            ]
+        }
+        if lower.contains("groq.com") {
+            return [
+                OmniTranslateModelInfo(id: "llama-3.3-70b-versatile", displayName: "Llama 3.3 70B", contextWindow: 128_000, supportsVision: false),
+                OmniTranslateModelInfo(id: "llama-3.1-8b-instant", displayName: "Llama 3.1 8B Instant", contextWindow: 128_000, supportsVision: false),
+                OmniTranslateModelInfo(id: "meta-llama/llama-4-scout-17b-16e-instruct", displayName: "Llama 4 Scout 17B", contextWindow: 128_000, supportsVision: true),
+            ]
+        }
+        if lower.contains("openrouter.ai") {
+            return [
+                OmniTranslateModelInfo(id: "google/gemini-2.0-flash-001", displayName: "Gemini 2.0 Flash", contextWindow: 1_048_576, supportsVision: true),
+                OmniTranslateModelInfo(id: "openai/gpt-4o-mini", displayName: "GPT-4o Mini", contextWindow: 128_000, supportsVision: true),
+                OmniTranslateModelInfo(id: "deepseek/deepseek-chat-v3-0324", displayName: "DeepSeek V3", contextWindow: 64_000, supportsVision: false),
+                OmniTranslateModelInfo(id: "anthropic/claude-3.5-haiku", displayName: "Claude 3.5 Haiku", contextWindow: 200_000, supportsVision: true),
+            ]
+        }
+        if lower.contains("x.ai") {
+            return [
+                OmniTranslateModelInfo(id: "grok-3-mini-fast", displayName: "Grok 3 Mini Fast", contextWindow: 128_000, supportsVision: false),
+                OmniTranslateModelInfo(id: "grok-2-vision-1212", displayName: "Grok 2 Vision", contextWindow: 32_000, supportsVision: true),
+            ]
+        }
+        return [
+            OmniTranslateModelInfo(id: "gpt-4o-mini", displayName: "GPT-4o Mini (Fast)", contextWindow: 128_000, supportsVision: true, supportsReasoning: false),
+            OmniTranslateModelInfo(id: "gpt-4.1-mini", displayName: "GPT-4.1 Mini", contextWindow: 1_047_576, supportsVision: true, supportsReasoning: false),
+            OmniTranslateModelInfo(id: "gpt-4o", displayName: "GPT-4o", contextWindow: 128_000, supportsVision: true, supportsReasoning: false),
+            OmniTranslateModelInfo(id: "gpt-4.1-nano", displayName: "GPT-4.1 Nano", contextWindow: 1_047_576, supportsVision: true, supportsReasoning: false),
+            OmniTranslateModelInfo(id: "o4-mini", displayName: "o4-mini", contextWindow: 200_000, supportsVision: true, supportsReasoning: true),
+        ]
     }
 
     private func registerDarwinObserver() {

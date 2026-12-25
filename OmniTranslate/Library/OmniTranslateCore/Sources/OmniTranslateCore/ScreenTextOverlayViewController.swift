@@ -127,7 +127,7 @@ final class ScreenTextOverlayViewController: UIViewController {
         liveTranslateButton.tintColor = .systemOrange
         liveTranslateButton.addTarget(self, action: #selector(didTapLiveTranslate), for: .touchUpInside)
 
-        askImageButton.setImage(UIImage(systemName: "photo.badge.plus"), for: .normal)
+        askImageButton.setImage(UIImage(systemName: "photo.on.rectangle.angled"), for: .normal)
         askImageButton.tintColor = .systemGreen
         askImageButton.addTarget(self, action: #selector(didTapAskWithScreenshot), for: .touchUpInside)
 
@@ -177,41 +177,71 @@ final class ScreenTextOverlayViewController: UIViewController {
         ocrSpinner.color = .systemCyan
         ocrSpinner.hidesWhenStopped = true
 
-        selectAllMultiButton.setTitle("All", for: .normal)
-        selectAllMultiButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
-        selectAllMultiButton.backgroundColor = UIColor.white.withAlphaComponent(0.14)
-        selectAllMultiButton.setTitleColor(.white, for: .normal)
-        selectAllMultiButton.layer.cornerRadius = 10
-        selectAllMultiButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 9, bottom: 6, right: 9)
+        let configurePill: (UIButton, String, UIImage?, UIColor, UIColor, CGFloat, NSDirectionalEdgeInsets) -> Void = {
+            btn, title, image, bgColor, fgColor, fontSize, insets in
+            var cfg = UIButton.Configuration.filled()
+            cfg.title = title
+            cfg.image = image
+            cfg.imagePadding = image == nil ? 0 : 4
+            cfg.baseBackgroundColor = bgColor
+            cfg.baseForegroundColor = fgColor
+            cfg.contentInsets = insets
+            cfg.background.cornerRadius = 10
+            let weight: UIFont.Weight = (bgColor == UIColor.white.withAlphaComponent(0.14) || bgColor == UIColor.white.withAlphaComponent(0.18)) ? .semibold : .bold
+            cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = UIFont.systemFont(ofSize: fontSize, weight: weight)
+                out.foregroundColor = fgColor
+                return out
+            }
+            btn.configuration = cfg
+        }
+
+        configurePill(
+            selectAllMultiButton,
+            "All",
+            nil,
+            UIColor.white.withAlphaComponent(0.14),
+            .white,
+            12,
+            NSDirectionalEdgeInsets(top: 6, leading: 9, bottom: 6, trailing: 9)
+        )
         selectAllMultiButton.isHidden = true
         selectAllMultiButton.addTarget(self, action: #selector(didTapSelectAllMulti), for: .touchUpInside)
 
-        copyMultiButton.setTitle("Copy", for: .normal)
-        copyMultiButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        copyMultiButton.backgroundColor = UIColor.white.withAlphaComponent(0.18)
-        copyMultiButton.setTitleColor(.white, for: .normal)
-        copyMultiButton.layer.cornerRadius = 10
-        copyMultiButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 9, bottom: 6, right: 9)
+        configurePill(
+            copyMultiButton,
+            "Copy",
+            nil,
+            UIColor.white.withAlphaComponent(0.18),
+            .white,
+            12.5,
+            NSDirectionalEdgeInsets(top: 6, leading: 9, bottom: 6, trailing: 9)
+        )
         copyMultiButton.isHidden = true
         copyMultiButton.addTarget(self, action: #selector(didTapCopyMulti), for: .touchUpInside)
 
-        translateHereButton.setImage(UIImage(systemName: "rectangle.on.rectangle.angled"), for: .normal)
-        translateHereButton.setTitle(" On Screen", for: .normal)
-        translateHereButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .bold)
-        translateHereButton.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.85)
-        translateHereButton.setTitleColor(.black, for: .normal)
-        translateHereButton.tintColor = .black
-        translateHereButton.layer.cornerRadius = 10
-        translateHereButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 9, bottom: 6, right: 10)
+        configurePill(
+            translateHereButton,
+            "On Screen",
+            UIImage(systemName: "rectangle.on.rectangle.angled"),
+            UIColor.systemGreen.withAlphaComponent(0.85),
+            .black,
+            12.5,
+            NSDirectionalEdgeInsets(top: 6, leading: 9, bottom: 6, trailing: 10)
+        )
         translateHereButton.isHidden = true
         translateHereButton.addTarget(self, action: #selector(didTapTranslateOnScreen), for: .touchUpInside)
 
-        askMultiButton.setTitle("Popup", for: .normal)
-        askMultiButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .bold)
-        askMultiButton.backgroundColor = UIColor.systemCyan.withAlphaComponent(0.85)
-        askMultiButton.setTitleColor(.black, for: .normal)
-        askMultiButton.layer.cornerRadius = 10
-        askMultiButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        configurePill(
+            askMultiButton,
+            "Popup",
+            nil,
+            UIColor.systemCyan.withAlphaComponent(0.85),
+            .black,
+            12.5,
+            NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
+        )
         askMultiButton.isHidden = true
         askMultiButton.addTarget(self, action: #selector(didTapAskMulti), for: .touchUpInside)
 
@@ -295,19 +325,19 @@ final class ScreenTextOverlayViewController: UIViewController {
             selectAllMultiButton.isHidden = true
             copyMultiButton.isHidden = true
             translateHereButton.isHidden = blocks.isEmpty
-            translateHereButton.setTitle(" Translate Screen", for: .normal)
+            translateHereButton.configuration?.title = "Translate Screen"
             askMultiButton.isHidden = true
         case .multiSelect:
             hintLabel.text = selectedIndices.isEmpty
                 ? "Tap blocks in order"
                 : "\(selectedIndices.count) selected"
             selectAllMultiButton.isHidden = blocks.isEmpty
-            selectAllMultiButton.setTitle(selectedIndices.count == blocks.count && !blocks.isEmpty ? "None" : "All", for: .normal)
+            selectAllMultiButton.configuration?.title = (selectedIndices.count == blocks.count && !blocks.isEmpty) ? "None" : "All"
             copyMultiButton.isHidden = selectedIndices.isEmpty
             translateHereButton.isHidden = selectedIndices.isEmpty
-            translateHereButton.setTitle(" On Screen", for: .normal)
+            translateHereButton.configuration?.title = "On Screen"
             askMultiButton.isHidden = selectedIndices.isEmpty
-            askMultiButton.setTitle("Popup (\(selectedIndices.count))", for: .normal)
+            askMultiButton.configuration?.title = "Popup (\(selectedIndices.count))"
         case .drawOCR:
             hintLabel.text = "Drag a rectangle over any text, image, or video"
             selectAllMultiButton.isHidden = true
@@ -595,27 +625,7 @@ final class ScreenTextOverlayViewController: UIViewController {
     }
 
     private static func parseNumberedTranslations(_ raw: String, expectedCount: Int) -> [Int: String] {
-        var result: [Int: String] = [:]
-        let lines = raw.components(separatedBy: .newlines)
-        var currentIdx: Int?
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty else { continue }
-            if trimmed.hasPrefix("["),
-               let closeIdx = trimmed.firstIndex(of: "]"),
-               let num = Int(trimmed[trimmed.index(after: trimmed.startIndex) ..< closeIdx]),
-               num >= 1, num <= expectedCount
-            {
-                let after = trimmed[trimmed.index(after: closeIdx)...].trimmingCharacters(in: .whitespaces)
-                currentIdx = num - 1
-                if !after.isEmpty {
-                    result[num - 1] = after
-                }
-            } else if let idx = currentIdx {
-                result[idx] = (result[idx].map { $0 + " " } ?? "") + trimmed
-            }
-        }
-        return result
+        OmniTranslateClient.parseNumberedLines(raw, expectedCount: expectedCount)
     }
 
     @objc private func handleDrag(_ gesture: UIPanGestureRecognizer) {
@@ -656,11 +666,14 @@ final class ScreenTextOverlayViewController: UIViewController {
         ocrSpinner.startAnimating()
         hintLabel.text = "Scanning text on screen (OCR)..."
 
+        let eff = OmniTranslateConfig.shared.effectiveSettings()
         ScreenTextScanner.recognizeText(
             in: snapshot,
             windowBounds: view.bounds,
             regionInWindow: nil,
-            preferredLanguages: OmniTranslateConfig.shared.settings.ocrPreferredLanguages
+            preferredLanguages: eff.ocrPreferredLanguages,
+            ocrEngine: eff.ocrEngine,
+            sourceWindow: sourceWindow
         ) { [weak self] ocrBlocks in
             guard let self else { return }
             self.isProcessingOCR = false
@@ -736,7 +749,9 @@ final class ScreenTextOverlayViewController: UIViewController {
             in: snapshot,
             windowBounds: view.bounds,
             regionInWindow: rect,
-            preferredLanguages: cfg.ocrPreferredLanguages
+            preferredLanguages: cfg.ocrPreferredLanguages,
+            ocrEngine: cfg.ocrEngine,
+            sourceWindow: sourceWindow
         ) { [weak self] ocrBlocks in
             guard let self else { return }
             self.isProcessingOCR = false

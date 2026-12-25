@@ -13,6 +13,18 @@ public struct VisionScreenDetection {
     public let translatedText: String
 }
 
+public struct CloudOCRLine {
+    public let text: String
+    public let rectInWindow: CGRect
+    public let confidence: Float
+
+    public init(text: String, rectInWindow: CGRect, confidence: Float = 0.95) {
+        self.text = text
+        self.rectInWindow = rectInWindow
+        self.confidence = confidence
+    }
+}
+
 public enum OmniTranslateClient {
     public struct ResolvedEndpoint {
         public let engine: OmniTranslateEngineKind
@@ -21,14 +33,30 @@ public enum OmniTranslateClient {
         public let apiKey: String
         public let model: String
         public let visionModel: String
+        public let fallbackModels: [String]
+        public let extraHeader: String
         public let timeoutSeconds: TimeInterval
         public let isAIGate: Bool
     }
 
-    // Cached Microsoft Edge free translator JWT
+    // Cached Microsoft Edge free translator JWT & Baidu OCR token
     private static var cachedEdgeToken: String?
     private static var cachedEdgeTokenExpiresAt: Date = .distantPast
+    private static var cachedBaiduToken: (apiKey: String, token: String, expiresAt: Date)?
     private static let tokenLock = NSLock()
+
+    // Ephemeral HTTP session: avoids disk URLCache/cookie I/O while keeping HTTP/2 connection pooling active
+    private static let apiSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.urlCache = nil
+        cfg.httpCookieStorage = nil
+        cfg.httpShouldSetCookies = false
+        cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        cfg.httpMaximumConnectionsPerHost = 8
+        cfg.waitsForConnectivity = false
+        cfg.timeoutIntervalForResource = 120
+        return URLSession(configuration: cfg)
+    }()
 
     // MARK: - Endpoint Resolution
 
@@ -41,10 +69,18 @@ public enum OmniTranslateClient {
         let engine = overrideEngine ?? settings.engineKind
         let prof = overrideProfile ?? settings.activeProfile
 
-        let customKey = (prof?.apiKey ?? settings.apiKey).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawKey = (prof?.apiKey ?? settings.apiKey).trimmingCharacters(in: .whitespacesAndNewlines)
+        let customKey: String = {
+            if rawKey.lowercased().hasPrefix("bearer ") {
+                return String(rawKey.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return rawKey
+        }()
         let customBase = (prof?.baseURL ?? settings.baseURL).trimmingCharacters(in: .whitespacesAndNewlines)
         let customModel = (prof?.model ?? settings.model).trimmingCharacters(in: .whitespacesAndNewlines)
         let customVision = (prof?.visionModel ?? settings.visionModel).trimmingCharacters(in: .whitespacesAndNewlines)
+        let customFallbacks = (overrideProfile != nil ? overrideProfile?.fallbackModels : nil) ?? prof?.fallbackModels ?? settings.fallbackModels
+        let extraHeader = (prof?.organizationOrExtraHeader ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let pathMode = prof?.pathMode ?? settings.pathMode
 
         let effectiveModel = customModel.isEmpty ? "gpt-4o-mini" : customModel
@@ -60,6 +96,8 @@ public enum OmniTranslateClient {
                 apiKey: "",
                 model: engine.shortName,
                 visionModel: engine.shortName,
+                fallbackModels: [],
+                extraHeader: "",
                 timeoutSeconds: timeout,
                 isAIGate: false
             )))
@@ -80,6 +118,8 @@ public enum OmniTranslateClient {
                 apiKey: customKey,
                 model: effectiveModel,
                 visionModel: effectiveVision,
+                fallbackModels: customFallbacks,
+                extraHeader: extraHeader,
                 timeoutSeconds: timeout,
                 isAIGate: false
             )))
@@ -94,6 +134,8 @@ public enum OmniTranslateClient {
                         apiKey: "user_activated_token",
                         model: "user_activated_model",
                         visionModel: "user_activated_model",
+                        fallbackModels: [],
+                        extraHeader: "",
                         timeoutSeconds: timeout,
                         isAIGate: true
                     )))
@@ -115,6 +157,8 @@ public enum OmniTranslateClient {
                     apiKey: customKey,
                     model: effectiveModel,
                     visionModel: effectiveVision,
+                    fallbackModels: customFallbacks,
+                    extraHeader: extraHeader,
                     timeoutSeconds: timeout,
                     isAIGate: false
                 )))
@@ -130,6 +174,8 @@ public enum OmniTranslateClient {
                         apiKey: "user_activated_token",
                         model: "user_activated_model",
                         visionModel: "user_activated_model",
+                        fallbackModels: [],
+                        extraHeader: "",
                         timeoutSeconds: timeout,
                         isAIGate: true
                     )))
@@ -141,6 +187,8 @@ public enum OmniTranslateClient {
                         apiKey: "",
                         model: "google-translate-free",
                         visionModel: "google-translate-free",
+                        fallbackModels: [],
+                        extraHeader: "",
                         timeoutSeconds: timeout,
                         isAIGate: false
                     )))
@@ -283,20 +331,78 @@ public enum OmniTranslateClient {
                         completion(.failure(makeError("Missing chat completion URL.")))
                         return
                     }
-                    executeOpenAICompatChat(
+                    let primaryModel = imageJPEGData != nil ? ep.visionModel : ep.model
+                    var modelChain: [String] = [primaryModel]
+                    if allowFallback {
+                        for m in ep.fallbackModels {
+                            let trimmed = m.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !trimmed.isEmpty, !modelChain.contains(trimmed) {
+                                modelChain.append(trimmed)
+                            }
+                        }
+                    }
+
+                    executeOpenAICompatModelChain(
                         ep: ep,
                         chatURL: chatURL,
+                        models: modelChain,
                         systemPrompt: systemPrompt,
                         userPrompt: userPrompt,
                         imageJPEGData: imageJPEGData,
                         temperature: temperature,
                         settings: settings
                     ) { res in
-                        if case .failure = res, allowFallback, imageJPEGData == nil, let fb = settings.fallbackEngine.asEngineKind {
-                            let lang = targetLanguageForFreeFallback ?? settings.defaultTargetLanguage
-                            executeNonAIEngine(fb, userPrompt: userPrompt, targetLanguage: lang, settings: settings, completion: completion)
-                        } else {
+                        switch res {
+                        case .success:
                             completion(res)
+                        case let .failure(primaryErr):
+                            // Try secondary AI Profile if configured
+                            if allowFallback, overrideProfile == nil, let fbProfile = settings.fallbackProfile {
+                                resolveEndpoint(settings: settings, overrideProfile: fbProfile, overrideEngine: .customAIProfile) { fbRes in
+                                    if case let .success(fbEp) = fbRes, let fbChatURL = fbEp.chatURL {
+                                        let fbPrimary = imageJPEGData != nil ? fbEp.visionModel : fbEp.model
+                                        var fbChain = [fbPrimary]
+                                        for m in fbEp.fallbackModels {
+                                            let trimmed = m.trimmingCharacters(in: .whitespacesAndNewlines)
+                                            if !trimmed.isEmpty, !fbChain.contains(trimmed) {
+                                                fbChain.append(trimmed)
+                                            }
+                                        }
+                                        executeOpenAICompatModelChain(
+                                            ep: fbEp,
+                                            chatURL: fbChatURL,
+                                            models: fbChain,
+                                            systemPrompt: systemPrompt,
+                                            userPrompt: userPrompt,
+                                            imageJPEGData: imageJPEGData,
+                                            temperature: temperature,
+                                            settings: settings
+                                        ) { fbAIResult in
+                                            if case .success = fbAIResult {
+                                                completion(fbAIResult)
+                                            } else if imageJPEGData == nil, let fbNonAI = settings.fallbackEngine.asEngineKind {
+                                                let lang = targetLanguageForFreeFallback ?? settings.defaultTargetLanguage
+                                                executeNonAIEngine(fbNonAI, userPrompt: userPrompt, targetLanguage: lang, settings: settings, completion: completion)
+                                            } else {
+                                                completion(fbAIResult)
+                                            }
+                                        }
+                                    } else if imageJPEGData == nil, let fbNonAI = settings.fallbackEngine.asEngineKind {
+                                        let lang = targetLanguageForFreeFallback ?? settings.defaultTargetLanguage
+                                        executeNonAIEngine(fbNonAI, userPrompt: userPrompt, targetLanguage: lang, settings: settings, completion: completion)
+                                    } else {
+                                        completion(.failure(primaryErr))
+                                    }
+                                }
+                                return
+                            }
+
+                            if allowFallback, imageJPEGData == nil, let fb = settings.fallbackEngine.asEngineKind {
+                                let lang = targetLanguageForFreeFallback ?? settings.defaultTargetLanguage
+                                executeNonAIEngine(fb, userPrompt: userPrompt, targetLanguage: lang, settings: settings, completion: completion)
+                            } else {
+                                completion(.failure(primaryErr))
+                            }
                         }
                     }
                 }
@@ -413,67 +519,162 @@ public enum OmniTranslateClient {
         return out
     }
 
-    // MARK: - OpenAI-Compatible Execution (with Seed, Thinking & Penalties)
+    // MARK: - OpenAI-Compatible Execution (Model Chain + HTTP 400 Auto-Recovery)
 
-    private static func executeOpenAICompatChat(
+    private static func executeOpenAICompatModelChain(
         ep: ResolvedEndpoint,
         chatURL: URL,
+        models: [String],
         systemPrompt: String,
         userPrompt: String,
         imageJPEGData: Data?,
         temperature: Double?,
         settings: OmniTranslateSettings,
+        index: Int = 0,
+        lastError: Error? = nil,
         completion: @escaping (Result<String, Error>) -> Void
     ) {
+        guard index < models.count else {
+            completion(.failure(lastError ?? makeError("All AI models failed.")))
+            return
+        }
+        let candidateModel = models[index]
+        executeOpenAICompatChat(
+            ep: ep,
+            chatURL: chatURL,
+            modelName: candidateModel,
+            systemPrompt: systemPrompt,
+            userPrompt: userPrompt,
+            imageJPEGData: imageJPEGData,
+            temperature: temperature,
+            settings: settings,
+            useMinimalPayload: false,
+            mergeSystemIntoUser: false
+        ) { res in
+            switch res {
+            case .success:
+                completion(res)
+            case let .failure(err):
+                if index + 1 < models.count {
+                    executeOpenAICompatModelChain(
+                        ep: ep,
+                        chatURL: chatURL,
+                        models: models,
+                        systemPrompt: systemPrompt,
+                        userPrompt: userPrompt,
+                        imageJPEGData: imageJPEGData,
+                        temperature: temperature,
+                        settings: settings,
+                        index: index + 1,
+                        lastError: err,
+                        completion: completion
+                    )
+                } else {
+                    completion(.failure(err))
+                }
+            }
+        }
+    }
+
+    private static func isReasoningStyleModel(_ modelName: String) -> Bool {
+        let lower = modelName.lowercased()
+        let base = lower.split(separator: "/").last.map(String.init) ?? lower
+        return base.hasPrefix("o1") || base.hasPrefix("o3") || base.hasPrefix("o4") || base.hasPrefix("gpt-5") || base.contains("deepseek-reasoner")
+    }
+
+    private static func executeOpenAICompatChat(
+        ep: ResolvedEndpoint,
+        chatURL: URL,
+        modelName: String? = nil,
+        systemPrompt: String,
+        userPrompt: String,
+        imageJPEGData: Data?,
+        temperature: Double?,
+        settings: OmniTranslateSettings,
+        useMinimalPayload: Bool = false,
+        mergeSystemIntoUser: Bool = false,
+        completion: @escaping (Result<String, Error>) -> Void
+    ) {
+        let activeModel = (modelName ?? (imageJPEGData != nil ? ep.visionModel : ep.model))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let effectiveUserText: String = {
+            if mergeSystemIntoUser && !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return "\(systemPrompt)\n\n\(userPrompt)"
+            }
+            return userPrompt
+        }()
+
         var userMessage: [String: Any]
         if let imageJPEGData {
             let b64 = imageJPEGData.base64EncodedString()
             userMessage = [
                 "role": "user",
                 "content": [
-                    ["type": "text", "text": userPrompt],
+                    ["type": "text", "text": effectiveUserText],
                     ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(b64)"]],
                 ],
             ]
         } else {
             userMessage = [
                 "role": "user",
-                "content": userPrompt,
+                "content": effectiveUserText,
             ]
         }
 
-        let activeModel = imageJPEGData != nil ? ep.visionModel : ep.model
-        let temp = temperature ?? settings.temperature
-        var payload: [String: Any] = [
-            "model": activeModel,
-            "temperature": max(0.0, min(2.0, temp)),
-            "stream": false,
-            "messages": [
+        let messages: [[String: Any]]
+        if mergeSystemIntoUser || systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            messages = [userMessage]
+        } else {
+            messages = [
                 ["role": "system", "content": systemPrompt],
                 userMessage,
-            ],
+            ]
+        }
+
+        var payload: [String: Any] = [
+            "model": activeModel.isEmpty ? "gpt-4o-mini" : activeModel,
+            "messages": messages,
+            "stream": false,
         ]
-        if settings.topP > 0.0 && settings.topP < 1.0 {
-            payload["top_p"] = settings.topP
-        }
-        if settings.maxTokens >= 64 {
-            payload["max_tokens"] = settings.maxTokens
-        }
-        if settings.useSeed {
-            payload["seed"] = settings.seedValue
-        }
-        if abs(settings.frequencyPenalty) > 0.001 {
-            payload["frequency_penalty"] = settings.frequencyPenalty
-        }
-        if abs(settings.presencePenalty) > 0.001 {
-            payload["presence_penalty"] = settings.presencePenalty
-        }
-        if settings.thinkingEnabled && settings.thinkingEffort != .off {
-            payload["reasoning_effort"] = settings.thinkingEffort.rawValue
-        } else if !settings.thinkingEnabled && settings.thinkingEffort == .off {
-            // Hints compatible with reasoning/hybrid servers when thinking is disabled
-            if activeModel.lowercased().contains("qwen3") {
-                payload["enable_thinking"] = false
+
+        if !useMinimalPayload {
+            let isReasoning = isReasoningStyleModel(activeModel)
+            if !isReasoning {
+                let temp = temperature ?? settings.temperature
+                payload["temperature"] = max(0.0, min(2.0, temp))
+                if settings.topP > 0.0 && settings.topP < 0.999 {
+                    payload["top_p"] = settings.topP
+                }
+                if abs(settings.frequencyPenalty) > 0.001 {
+                    payload["frequency_penalty"] = settings.frequencyPenalty
+                }
+                if abs(settings.presencePenalty) > 0.001 {
+                    payload["presence_penalty"] = settings.presencePenalty
+                }
+                if settings.maxTokens >= 64 {
+                    payload["max_tokens"] = settings.maxTokens
+                }
+            } else {
+                if settings.maxTokens >= 64 {
+                    payload["max_completion_tokens"] = max(512, settings.maxTokens)
+                }
+            }
+
+            if settings.useSeed && !isReasoning {
+                payload["seed"] = settings.seedValue
+            }
+
+            let hostLower = chatURL.host?.lowercased() ?? ""
+            if settings.thinkingEnabled && settings.thinkingEffort != .off {
+                if isReasoning || hostLower.contains("openrouter.ai") || hostLower.contains("googleapis.com") || hostLower.contains("openai.com") {
+                    payload["reasoning_effort"] = settings.thinkingEffort.rawValue
+                }
+            } else if !settings.thinkingEnabled && settings.thinkingEffort == .off {
+                // Only send enable_thinking on DashScope/Qwen native servers to avoid HTTP 400 on standard OpenAI proxies
+                if hostLower.contains("dashscope") && activeModel.lowercased().contains("qwen3") {
+                    payload["enable_thinking"] = false
+                }
             }
         }
 
@@ -488,9 +689,15 @@ public enum OmniTranslateClient {
         if !ep.apiKey.isEmpty {
             req.setValue("Bearer \(ep.apiKey)", forHTTPHeaderField: "Authorization")
         }
+        if !ep.extraHeader.isEmpty {
+            let parts = ep.extraHeader.split(separator: ":", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
+            if parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty {
+                req.setValue(parts[1], forHTTPHeaderField: parts[0])
+            }
+        }
         req.httpBody = bodyData
 
-        URLSession.shared.dataTask(with: req) { data, response, error in
+        apiSession.dataTask(with: req) { data, response, error in
             if let error {
                 completion(.failure(error))
                 return
@@ -502,7 +709,43 @@ public enum OmniTranslateClient {
             }
             guard (200 ..< 300).contains(status) else {
                 let snippet = String(data: data, encoding: .utf8) ?? "HTTP \(status)"
-                completion(.failure(makeError("HTTP \(status): \(String(snippet.prefix(240)))")))
+                // Automatic recovery from HTTP 400 / 422 syntax or unsupported parameter errors
+                if status == 400 || status == 422 {
+                    if !useMinimalPayload {
+                        executeOpenAICompatChat(
+                            ep: ep,
+                            chatURL: chatURL,
+                            modelName: activeModel,
+                            systemPrompt: systemPrompt,
+                            userPrompt: userPrompt,
+                            imageJPEGData: imageJPEGData,
+                            temperature: temperature,
+                            settings: settings,
+                            useMinimalPayload: true,
+                            mergeSystemIntoUser: false,
+                            completion: completion
+                        )
+                        return
+                    }
+                    let lowerErr = snippet.lowercased()
+                    if !mergeSystemIntoUser && (lowerErr.contains("system") || lowerErr.contains("developer") || lowerErr.contains("role")) {
+                        executeOpenAICompatChat(
+                            ep: ep,
+                            chatURL: chatURL,
+                            modelName: activeModel,
+                            systemPrompt: systemPrompt,
+                            userPrompt: userPrompt,
+                            imageJPEGData: imageJPEGData,
+                            temperature: temperature,
+                            settings: settings,
+                            useMinimalPayload: true,
+                            mergeSystemIntoUser: true,
+                            completion: completion
+                        )
+                        return
+                    }
+                }
+                completion(.failure(makeError("HTTP \(status) [\(activeModel)]: \(String(snippet.prefix(240)))")))
                 return
             }
             guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -518,7 +761,7 @@ public enum OmniTranslateClient {
                 ? OmniTranslateConfig.stripThinkingTags(from: extracted)
                 : extracted.trimmingCharacters(in: .whitespacesAndNewlines)
             if cleaned.isEmpty {
-                completion(.failure(makeError("Model returned empty content")))
+                completion(.failure(makeError("Model \(activeModel) returned empty content")))
             } else {
                 completion(.success(cleaned))
             }
@@ -625,7 +868,7 @@ public enum OmniTranslateClient {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
 
-        URLSession.shared.dataTask(with: req) { data, response, error in
+        apiSession.dataTask(with: req) { data, response, error in
             if let error {
                 completion(.failure(error))
                 return
@@ -668,7 +911,7 @@ public enum OmniTranslateClient {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
 
-        URLSession.shared.dataTask(with: req) { data, response, error in
+        apiSession.dataTask(with: req) { data, response, error in
             if let error {
                 completion(.failure(error))
                 return
@@ -728,7 +971,7 @@ public enum OmniTranslateClient {
                 req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                 req.httpBody = bodyData
 
-                URLSession.shared.dataTask(with: req) { data, response, error in
+                apiSession.dataTask(with: req) { data, response, error in
                     if let error {
                         completion(.failure(error))
                         return
@@ -777,7 +1020,7 @@ public enum OmniTranslateClient {
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { data, response, error in
+        apiSession.dataTask(with: req) { data, response, error in
             if let error {
                 completion(.failure(error))
                 return
@@ -825,7 +1068,7 @@ public enum OmniTranslateClient {
                 req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             }
             req.httpBody = data
-            URLSession.shared.dataTask(with: req) { respData, response, error in
+            apiSession.dataTask(with: req) { respData, response, error in
                 if let error { completion(.failure(error)); return }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard let respData, (200 ..< 300).contains(status),
@@ -863,7 +1106,7 @@ public enum OmniTranslateClient {
         req.setValue("DeepL-Auth-Key \(key)", forHTTPHeaderField: "Authorization")
         req.httpBody = bodyData
 
-        URLSession.shared.dataTask(with: req) { data, response, error in
+        apiSession.dataTask(with: req) { data, response, error in
             if let error { completion(.failure(error)); return }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard let data, (200 ..< 300).contains(status),
@@ -904,7 +1147,7 @@ public enum OmniTranslateClient {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("Api-Key \(key)", forHTTPHeaderField: "Authorization")
             req.httpBody = bodyData
-            URLSession.shared.dataTask(with: req) { data, response, error in
+            apiSession.dataTask(with: req) { data, response, error in
                 if let error { completion(.failure(error)); return }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard let data, (200 ..< 300).contains(status),
@@ -942,7 +1185,7 @@ public enum OmniTranslateClient {
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         req.httpBody = formBody
 
-        URLSession.shared.dataTask(with: req) { data, response, error in
+        apiSession.dataTask(with: req) { data, response, error in
             if let error { completion(.failure(error)); return }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard let data, (200 ..< 300).contains(status),
@@ -996,7 +1239,7 @@ public enum OmniTranslateClient {
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             req.httpBody = (form.percentEncodedQuery ?? "").data(using: .utf8)
 
-            URLSession.shared.dataTask(with: req) { data, response, error in
+            apiSession.dataTask(with: req) { data, response, error in
                 if let error { completion(.failure(error)); return }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard let data, (200 ..< 300).contains(status),
@@ -1025,7 +1268,7 @@ public enum OmniTranslateClient {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
 
-        URLSession.shared.dataTask(with: req) { data, response, error in
+        apiSession.dataTask(with: req) { data, response, error in
             if let error { completion(.failure(error)); return }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard let data, (200 ..< 300).contains(status),
@@ -1079,7 +1322,7 @@ public enum OmniTranslateClient {
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         req.httpBody = bodyData
 
-        URLSession.shared.dataTask(with: req) { data, response, error in
+        apiSession.dataTask(with: req) { data, response, error in
             if let error { completion(.failure(error)); return }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard let data, (200 ..< 300).contains(status),
@@ -1093,19 +1336,65 @@ public enum OmniTranslateClient {
         }.resume()
     }
 
+    public static func parseNumberedLines(_ raw: String, expectedCount: Int) -> [Int: String] {
+        var result: [Int: String] = [:]
+        var currentIdx: Int?
+        let pattern = #"^\s*(?:\[(\d+)\]|(\d+)[\.\)])\s*:?\s*(.*)$"#
+        let regex = try? NSRegularExpression(pattern: pattern, options: [])
+
+        for line in raw.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            let nsLine = trimmed as NSString
+            if let regex,
+               let match = regex.firstMatch(in: trimmed, range: NSRange(location: 0, length: nsLine.length))
+            {
+                let g1 = match.range(at: 1)
+                let g2 = match.range(at: 2)
+                let numStr: String? = g1.location != NSNotFound
+                    ? nsLine.substring(with: g1)
+                    : (g2.location != NSNotFound ? nsLine.substring(with: g2) : nil)
+                if let numStr, let num = Int(numStr), num >= 1, num <= expectedCount {
+                    currentIdx = num - 1
+                    let afterRange = match.range(at: 3)
+                    let after = afterRange.location != NSNotFound ? nsLine.substring(with: afterRange).trimmingCharacters(in: .whitespaces) : ""
+                    if !after.isEmpty {
+                        result[num - 1] = after
+                    }
+                    continue
+                }
+            }
+            if let idx = currentIdx {
+                result[idx] = (result[idx].map { $0 + "\n" } ?? "") + trimmed
+            }
+        }
+        if result.isEmpty && expectedCount == 1 {
+            let fallback = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !fallback.isEmpty { result[0] = fallback }
+        }
+        return result
+    }
+
     private static func splitSeparatedResult(_ combined: String, expectedCount: Int) -> [String] {
         guard expectedCount > 1 else {
             return [combined.trimmingCharacters(in: .whitespacesAndNewlines)]
         }
-        let parts = combined
-            .components(separatedBy: "===OTSEP===")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        if parts.count == expectedCount {
-            return parts
+        if let regex = try? NSRegularExpression(pattern: "={2,}\\s*OTSEP\\s*={2,}", options: [.caseInsensitive]) {
+            let normalized = regex.stringByReplacingMatches(
+                in: combined,
+                range: NSRange(location: 0, length: combined.utf16.count),
+                withTemplate: "===OTSEP==="
+            )
+            let parts = normalized
+                .components(separatedBy: "===OTSEP===")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if parts.count == expectedCount {
+                return parts
+            }
         }
         let lines = combined.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && !$0.contains("OTSEP") }
+            .filter { !$0.isEmpty && !$0.uppercased().contains("OTSEP") }
         if lines.count == expectedCount {
             return lines
         }
@@ -1252,7 +1541,13 @@ public enum OmniTranslateClient {
                 if !ep.apiKey.isEmpty {
                     req.setValue("Bearer \(ep.apiKey)", forHTTPHeaderField: "Authorization")
                 }
-                URLSession.shared.dataTask(with: req) { data, response, error in
+                if !ep.extraHeader.isEmpty {
+                    let parts = ep.extraHeader.split(separator: ":", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
+                    if parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty {
+                        req.setValue(parts[1], forHTTPHeaderField: parts[0])
+                    }
+                }
+                apiSession.dataTask(with: req) { data, response, error in
                     if let error {
                         completion(.failure(error))
                         return
@@ -1327,20 +1622,22 @@ public enum OmniTranslateClient {
     // MARK: - Helpers
 
     private static func extractMessageContent(from obj: [String: Any]) -> String {
-        guard let choices = obj["choices"] as? [[String: Any]], let first = choices.first else {
-            return ""
-        }
-        if let msg = first["message"] as? [String: Any] {
-            if let str = msg["content"] as? String {
-                return str
+        if let choices = obj["choices"] as? [[String: Any]], let first = choices.first {
+            if let msg = first["message"] as? [String: Any] {
+                if let str = msg["content"] as? String, !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return str
+                }
+                if let arr = msg["content"] as? [[String: Any]] {
+                    let parts = arr.compactMap { $0["text"] as? String }
+                    if !parts.isEmpty { return parts.joined() }
+                }
             }
-            if let arr = msg["content"] as? [[String: Any]] {
-                let parts = arr.compactMap { $0["text"] as? String }
-                if !parts.isEmpty { return parts.joined() }
+            if let text = first["text"] as? String, !text.isEmpty {
+                return text
             }
         }
-        if let text = first["text"] as? String {
-            return text
+        if let outputText = obj["output_text"] as? String, !outputText.isEmpty {
+            return outputText
         }
         return ""
     }
@@ -1352,7 +1649,7 @@ public enum OmniTranslateClient {
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: min(2.0, timeout))
         req.httpMethod = "GET"
-        URLSession.shared.dataTask(with: req) { data, response, error in
+        apiSession.dataTask(with: req) { data, response, error in
             let ok = error == nil && ((response as? HTTPURLResponse)?.statusCode ?? 0) == 200 && (data?.isEmpty == false)
             completion(ok)
         }.resume()
@@ -1361,6 +1658,10 @@ public enum OmniTranslateClient {
     public static func buildEndpointURL(base: String, suffix: String, mode: OmniTranslatePathMode) -> URL? {
         var trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        if !trimmed.contains("://") {
+            let isLocal = trimmed.hasPrefix("127.0.0.1") || trimmed.hasPrefix("localhost") || trimmed.hasPrefix("192.168.") || trimmed.hasPrefix("10.")
+            trimmed = (isLocal ? "http://" : "https://") + trimmed
+        }
         while trimmed.hasSuffix("/") {
             trimmed.removeLast()
         }
@@ -1373,9 +1674,27 @@ public enum OmniTranslateClient {
         if trimmed.hasSuffix("/\(suffix)") {
             return URL(string: trimmed)
         }
+        if suffix == "models", trimmed.hasSuffix("/chat/completions") {
+            let stripped = String(trimmed.dropLast("/chat/completions".count))
+            return URL(string: "\(stripped)/models")
+        }
+        if suffix == "chat/completions", trimmed.hasSuffix("/models") {
+            let stripped = String(trimmed.dropLast("/models".count))
+            return URL(string: "\(stripped)/chat/completions")
+        }
         if let url = URL(string: trimmed) {
+            let host = url.host?.lowercased() ?? ""
             let last = url.lastPathComponent.lowercased()
-            let hasVersion = (last.hasPrefix("v") && last.dropFirst().allSatisfy(\.isNumber)) || last == "openai"
+            // Normalize Gemini base URL when user entered .../v1beta or .../v1 without /openai
+            if host.contains("generativelanguage.googleapis.com") && (last == "v1beta" || last == "v1") {
+                return URL(string: "\(trimmed)/openai/\(suffix)")
+            }
+            let hasVersion = (last.hasPrefix("v") && last.dropFirst().allSatisfy(\.isNumber))
+                || last == "openai"
+                || last == "v1beta"
+                || last == "v1alpha"
+                || last == "v2beta"
+                || last == "compatible-mode"
             if hasVersion {
                 return URL(string: "\(trimmed)/\(suffix)")
             }
@@ -1392,7 +1711,580 @@ public enum OmniTranslateClient {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
+    private static func formURLEncodedBody(_ pairs: [(String, String)]) -> Data? {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let parts = pairs.compactMap { k, v -> String? in
+            guard let ek = k.addingPercentEncoding(withAllowedCharacters: allowed),
+                  let ev = v.addingPercentEncoding(withAllowedCharacters: allowed)
+            else { return nil }
+            return "\(ek)=\(ev)"
+        }
+        return parts.joined(separator: "&").data(using: .utf8)
+    }
+
     private static func makeError(_ message: String) -> NSError {
         NSError(domain: "OmniTranslate", code: -1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
+    // MARK: - Cloud OCR Providers (Google Vision, Azure Read, OCR.space, Baidu, Youdao)
+
+    public static func performCloudOCR(
+        cgImage: CGImage,
+        sliceWindowRect: CGRect,
+        engine: OmniTranslateOCREngine,
+        preferredLanguages: [String],
+        settings: OmniTranslateSettings,
+        completion: @escaping (Result<[CloudOCRLine], Error>) -> Void
+    ) {
+        var preparedOpt = prepareOCRJPEG(from: cgImage, maxDimension: 1600, quality: 0.85)
+        if engine == .ocrSpace, let cur = preparedOpt, cur.jpegData.count > 700_000 {
+            if let medium = prepareOCRJPEG(from: cgImage, maxDimension: 1200, quality: 0.62) {
+                preparedOpt = medium
+                if medium.jpegData.count > 700_000,
+                   let compact = prepareOCRJPEG(from: cgImage, maxDimension: 960, quality: 0.50)
+                {
+                    preparedOpt = compact
+                }
+            }
+        }
+        guard let prepared = preparedOpt else {
+            completion(.failure(makeError("Failed to encode image for OCR")))
+            return
+        }
+        let timeout = TimeInterval(max(6, min(60, settings.timeoutSeconds)))
+        let imgW = CGFloat(prepared.pixelWidth)
+        let imgH = CGFloat(prepared.pixelHeight)
+
+        @inline(__always)
+        func toWindowRect(pxX: CGFloat, pxY: CGFloat, pxW: CGFloat, pxH: CGFloat) -> CGRect {
+            let sx = sliceWindowRect.width / max(1, imgW)
+            let sy = sliceWindowRect.height / max(1, imgH)
+            return CGRect(
+                x: sliceWindowRect.minX + pxX * sx,
+                y: sliceWindowRect.minY + pxY * sy,
+                width: max(12, pxW * sx),
+                height: max(12, pxH * sy)
+            )
+        }
+
+        switch engine {
+        case .googleCloudVision:
+            let key = settings.googleVisionAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty,
+                  let encodedKey = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let url = URL(string: "https://vision.googleapis.com/v1/images:annotate?key=\(encodedKey)")
+            else {
+                completion(.failure(makeError("Google Cloud Vision API Key is empty.")))
+                return
+            }
+            var imageContext: [String: Any] = [:]
+            let hints = preferredLanguages.prefix(4).map { String($0.prefix(2)) }
+            if !hints.isEmpty { imageContext["languageHints"] = hints }
+
+            var requestDict: [String: Any] = [
+                "image": ["content": prepared.jpegData.base64EncodedString()],
+                "features": [["type": "DOCUMENT_TEXT_DETECTION"]],
+            ]
+            if !imageContext.isEmpty { requestDict["imageContext"] = imageContext }
+
+            guard let body = try? JSONSerialization.data(withJSONObject: ["requests": [requestDict]]) else {
+                completion(.failure(makeError("Failed to encode Google Vision request")))
+                return
+            }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+
+            apiSession.dataTask(with: req) { data, response, error in
+                if let error { completion(.failure(error)); return }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard let data, (200 ..< 300).contains(status),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let responses = obj["responses"] as? [[String: Any]],
+                      let first = responses.first
+                else {
+                    let snippet = data.flatMap { String(data: $0, encoding: .utf8) } ?? "HTTP \(status)"
+                    completion(.failure(makeError("Google Vision OCR error: \(String(snippet.prefix(160)))")))
+                    return
+                }
+                if let errObj = first["error"] as? [String: Any], let msg = errObj["message"] as? String {
+                    completion(.failure(makeError("Google Vision OCR: \(msg)")))
+                    return
+                }
+
+                var lines: [CloudOCRLine] = []
+                if let full = first["fullTextAnnotation"] as? [String: Any],
+                   let pages = full["pages"] as? [[String: Any]]
+                {
+                    for page in pages {
+                        for block in (page["blocks"] as? [[String: Any]] ?? []) {
+                            for para in (block["paragraphs"] as? [[String: Any]] ?? []) {
+                                let words = para["words"] as? [[String: Any]] ?? []
+                                var currentWords: [(text: String, rect: CGRect)] = []
+                                var prevEndY: CGFloat?
+                                var prevLineH: CGFloat = 14
+
+                                func flushLine() {
+                                    guard !currentWords.isEmpty else { return }
+                                    let joined = currentWords.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                                    var union = currentWords[0].rect
+                                    for w in currentWords.dropFirst() { union = union.union(w.rect) }
+                                    if !joined.isEmpty {
+                                        lines.append(CloudOCRLine(text: joined, rectInWindow: union, confidence: 0.96))
+                                    }
+                                    currentWords.removeAll()
+                                }
+
+                                for word in words {
+                                    let syms = word["symbols"] as? [[String: Any]] ?? []
+                                    let wordText = syms.compactMap { $0["text"] as? String }.joined()
+                                    guard !wordText.isEmpty else { continue }
+                                    let rect = rectFromGoogleVertices(word["boundingBox"] as? [String: Any], converter: toWindowRect) ?? sliceWindowRect
+
+                                    if let pMidY = prevEndY, abs(rect.midY - pMidY) > max(8, prevLineH * 0.6) {
+                                        flushLine()
+                                    }
+                                    currentWords.append((wordText, rect))
+                                    prevEndY = rect.midY
+                                    prevLineH = rect.height
+                                }
+                                flushLine()
+                            }
+                        }
+                    }
+                } else if let textAnnotations = first["textAnnotations"] as? [[String: Any]], textAnnotations.count > 1 {
+                    for ann in textAnnotations.dropFirst() {
+                        guard let txt = (ann["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !txt.isEmpty,
+                              let rect = rectFromGoogleVertices(ann["boundingPoly"] as? [String: Any], converter: toWindowRect)
+                        else { continue }
+                        lines.append(CloudOCRLine(text: txt, rectInWindow: rect, confidence: 0.92))
+                    }
+                }
+                completion(.success(lines))
+            }.resume()
+
+        case .azureVision:
+            var ep = settings.azureVisionEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = settings.azureVisionAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !ep.isEmpty, !key.isEmpty else {
+                completion(.failure(makeError("Azure AI Vision Endpoint or API Key is empty.")))
+                return
+            }
+            if !ep.contains("://") { ep = "https://\(ep)" }
+            while ep.hasSuffix("/") { ep.removeLast() }
+            guard let url = URL(string: "\(ep)/computervision/imageanalysis:analyze?api-version=2024-02-01&features=read") else {
+                completion(.failure(makeError("Invalid Azure Vision Endpoint URL.")))
+                return
+            }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+            req.httpMethod = "POST"
+            req.setValue(key, forHTTPHeaderField: "Ocp-Apim-Subscription-Key")
+            req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            req.httpBody = prepared.jpegData
+
+            apiSession.dataTask(with: req) { data, response, error in
+                if let error { completion(.failure(error)); return }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard let data, (200 ..< 300).contains(status),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                else {
+                    let snippet = data.flatMap { String(data: $0, encoding: .utf8) } ?? "HTTP \(status)"
+                    completion(.failure(makeError("Azure Vision OCR error: \(String(snippet.prefix(160)))")))
+                    return
+                }
+                var lines: [CloudOCRLine] = []
+                if let readResult = obj["readResult"] as? [String: Any],
+                   let blocks = readResult["blocks"] as? [[String: Any]]
+                {
+                    for blk in blocks {
+                        for line in (blk["lines"] as? [[String: Any]] ?? []) {
+                            guard let text = (line["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  !text.isEmpty
+                            else { continue }
+                            let poly = line["boundingPolygon"] as? [[String: Any]] ?? []
+                            var minX = CGFloat.greatestFiniteMagnitude
+                            var minY = CGFloat.greatestFiniteMagnitude
+                            var maxX: CGFloat = 0
+                            var maxY: CGFloat = 0
+                            for pt in poly {
+                                let x = CGFloat((pt["x"] as? NSNumber)?.doubleValue ?? 0)
+                                let y = CGFloat((pt["y"] as? NSNumber)?.doubleValue ?? 0)
+                                minX = min(minX, x); minY = min(minY, y)
+                                maxX = max(maxX, x); maxY = max(maxY, y)
+                            }
+                            let rect = maxX > minX ? toWindowRect(pxX: minX, pxY: minY, pxW: maxX - minX, pxH: maxY - minY) : sliceWindowRect
+                            lines.append(CloudOCRLine(text: text, rectInWindow: rect, confidence: 0.96))
+                        }
+                    }
+                }
+                completion(.success(lines))
+            }.resume()
+
+        case .ocrSpace:
+            let key = settings.ocrSpaceAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveKey = key.isEmpty ? "helloworld" : key
+            guard let url = URL(string: "https://api.ocr.space/parse/image") else {
+                completion(.failure(makeError("Invalid OCR.space URL")))
+                return
+            }
+            let engineNum = [1, 2, 3, 5].contains(settings.ocrSpaceEngine) ? settings.ocrSpaceEngine : 2
+            let langParam = ocrSpaceLanguageCode(from: preferredLanguages, engine: engineNum)
+            let b64 = "data:image/jpeg;base64,\(prepared.jpegData.base64EncodedString())"
+            let bodyPairs: [(String, String)] = [
+                ("base64Image", b64),
+                ("OCREngine", String(engineNum)),
+                ("isOverlayRequired", "true"),
+                ("scale", "true"),
+                ("detectOrientation", "true"),
+                ("language", langParam),
+            ]
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+            req.httpMethod = "POST"
+            req.setValue(effectiveKey, forHTTPHeaderField: "apikey")
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            req.httpBody = formURLEncodedBody(bodyPairs)
+
+            apiSession.dataTask(with: req) { data, response, error in
+                if let error { completion(.failure(error)); return }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard let data, (200 ..< 300).contains(status),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                else {
+                    completion(.failure(makeError("OCR.space HTTP \(status)")))
+                    return
+                }
+                if let isErr = obj["IsErroredOnProcessing"] as? Bool, isErr {
+                    let msgs = (obj["ErrorMessage"] as? [String])?.joined(separator: "; ") ?? "OCR.space failed"
+                    completion(.failure(makeError(msgs)))
+                    return
+                }
+                var lines: [CloudOCRLine] = []
+                if let results = obj["ParsedResults"] as? [[String: Any]], let first = results.first {
+                    if let overlay = first["TextOverlay"] as? [String: Any],
+                       let overlayLines = overlay["Lines"] as? [[String: Any]],
+                       !overlayLines.isEmpty
+                    {
+                        for lineObj in overlayLines {
+                            let lineText = (lineObj["LineText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            guard !lineText.isEmpty else { continue }
+                            let words = lineObj["Words"] as? [[String: Any]] ?? []
+                            if !words.isEmpty {
+                                var minX = CGFloat.greatestFiniteMagnitude
+                                var minY = CGFloat.greatestFiniteMagnitude
+                                var maxX: CGFloat = 0
+                                var maxY: CGFloat = 0
+                                for w in words {
+                                    let l = CGFloat((w["Left"] as? NSNumber)?.doubleValue ?? 0)
+                                    let t = CGFloat((w["Top"] as? NSNumber)?.doubleValue ?? 0)
+                                    let wd = CGFloat((w["Width"] as? NSNumber)?.doubleValue ?? 0)
+                                    let ht = CGFloat((w["Height"] as? NSNumber)?.doubleValue ?? 0)
+                                    minX = min(minX, l); minY = min(minY, t)
+                                    maxX = max(maxX, l + wd); maxY = max(maxY, t + ht)
+                                }
+                                let rect = toWindowRect(pxX: minX, pxY: minY, pxW: max(12, maxX - minX), pxH: max(12, maxY - minY))
+                                lines.append(CloudOCRLine(text: lineText, rectInWindow: rect, confidence: 0.90))
+                            } else {
+                                let top = CGFloat((lineObj["MinTop"] as? NSNumber)?.doubleValue ?? 0)
+                                let h = CGFloat((lineObj["MaxHeight"] as? NSNumber)?.doubleValue ?? 20)
+                                let rect = toWindowRect(pxX: 0, pxY: top, pxW: imgW, pxH: max(12, h))
+                                lines.append(CloudOCRLine(text: lineText, rectInWindow: rect, confidence: 0.85))
+                            }
+                        }
+                    } else if let parsedText = (first["ParsedText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !parsedText.isEmpty
+                    {
+                        lines.append(CloudOCRLine(text: parsedText, rectInWindow: sliceWindowRect, confidence: 0.85))
+                    }
+                }
+                completion(.success(lines))
+            }.resume()
+
+        case .baiduOCR:
+            let ak = settings.baiduOCRAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sk = settings.baiduOCRSecretKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !ak.isEmpty, !sk.isEmpty else {
+                completion(.failure(makeError("Baidu OCR API Key or Secret Key is empty.")))
+                return
+            }
+            fetchBaiduAccessToken(apiKey: ak, secretKey: sk, timeout: timeout) { tokenRes in
+                switch tokenRes {
+                case let .failure(err):
+                    completion(.failure(err))
+                case let .success(token):
+                    guard let encodedTok = token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                          let url = URL(string: "https://aip.baidubce.com/rest/2.0/ocr/v1/general?access_token=\(encodedTok)")
+                    else {
+                        completion(.failure(makeError("Invalid Baidu OCR URL")))
+                        return
+                    }
+                    let b64 = prepared.jpegData.base64EncodedString()
+                    var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+                    req.httpMethod = "POST"
+                    req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+                    req.httpBody = formURLEncodedBody([
+                        ("image", b64),
+                        ("language_type", "AUTO"),
+                        ("detect_direction", "true"),
+                        ("vertexes_location", "false"),
+                    ])
+
+                    apiSession.dataTask(with: req) { data, response, error in
+                        if let error { completion(.failure(error)); return }
+                        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                        guard let data, (200 ..< 300).contains(status),
+                              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                        else {
+                            completion(.failure(makeError("Baidu OCR HTTP \(status)")))
+                            return
+                        }
+                        if let errMsg = obj["error_msg"] as? String {
+                            completion(.failure(makeError("Baidu OCR: \(errMsg)")))
+                            return
+                        }
+                        let results = obj["words_result"] as? [[String: Any]] ?? []
+                        var lines: [CloudOCRLine] = []
+                        for item in results {
+                            guard let text = (item["words"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  !text.isEmpty
+                            else { continue }
+                            if let loc = item["location"] as? [String: Any] {
+                                let l = CGFloat((loc["left"] as? NSNumber)?.doubleValue ?? 0)
+                                let t = CGFloat((loc["top"] as? NSNumber)?.doubleValue ?? 0)
+                                let w = CGFloat((loc["width"] as? NSNumber)?.doubleValue ?? Double(imgW))
+                                let h = CGFloat((loc["height"] as? NSNumber)?.doubleValue ?? 20)
+                                lines.append(CloudOCRLine(text: text, rectInWindow: toWindowRect(pxX: l, pxY: t, pxW: w, pxH: h), confidence: 0.94))
+                            } else {
+                                lines.append(CloudOCRLine(text: text, rectInWindow: sliceWindowRect, confidence: 0.90))
+                            }
+                        }
+                        completion(.success(lines))
+                    }.resume()
+                }
+            }
+
+        case .youdaoOCR:
+            let rawKey = settings.youdaoOCRAppKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawSec = settings.youdaoOCRAppSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = rawKey.isEmpty ? settings.youdaoAppKey.trimmingCharacters(in: .whitespacesAndNewlines) : rawKey
+            let secret = rawSec.isEmpty ? settings.youdaoAppSecret.trimmingCharacters(in: .whitespacesAndNewlines) : rawSec
+            guard !key.isEmpty, !secret.isEmpty, let url = URL(string: "https://openapi.youdao.com/ocrapi") else {
+                completion(.failure(makeError("Youdao OCR AppKey or AppSecret is empty.")))
+                return
+            }
+            let b64 = prepared.jpegData.base64EncodedString()
+            let salt = UUID().uuidString
+            let curtime = String(Int(Date().timeIntervalSince1970))
+            let signInput = b64.count <= 20 ? b64 : "\(b64.prefix(10))\(b64.count)\(b64.suffix(10))"
+            let sign = sha256Hex("\(key)\(signInput)\(salt)\(curtime)\(secret)")
+
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+            req.httpMethod = "POST"
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            req.httpBody = formURLEncodedBody([
+                ("img", b64),
+                ("langType", "auto"),
+                ("detectType", "10012"),
+                ("imageType", "1"),
+                ("appKey", key),
+                ("salt", salt),
+                ("sign", sign),
+                ("signType", "v3"),
+                ("curtime", curtime),
+                ("docType", "json"),
+            ])
+
+            apiSession.dataTask(with: req) { data, response, error in
+                if let error { completion(.failure(error)); return }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard let data, (200 ..< 300).contains(status),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                else {
+                    completion(.failure(makeError("Youdao OCR HTTP \(status)")))
+                    return
+                }
+                if let errCode = obj["errorCode"] as? String, errCode != "0" {
+                    completion(.failure(makeError("Youdao OCR errorCode \(errCode)")))
+                    return
+                }
+                var lines: [CloudOCRLine] = []
+                if let resObj = obj["Result"] as? [String: Any],
+                   let regions = resObj["regions"] as? [[String: Any]]
+                {
+                    for region in regions {
+                        for line in (region["lines"] as? [[String: Any]] ?? []) {
+                            guard let text = (line["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  !text.isEmpty
+                            else { continue }
+                            if let bbox = line["boundingBox"] as? String {
+                                let nums = bbox.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                                if nums.count >= 8 {
+                                    let xs = [nums[0], nums[2], nums[4], nums[6]]
+                                    let ys = [nums[1], nums[3], nums[5], nums[7]]
+                                    let minX = CGFloat(xs.min() ?? 0)
+                                    let maxX = CGFloat(xs.max() ?? Double(imgW))
+                                    let minY = CGFloat(ys.min() ?? 0)
+                                    let maxY = CGFloat(ys.max() ?? Double(imgH))
+                                    lines.append(CloudOCRLine(text: text, rectInWindow: toWindowRect(pxX: minX, pxY: minY, pxW: max(12, maxX - minX), pxH: max(12, maxY - minY)), confidence: 0.92))
+                                    continue
+                                }
+                            }
+                            lines.append(CloudOCRLine(text: text, rectInWindow: sliceWindowRect, confidence: 0.90))
+                        }
+                    }
+                }
+                completion(.success(lines))
+            }.resume()
+
+        default:
+            completion(.failure(makeError("\(engine.shortName) runs on-device via ScreenTextScanner.")))
+        }
+    }
+
+    public static func testOCREngine(
+        engine: OmniTranslateOCREngine,
+        settings: OmniTranslateSettings,
+        completion: @escaping (Result<String, Error>) -> Void
+    ) {
+        if !engine.isCloudEngine {
+            completion(.success("\(engine.displayName) is ready on-device (no API key required)."))
+            return
+        }
+        // Render a crisp synthetic test card in memory to verify the Cloud OCR endpoint end-to-end
+        let size = CGSize(width: 320, height: 100)
+        let img = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 28, weight: .bold),
+                .foregroundColor: UIColor.black,
+            ]
+            ("OmniTranslate OCR 123" as NSString).draw(at: CGPoint(x: 20, y: 32), withAttributes: attrs)
+        }
+        guard let cg = img.cgImage else {
+            completion(.failure(makeError("Failed to create test OCR image")))
+            return
+        }
+        performCloudOCR(
+            cgImage: cg,
+            sliceWindowRect: CGRect(origin: .zero, size: size),
+            engine: engine,
+            preferredLanguages: settings.ocrPreferredLanguages,
+            settings: settings
+        ) { res in
+            switch res {
+            case let .success(lines):
+                let joined = lines.map(\.text).joined(separator: " ")
+                if joined.isEmpty {
+                    completion(.success("Connected to \(engine.shortName) (0 lines returned on sample)."))
+                } else {
+                    completion(.success("OK (\(engine.shortName)): \"\(joined)\""))
+                }
+            case let .failure(err):
+                completion(.failure(err))
+            }
+        }
+    }
+
+    private static func prepareOCRJPEG(from cgImage: CGImage, maxDimension: CGFloat, quality: CGFloat) -> (jpegData: Data, pixelWidth: Int, pixelHeight: Int)? {
+        let origW = CGFloat(cgImage.width)
+        let origH = CGFloat(cgImage.height)
+        guard origW >= 2, origH >= 2 else { return nil }
+        let scale = min(1.0, maxDimension / max(origW, origH))
+        let targetW = max(2, Int(round(origW * scale)))
+        let targetH = max(2, Int(round(origH * scale)))
+        let uiImg: UIImage
+        if scale < 0.99 {
+            let fmt = UIGraphicsImageRendererFormat()
+            fmt.scale = 1.0
+            fmt.opaque = true
+            uiImg = UIGraphicsImageRenderer(size: CGSize(width: targetW, height: targetH), format: fmt).image { _ in
+                UIImage(cgImage: cgImage).draw(in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            }
+        } else {
+            uiImg = UIImage(cgImage: cgImage)
+        }
+        guard let data = uiImg.jpegData(compressionQuality: quality) else { return nil }
+        return (data, targetW, targetH)
+    }
+
+    private static func rectFromGoogleVertices(_ poly: [String: Any]?, converter: (CGFloat, CGFloat, CGFloat, CGFloat) -> CGRect) -> CGRect? {
+        guard let verts = poly?["vertices"] as? [[String: Any]], !verts.isEmpty else { return nil }
+        var minX = CGFloat.greatestFiniteMagnitude
+        var minY = CGFloat.greatestFiniteMagnitude
+        var maxX: CGFloat = 0
+        var maxY: CGFloat = 0
+        for v in verts {
+            let x = CGFloat((v["x"] as? NSNumber)?.doubleValue ?? 0)
+            let y = CGFloat((v["y"] as? NSNumber)?.doubleValue ?? 0)
+            minX = min(minX, x); minY = min(minY, y)
+            maxX = max(maxX, x); maxY = max(maxY, y)
+        }
+        guard maxX > minX, maxY > minY else { return nil }
+        return converter(minX, minY, maxX - minX, maxY - minY)
+    }
+
+    private static func ocrSpaceLanguageCode(from langs: [String], engine: Int) -> String {
+        if engine == 2 || engine == 3 {
+            return "auto"
+        }
+        let first = (langs.first ?? "eng").lowercased()
+        if first.hasPrefix("ja") { return "jpn" }
+        if first.hasPrefix("zh-hant") || first.hasPrefix("zh-tw") || first.hasPrefix("zh-hk") { return "cht" }
+        if first.hasPrefix("zh") { return "chs" }
+        if first.hasPrefix("ko") { return "kor" }
+        if first.hasPrefix("vi") { return "vie" }
+        if first.hasPrefix("fr") { return "fre" }
+        if first.hasPrefix("de") { return "ger" }
+        if first.hasPrefix("es") { return "spa" }
+        if first.hasPrefix("ru") { return "rus" }
+        if first.hasPrefix("th") { return "tha" }
+        return "eng"
+    }
+
+    private static func fetchBaiduAccessToken(
+        apiKey: String,
+        secretKey: String,
+        timeout: TimeInterval,
+        completion: @escaping (Result<String, Error>) -> Void
+    ) {
+        tokenLock.lock()
+        if let cached = cachedBaiduToken, cached.apiKey == apiKey, cached.expiresAt > Date().addingTimeInterval(60) {
+            tokenLock.unlock()
+            completion(.success(cached.token))
+            return
+        }
+        tokenLock.unlock()
+
+        var comps = URLComponents(string: "https://aip.baidubce.com/oauth/2.0/token")
+        comps?.queryItems = [
+            URLQueryItem(name: "grant_type", value: "client_credentials"),
+            URLQueryItem(name: "client_id", value: apiKey),
+            URLQueryItem(name: "client_secret", value: secretKey),
+        ]
+        guard let url = comps?.url else {
+            completion(.failure(makeError("Invalid Baidu OAuth URL")))
+            return
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        apiSession.dataTask(with: req) { data, response, error in
+            if let error { completion(.failure(error)); return }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard let data, (200 ..< 300).contains(status),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let tok = obj["access_token"] as? String, !tok.isEmpty
+            else {
+                completion(.failure(makeError("Baidu OAuth HTTP \(status)")))
+                return
+            }
+            let ttl = (obj["expires_in"] as? TimeInterval) ?? 2592000
+            tokenLock.lock()
+            cachedBaiduToken = (apiKey, tok, Date().addingTimeInterval(ttl))
+            tokenLock.unlock()
+            completion(.success(tok))
+        }.resume()
     }
 }

@@ -69,10 +69,19 @@ struct PrefsPerAppView: View {
                             PerAppOverrideEditorView(bundleID: ov.bundleID)
                         } label: {
                             VStack(alignment: .leading, spacing: 3) {
-                                HStack {
+                                HStack(spacing: 6) {
                                     Text(ov.appName.isEmpty ? ov.bundleID : ov.appName)
                                         .font(.subheadline)
                                         .fontWeight(.medium)
+                                    if ov.overrideCount > 0 {
+                                        Text("\(ov.overrideCount) custom")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundColor(.orange)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.orange.opacity(0.14))
+                                            .cornerRadius(5)
+                                    }
                                     Spacer()
                                     if let en = ov.enabled {
                                         Text(en ? "ON" : "OFF")
@@ -104,6 +113,7 @@ struct PrefsPerAppView: View {
     private func summary(for ov: OmniTranslateAppOverride) -> String {
         var parts: [String] = [ov.bundleID]
         if let lang = ov.targetLanguage { parts.append(lang) }
+        if let ocr = ov.ocrEngine { parts.append(ocr.shortName) }
         if let mode = ov.recognitionMode { parts.append(mode.shortName) }
         if let style = ov.promptStyle { parts.append(style.displayName) }
         if !ov.glossaryEntries.isEmpty { parts.append("\(ov.glossaryEntries.count) terms") }
@@ -196,6 +206,10 @@ struct PerAppOverrideEditorView: View {
     let bundleID: String
     @ObservedObject private var config = OmniTranslateConfig.shared
 
+    @State private var showModelPicker = false
+    @State private var showVisionPicker = false
+    @State private var showFallbackAddPicker = false
+
     private let languages = [
         "Vietnamese", "English", "Chinese", "Japanese", "Korean",
         "Thai", "Indonesian", "French", "German", "Spanish", "Russian", "Portuguese",
@@ -210,14 +224,27 @@ struct PerAppOverrideEditorView: View {
         return OmniTranslateAppOverride(bundleID: bundleID, appName: bundleID)
     }
 
+    private var effectiveProfile: OmniTranslateProviderProfile? {
+        if let pid = current.profileID, let found = config.settings.providerProfiles.first(where: { $0.id == pid }) {
+            return found
+        }
+        return config.settings.activeProfile
+    }
+
     var body: some View {
         let ov = current
         Form {
             Section(header: Text("App Identity & Status")) {
                 TextField("Display Name", text: appBinding(\.appName))
-                Text(ov.bundleID)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                HStack {
+                    Text(ov.bundleID)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Text(ov.overrideCount == 0 ? "All Inherit" : "\(ov.overrideCount) Override(s)")
+                        .font(.caption2.bold())
+                        .foregroundColor(ov.overrideCount == 0 ? .secondary : .orange)
+                }
 
                 Picker("Enable State", selection: optionalBoolBinding(\.enabled)) {
                     Text("Inherit Global").tag(Optional<Bool>.none)
@@ -241,11 +268,57 @@ struct PerAppOverrideEditorView: View {
                     }
                 }
 
-                TextField("Model Override (blank = profile default)", text: optionalStringBinding(\.modelOverride))
-                    .autocapitalization(.none).disableAutocorrection(true)
+                HStack {
+                    TextField("Model Override (blank = profile default)", text: optionalStringBinding(\.modelOverride))
+                        .autocapitalization(.none).disableAutocorrection(true)
+                    Button("Select") { showModelPicker = true }
+                }
 
-                TextField("Vision Model Override (blank = default)", text: optionalStringBinding(\.visionModelOverride))
-                    .autocapitalization(.none).disableAutocorrection(true)
+                HStack {
+                    TextField("Vision Model Override (blank = default)", text: optionalStringBinding(\.visionModelOverride))
+                        .autocapitalization(.none).disableAutocorrection(true)
+                    Button("Select") { showVisionPicker = true }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Fallback AI Models (This App)")
+                            .font(.subheadline)
+                        Spacer()
+                        Button {
+                            showFallbackAddPicker = true
+                        } label: {
+                            Label("Add", systemImage: "plus.circle.fill")
+                                .font(.subheadline)
+                        }
+                    }
+                    let fbList = ov.fallbackModelsOverride ?? []
+                    if fbList.isEmpty {
+                        Text("Inheriting global profile fallback models")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    } else {
+                        ForEach(Array(fbList.enumerated()), id: \.offset) { idx, name in
+                            HStack {
+                                Text("#\(idx + 1) \(name)")
+                                    .font(.caption)
+                                Spacer()
+                                Button {
+                                    updateOverride { appOv in
+                                        var arr = appOv.fallbackModelsOverride ?? []
+                                        if arr.indices.contains(idx) {
+                                            arr.remove(at: idx)
+                                        }
+                                        appOv.fallbackModelsOverride = arr.isEmpty ? nil : arr
+                                    }
+                                } label: {
+                                    Image(systemName: "minus.circle.fill").foregroundColor(.red)
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
 
                 Picker("Target Language", selection: optionalBinding(\.targetLanguage)) {
                     Text("Inherit Global").tag(Optional<String>.none)
@@ -259,6 +332,39 @@ struct PerAppOverrideEditorView: View {
                     ForEach(OmniTranslateRecognitionMode.allCases, id: \.self) { m in
                         Text(m.displayName).tag(Optional<OmniTranslateRecognitionMode>.some(m))
                     }
+                }
+
+                Picker("OCR Engine", selection: Binding<OmniTranslateOCREngine?>(
+                    get: {
+                        guard let raw = current.ocrEngine else { return nil }
+                        return raw.isSupportedOnCurrentIOS ? raw : .appleAccurate
+                    },
+                    set: { newVal in
+                        updateOverride { $0.ocrEngine = newVal }
+                    }
+                )) {
+                    Text("Inherit Global").tag(Optional<OmniTranslateOCREngine>.none)
+                    ForEach(OmniTranslateOCREngine.availableForCurrentIOS, id: \.self) { eng in
+                        Text(eng.displayName).tag(Optional<OmniTranslateOCREngine>.some(eng))
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    let iv = ov.scanIntervalSeconds ?? config.settings.defaultScanIntervalSeconds
+                    HStack {
+                        Text("Scan Speed Interval")
+                        Spacer()
+                        Text(ov.scanIntervalSeconds == nil ? String(format: "Inherit (%.2fs)", iv) : String(format: "%.2fs", iv))
+                            .foregroundColor(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { current.scanIntervalSeconds ?? config.settings.defaultScanIntervalSeconds },
+                            set: { val in updateOverride { $0.scanIntervalSeconds = val } }
+                        ),
+                        in: 0.45 ... 3.5,
+                        step: 0.05
+                    )
                 }
             }
 
@@ -504,16 +610,88 @@ struct PerAppOverrideEditorView: View {
             }
 
             Section {
+                if ov.overrideCount > 0 {
+                    Button {
+                        updateOverride { $0.resetOverrides(keepGlossary: true) }
+                    } label: {
+                        Label("Reset Overrides to Inherit Global", systemImage: "arrow.counterclockwise")
+                    }
+                }
+
                 Button(role: .destructive) {
                     config.update { s in
                         s.appOverrides.removeAll { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
                     }
                 } label: {
-                    Text("Reset & Remove This App Profile")
+                    Text("Delete This App Profile")
                 }
             }
         }
         .navigationTitle(ov.appName.isEmpty ? bundleID : ov.appName)
+        .sheet(isPresented: $showModelPicker) {
+            ModelPickerSheet(
+                title: "Model Override for \(ov.appName)",
+                models: effectiveProfile?.availableModels ?? [],
+                baseURL: effectiveProfile?.baseURL ?? config.settings.baseURL,
+                apiKey: effectiveProfile?.apiKey ?? config.settings.apiKey,
+                pathMode: effectiveProfile?.pathMode ?? config.settings.pathMode,
+                selectedID: optionalStringBinding(\.modelOverride),
+                visionOnly: false,
+                onFetchedModels: { fetched in
+                    saveFetchedModelsToEffectiveProfile(fetched)
+                }
+            )
+        }
+        .sheet(isPresented: $showVisionPicker) {
+            ModelPickerSheet(
+                title: "Vision Override for \(ov.appName)",
+                models: effectiveProfile?.availableModels ?? [],
+                baseURL: effectiveProfile?.baseURL ?? config.settings.baseURL,
+                apiKey: effectiveProfile?.apiKey ?? config.settings.apiKey,
+                pathMode: effectiveProfile?.pathMode ?? config.settings.pathMode,
+                selectedID: optionalStringBinding(\.visionModelOverride),
+                visionOnly: true,
+                onFetchedModels: { fetched in
+                    saveFetchedModelsToEffectiveProfile(fetched)
+                }
+            )
+        }
+        .sheet(isPresented: $showFallbackAddPicker) {
+            ModelPickerSheet(
+                title: "Add Fallback Model",
+                models: effectiveProfile?.availableModels ?? [],
+                baseURL: effectiveProfile?.baseURL ?? config.settings.baseURL,
+                apiKey: effectiveProfile?.apiKey ?? config.settings.apiKey,
+                pathMode: effectiveProfile?.pathMode ?? config.settings.pathMode,
+                selectedID: Binding(
+                    get: { "" },
+                    set: { val in
+                        let clean = val.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !clean.isEmpty else { return }
+                        updateOverride { appOv in
+                            var arr = appOv.fallbackModelsOverride ?? []
+                            if !arr.contains(clean) {
+                                arr.append(clean)
+                            }
+                            appOv.fallbackModelsOverride = arr
+                        }
+                    }
+                ),
+                visionOnly: false,
+                onFetchedModels: { fetched in
+                    saveFetchedModelsToEffectiveProfile(fetched)
+                }
+            )
+        }
+    }
+
+    private func saveFetchedModelsToEffectiveProfile(_ fetched: [OmniTranslateModelInfo]) {
+        guard let targetID = effectiveProfile?.id else { return }
+        config.update { s in
+            if let idx = s.providerProfiles.firstIndex(where: { $0.id == targetID }) {
+                s.providerProfiles[idx].availableModels = fetched
+            }
+        }
     }
 
     private func updateOverride(_ mutate: (inout OmniTranslateAppOverride) -> Void) {

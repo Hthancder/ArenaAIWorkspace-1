@@ -19,6 +19,11 @@ public final class OmniTranslateBridge: NSObject {
         OmniTranslateCoordinator.shared.attachIfNeeded(to: window)
     }
 
+    @objc(attachToActiveWindows)
+    public func attachToActiveWindows() {
+        OmniTranslateCoordinator.shared.attachToActiveWindows()
+    }
+
     @objc(handleShakeInWindow:)
     public func handleShake(in window: UIWindow) {
         OmniTranslateCoordinator.shared.handleShake(in: window)

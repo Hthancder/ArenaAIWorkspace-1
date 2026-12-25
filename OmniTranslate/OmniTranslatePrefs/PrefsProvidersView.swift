@@ -1,91 +1,315 @@
+//
+//  PrefsProvidersView.swift
+//  OmniTranslatePrefs
+//
+
 import SwiftUI
 
 struct PrefsProvidersView: View {
     @ObservedObject private var config = OmniTranslateConfig.shared
-    @State private var isTestingActive = false
-    @State private var activeTestStatus: String?
-    @State private var activeTestError = false
 
-    @State private var deeplKey: String = ""
-    @State private var deeplURL: String = ""
-    @State private var yandexKey: String = ""
-    @State private var youdaoKey: String = ""
-    @State private var youdaoSecret: String = ""
+    @State private var testStatusText: String?
+    @State private var isTesting = false
+    @State private var isFetchingQuickModels = false
+    @State private var showQuickPrimaryPicker = false
+    @State private var showQuickVisionPicker = false
+    @State private var showQuickFallbackPicker = false
+
+    private var activeProfileIndex: Int? {
+        if let pid = config.settings.activeProfileID,
+           let idx = config.settings.providerProfiles.firstIndex(where: { $0.id == pid })
+        {
+            return idx
+        }
+        return config.settings.providerProfiles.isEmpty ? nil : 0
+    }
+
+    private var activeProfile: OmniTranslateProviderProfile? {
+        activeProfileIndex.map { config.settings.providerProfiles[$0] }
+    }
 
     var body: some View {
         Form {
             Section(
-                header: Text("Primary & Fallback Engine"),
-                footer: Text("Built-in Web translators (Google GTX/Web, Microsoft/Bing, Yandex, Youdao, Tencent) work immediately with no API key. AI Profiles unlock context memory, custom prompts, glossary, and Vision AI OCR.")
+                header: Text("Primary & Fallback Chain"),
+                footer: Text("When an AI model returns an error or quota limit, OmniTranslate automatically tries each Fallback AI Model in order, then Fallback AI Profile, and finally the Fallback Free Engine.")
             ) {
-                Picker("Primary Engine", selection: binding(\.engineKind)) {
+                Picker("Primary Engine", selection: engineBinding) {
                     ForEach(OmniTranslateEngineKind.allCases, id: \.self) { kind in
                         Text(kind.displayName).tag(kind)
                     }
                 }
 
-                Picker("Fallback on Error", selection: binding(\.fallbackEngine)) {
+                if config.settings.engineKind == .auto || config.settings.engineKind == .customAIProfile {
+                    Picker("Fallback AI Profile", selection: fallbackProfileBinding) {
+                        Text("None").tag(Optional<UUID>.none)
+                        ForEach(config.settings.providerProfiles) { prof in
+                            if prof.id != activeProfile?.id {
+                                Text("\(prof.name) (\(prof.model))").tag(Optional<UUID>.some(prof.id))
+                            }
+                        }
+                    }
+                }
+
+                Picker("Fallback Free Engine", selection: fallbackBinding) {
                     ForEach(OmniTranslateFallbackEngine.allCases, id: \.self) { fb in
                         Text(fb.displayName).tag(fb)
                     }
                 }
 
-                Button {
-                    testActiveEngine()
-                } label: {
-                    HStack {
-                        Text("Test Primary Engine")
-                        Spacer()
-                        if isTestingActive { ProgressView() }
+                HStack {
+                    Button(isTesting ? "Testing Active Engine..." : "Test Translation Connection") {
+                        runConnectionTest()
+                    }
+                    .disabled(isTesting)
+                    Spacer()
+                    if isTesting {
+                        ProgressView()
                     }
                 }
-                .disabled(isTestingActive)
 
-                if let activeTestStatus {
-                    Text(activeTestStatus)
+                if let testStatusText {
+                    Text(testStatusText)
                         .font(.caption)
-                        .foregroundColor(activeTestError ? .red : .green)
+                        .foregroundColor(testStatusText.hasPrefix("OK") ? .green : .orange)
+                }
+            }
+
+            if (config.settings.engineKind == .auto || config.settings.engineKind == .customAIProfile),
+               let prof = activeProfile,
+               let pIdx = activeProfileIndex
+            {
+                Section(
+                    header: Text("Active AI Translation Models"),
+                    footer: Text("Choose the AI model for translation and add ordered fallback models from your fetched or suggested model list.")
+                ) {
+                    if config.settings.providerProfiles.count > 1 {
+                        Picker("Active AI Profile", selection: activeProfileBinding) {
+                            ForEach(config.settings.providerProfiles) { item in
+                                Text(item.name).tag(Optional<UUID>.some(item.id))
+                            }
+                        }
+                    }
+
+                    Button {
+                        showQuickPrimaryPicker = true
+                    } label: {
+                        HStack {
+                            Text("Translation Model")
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text(prof.model.isEmpty ? "Select..." : prof.model)
+                                .foregroundColor(.blue)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    Button {
+                        showQuickVisionPicker = true
+                    } label: {
+                        HStack {
+                            Text("Vision AI Model")
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text(prof.visionModel.isEmpty ? "Same as Translation" : prof.visionModel)
+                                .foregroundColor(.blue)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    HStack {
+                        Button(isFetchingQuickModels ? "Fetching Models..." : "Fetch Available Models from API") {
+                            fetchModelsForActiveProfile(index: pIdx)
+                        }
+                        .disabled(isFetchingQuickModels || prof.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Spacer()
+                        if isFetchingQuickModels {
+                            ProgressView()
+                        } else if !prof.availableModels.isEmpty {
+                            Text("\(prof.availableModels.count) loaded")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Fallback AI Models (in order)")
+                                .font(.subheadline)
+                            Spacer()
+                            Button {
+                                showQuickFallbackPicker = true
+                            } label: {
+                                Label("Add", systemImage: "plus.circle.fill")
+                                    .font(.subheadline)
+                            }
+                        }
+
+                        if prof.fallbackModels.isEmpty {
+                            Text("No fallback AI models set. Tap + Add to choose backup models.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        } else {
+                            ForEach(Array(prof.fallbackModels.enumerated()), id: \.offset) { idx, fbModel in
+                                HStack(spacing: 8) {
+                                    Text("#\(idx + 1)")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundColor(.secondary)
+                                    Text(fbModel)
+                                        .font(.subheadline)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if idx > 0 {
+                                        Button {
+                                            moveFallbackModel(inProfileAt: pIdx, from: idx, to: idx - 1)
+                                        } label: {
+                                            Image(systemName: "arrow.up.circle")
+                                                .foregroundColor(.blue)
+                                        }
+                                        .buttonStyle(.borderless)
+                                    }
+                                    Button {
+                                        removeFallbackModel(inProfileAt: pIdx, at: idx)
+                                    } label: {
+                                        Image(systemName: "minus.circle.fill")
+                                            .foregroundColor(.red)
+                                    }
+                                    .buttonStyle(.borderless)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                }
+                .sheet(isPresented: $showQuickPrimaryPicker) {
+                    ModelPickerSheet(
+                        title: "Select Translation Model",
+                        models: prof.availableModels,
+                        baseURL: prof.baseURL,
+                        apiKey: prof.apiKey,
+                        pathMode: prof.pathMode,
+                        selectedID: Binding(
+                            get: { activeProfile?.model ?? "" },
+                            set: { newVal in
+                                config.update { s in
+                                    guard s.providerProfiles.indices.contains(pIdx) else { return }
+                                    s.providerProfiles[pIdx].model = newVal
+                                }
+                            }
+                        ),
+                        visionOnly: false,
+                        onFetchedModels: { fetched in
+                            config.update { s in
+                                guard s.providerProfiles.indices.contains(pIdx) else { return }
+                                s.providerProfiles[pIdx].availableModels = fetched
+                            }
+                        }
+                    )
+                }
+                .sheet(isPresented: $showQuickVisionPicker) {
+                    ModelPickerSheet(
+                        title: "Select Vision Model",
+                        models: prof.availableModels,
+                        baseURL: prof.baseURL,
+                        apiKey: prof.apiKey,
+                        pathMode: prof.pathMode,
+                        selectedID: Binding(
+                            get: { activeProfile?.visionModel ?? "" },
+                            set: { newVal in
+                                config.update { s in
+                                    guard s.providerProfiles.indices.contains(pIdx) else { return }
+                                    s.providerProfiles[pIdx].visionModel = newVal
+                                }
+                            }
+                        ),
+                        visionOnly: true,
+                        onFetchedModels: { fetched in
+                            config.update { s in
+                                guard s.providerProfiles.indices.contains(pIdx) else { return }
+                                s.providerProfiles[pIdx].availableModels = fetched
+                            }
+                        }
+                    )
+                }
+                .sheet(isPresented: $showQuickFallbackPicker) {
+                    ModelPickerSheet(
+                        title: "Add Fallback AI Model",
+                        models: prof.availableModels,
+                        baseURL: prof.baseURL,
+                        apiKey: prof.apiKey,
+                        pathMode: prof.pathMode,
+                        selectedID: Binding(
+                            get: { "" },
+                            set: { newVal in
+                                let clean = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !clean.isEmpty else { return }
+                                config.update { s in
+                                    guard s.providerProfiles.indices.contains(pIdx) else { return }
+                                    if !s.providerProfiles[pIdx].fallbackModels.contains(clean) {
+                                        s.providerProfiles[pIdx].fallbackModels.append(clean)
+                                    }
+                                }
+                            }
+                        ),
+                        visionOnly: false,
+                        onFetchedModels: { fetched in
+                            config.update { s in
+                                guard s.providerProfiles.indices.contains(pIdx) else { return }
+                                s.providerProfiles[pIdx].availableModels = fetched
+                            }
+                        }
+                    )
                 }
             }
 
             Section(
                 header: Text("Named AI Provider Profiles"),
-                footer: Text("Create multiple named AI providers (e.g. 'DeepSeek Fast', 'Gemini Vision', 'Local Ollama'), fetch their models with context & vision metadata, and switch globally or per app.")
+                footer: Text("Save OpenAI, Gemini, DeepSeek, Groq, OpenRouter, Claude-proxy, or Ollama profiles and switch or use them as fallbacks.")
             ) {
-                ForEach(config.settings.providerProfiles) { prof in
-                    let isSelected = prof.id == config.settings.activeProfileID
-                    HStack(spacing: 10) {
-                        Button {
-                            config.update { $0.activeProfileID = prof.id }
-                        } label: {
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .foregroundColor(isSelected ? .accentColor : .secondary)
-                        }
-                        .buttonStyle(.plain)
-
-                        NavigationLink {
-                            ProfileEditorView(profileID: prof.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
+                ForEach(config.settings.providerProfiles) { profile in
+                    NavigationLink(destination: ProfileEditorView(profileID: profile.id)) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
-                                    Text(prof.name.isEmpty ? "Unnamed Profile" : prof.name)
-                                        .font(.subheadline)
-                                        .fontWeight(isSelected ? .semibold : .regular)
-                                    if isSelected {
+                                    Text(profile.name)
+                                        .font(.headline)
+                                    if profile.id == config.settings.activeProfileID {
                                         Text("ACTIVE")
-                                            .font(.system(size: 9, weight: .bold))
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(Color.accentColor.opacity(0.16))
-                                            .foregroundColor(.accentColor)
+                                            .font(.caption2.bold())
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.green.opacity(0.2))
+                                            .foregroundColor(.green)
+                                            .cornerRadius(4)
+                                    }
+                                    if profile.id == config.settings.fallbackProfileID {
+                                        Text("BACKUP")
+                                            .font(.caption2.bold())
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.orange.opacity(0.2))
+                                            .foregroundColor(.orange)
                                             .cornerRadius(4)
                                     }
                                 }
-                                Text("\(prof.model.isEmpty ? "no model" : prof.model) · \(prof.baseURL)")
-                                    .font(.caption2)
+                                Text("\(profile.model) · \(profile.baseURL)")
+                                    .font(.caption)
                                     .foregroundColor(.secondary)
                                     .lineLimit(1)
+                                if !profile.fallbackModels.isEmpty {
+                                    Text("Fallbacks: \(profile.fallbackModels.joined(separator: " -> "))")
+                                        .font(.caption2)
+                                        .foregroundColor(.blue)
+                                        .lineLimit(1)
+                                }
                             }
+                            Spacer()
                         }
                     }
                 }
@@ -94,73 +318,182 @@ struct PrefsProvidersView: View {
                 Button {
                     addNewProfile()
                 } label: {
-                    Label("Add New AI Provider Profile", systemImage: "plus.circle.fill")
+                    Label("Add New AI Profile", systemImage: "plus.circle.fill")
+                }
+
+                Menu("Add Quick Preset Profile") {
+                    Button("OpenAI (api.openai.com/v1)") {
+                        addPreset(name: "OpenAI", url: "https://api.openai.com/v1", model: "gpt-4o-mini", vision: "gpt-4o-mini", fallbacks: ["gpt-4.1-mini", "gpt-4o"])
+                    }
+                    Button("Google Gemini (OpenAI Compat)") {
+                        addPreset(name: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash", vision: "gemini-2.5-flash", fallbacks: ["gemini-2.0-flash"])
+                    }
+                    Button("DeepSeek (api.deepseek.com/v1)") {
+                        addPreset(name: "DeepSeek", url: "https://api.deepseek.com/v1", model: "deepseek-chat", vision: "", fallbacks: ["deepseek-reasoner"])
+                    }
+                    Button("Groq (api.groq.com/openai/v1)") {
+                        addPreset(name: "Groq Fast", url: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", vision: "meta-llama/llama-4-scout-17b-16e-instruct", fallbacks: ["llama-3.1-8b-instant"])
+                    }
+                    Button("OpenRouter (openrouter.ai/api/v1)") {
+                        addPreset(name: "OpenRouter", url: "https://openrouter.ai/api/v1", model: "google/gemini-2.0-flash-001", vision: "google/gemini-2.0-flash-001", fallbacks: ["openai/gpt-4o-mini", "deepseek/deepseek-chat-v3-0324"])
+                    }
+                    Button("Qwen DashScope (Compatible Mode)") {
+                        addPreset(name: "Qwen DashScope", url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", vision: "qwen-vl-plus", fallbacks: ["qwen-turbo"])
+                    }
+                    Button("Local Ollama (127.0.0.1:11434/v1)") {
+                        addPreset(name: "Local Ollama", url: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b", vision: "qwen2.5vl:7b", fallbacks: [])
+                    }
                 }
             }
 
             Section(
-                header: Text("Dedicated Translator Credentials (Optional)"),
-                footer: Text("Leave Yandex & Youdao keys blank to use their free Web endpoints. DeepL requires either an official API key (Free/Pro) or a DeepLX server URL.")
+                header: Text("Built-in Free / API Translators (No AI Key Needed)"),
+                footer: Text("Google GTX/Web, Microsoft/Bing, and Tencent Transmart work out of the box. DeepL, Yandex, and Youdao also offer free web tiers or optional paid API keys below.")
             ) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("DeepL API Key (ends with :fx for Free)")
+                    Text("DeepL API Key or DeepLX Endpoint (optional)")
                         .font(.caption).foregroundColor(.secondary)
-                    SecureField("Optional DeepL Auth Key", text: $deeplKey)
+                    TextField("DeepL Auth Key (ends with :fx for Free)", text: stringBinding(\.deeplAPIKey))
+                        .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
+                    TextField("Custom DeepLX URL (e.g. http://127.0.0.1:1188/translate)", text: stringBinding(\.deeplCustomURL))
+                        .autocapitalization(.none).disableAutocorrection(true).keyboardType(.URL).textFieldStyle(.roundedBorder)
                 }
+
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("DeepLX Custom Endpoint URL (Optional)")
+                    Text("Yandex Cloud API Key (optional; blank uses Free Web)")
                         .font(.caption).foregroundColor(.secondary)
-                    TextField("http://127.0.0.1:1188/translate", text: $deeplURL)
-                        .autocapitalization(.none).disableAutocorrection(true)
+                    SecureField("Api-Key ...", text: stringBinding(\.yandexAPIKey))
+                        .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
                 }
+
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Yandex Cloud API Key (Optional)")
+                    Text("Youdao OpenAPI AppKey & Secret (optional)")
                         .font(.caption).foregroundColor(.secondary)
-                    SecureField("Blank = Free Yandex Web", text: $yandexKey)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Youdao OpenAPI AppKey & Secret (Optional)")
-                        .font(.caption).foregroundColor(.secondary)
-                    TextField("AppKey (blank = Free Youdao Web)", text: $youdaoKey)
-                        .autocapitalization(.none).disableAutocorrection(true)
-                    SecureField("AppSecret", text: $youdaoSecret)
+                    TextField("App Key", text: stringBinding(\.youdaoAppKey))
+                        .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
+                    SecureField("App Secret", text: stringBinding(\.youdaoAppSecret))
+                        .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
                 }
             }
         }
         .navigationTitle("Engines & Providers")
-        .onAppear {
-            let s = config.settings
-            deeplKey = s.deeplAPIKey
-            deeplURL = s.deeplCustomURL
-            yandexKey = s.yandexAPIKey
-            youdaoKey = s.youdaoAppKey
-            youdaoSecret = s.youdaoAppSecret
-        }
-        .onDisappear { saveDedicatedKeys() }
     }
 
-    private func saveDedicatedKeys() {
+    private var engineBinding: Binding<OmniTranslateEngineKind> {
+        Binding(
+            get: { config.settings.engineKind },
+            set: { val in config.update { $0.engineKind = val } }
+        )
+    }
+
+    private var activeProfileBinding: Binding<UUID?> {
+        Binding(
+            get: { config.settings.activeProfileID },
+            set: { val in config.update { $0.activeProfileID = val } }
+        )
+    }
+
+    private var fallbackProfileBinding: Binding<UUID?> {
+        Binding(
+            get: { config.settings.fallbackProfileID },
+            set: { val in config.update { $0.fallbackProfileID = val } }
+        )
+    }
+
+    private var fallbackBinding: Binding<OmniTranslateFallbackEngine> {
+        Binding(
+            get: { config.settings.fallbackEngine },
+            set: { val in config.update { $0.fallbackEngine = val } }
+        )
+    }
+
+    private func stringBinding(_ kp: WritableKeyPath<OmniTranslateSettings, String>) -> Binding<String> {
+        Binding(
+            get: { config.settings[keyPath: kp] },
+            set: { val in config.update { $0[keyPath: kp] = val } }
+        )
+    }
+
+    private func moveFallbackModel(inProfileAt pIdx: Int, from: Int, to: Int) {
         config.update { s in
-            s.deeplAPIKey = deeplKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            s.deeplCustomURL = deeplURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            s.yandexAPIKey = yandexKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            s.youdaoAppKey = youdaoKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            s.youdaoAppSecret = youdaoSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard s.providerProfiles.indices.contains(pIdx),
+                  s.providerProfiles[pIdx].fallbackModels.indices.contains(from),
+                  s.providerProfiles[pIdx].fallbackModels.indices.contains(to)
+            else { return }
+            let item = s.providerProfiles[pIdx].fallbackModels.remove(at: from)
+            s.providerProfiles[pIdx].fallbackModels.insert(item, at: to)
         }
+    }
+
+    private func removeFallbackModel(inProfileAt pIdx: Int, at idx: Int) {
+        config.update { s in
+            guard s.providerProfiles.indices.contains(pIdx),
+                  s.providerProfiles[pIdx].fallbackModels.indices.contains(idx)
+            else { return }
+            s.providerProfiles[pIdx].fallbackModels.remove(at: idx)
+        }
+    }
+
+    private func fetchModelsForActiveProfile(index: Int) {
+        guard config.settings.providerProfiles.indices.contains(index) else { return }
+        isFetchingQuickModels = true
+        let prof = config.settings.providerProfiles[index]
+        OmniTranslateClient.fetchModels(settings: config.settings, profile: prof) { res in
+            DispatchQueue.main.async {
+                isFetchingQuickModels = false
+                switch res {
+                case let .success(models):
+                    config.update { s in
+                        guard s.providerProfiles.indices.contains(index) else { return }
+                        s.providerProfiles[index].availableModels = models
+                    }
+                    testStatusText = "OK: Loaded \(models.count) models from \(prof.name)."
+                case let .failure(err):
+                    testStatusText = "Error fetching models: \(err.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func providerBadge(for profile: OmniTranslateProviderProfile) -> (icon: String, color: Color) {
+        let low = "\(profile.name) \(profile.baseURL)".lowercased()
+        if low.contains("generativelanguage") || low.contains("gemini") { return ("sparkles", .blue) }
+        if low.contains("openai") { return ("cpu.fill", .green) }
+        if low.contains("deepseek") { return ("brain.head.profile", .purple) }
+        if low.contains("groq") { return ("bolt.fill", .orange) }
+        if low.contains("openrouter") { return ("arrow.triangle.branch", .pink) }
+        if low.contains("dashscope") || low.contains("qwen") { return ("cloud.fill", .indigo) }
+        if low.contains("localhost") || low.contains("127.0.0.1") || low.contains("ollama") { return ("desktopcomputer", .teal) }
+        return ("server.rack", .cyan)
     }
 
     private func addNewProfile() {
-        let newProf = OmniTranslateProviderProfile(
-            name: "Provider \(config.settings.providerProfiles.count + 1)",
-            baseURL: "https://api.openai.com/v1",
-            apiKey: "",
-            model: "gpt-4o-mini",
-            visionModel: "gpt-4o-mini",
-            pathMode: .auto
-        )
         config.update { s in
-            s.providerProfiles.append(newProf)
-            s.activeProfileID = newProf.id
+            let p = OmniTranslateProviderProfile(
+                name: "AI Profile \(s.providerProfiles.count + 1)",
+                baseURL: "https://api.openai.com/v1",
+                apiKey: "",
+                model: "gpt-4o-mini",
+                visionModel: "gpt-4o-mini",
+                fallbackModels: []
+            )
+            s.providerProfiles.append(p)
+            s.activeProfileID = p.id
+        }
+    }
+
+    private func addPreset(name: String, url: String, model: String, vision: String, fallbacks: [String]) {
+        config.update { s in
+            let p = OmniTranslateProviderProfile(
+                name: name,
+                baseURL: url,
+                apiKey: "",
+                model: model,
+                visionModel: vision,
+                fallbackModels: fallbacks
+            )
+            s.providerProfiles.append(p)
+            s.activeProfileID = p.id
         }
     }
 
@@ -168,386 +501,468 @@ struct PrefsProvidersView: View {
         config.update { s in
             guard s.providerProfiles.count > 1 else { return }
             s.providerProfiles.remove(atOffsets: offsets)
-            if let active = s.activeProfileID, !s.providerProfiles.contains(where: { $0.id == active }) {
+            if let pid = s.activeProfileID, !s.providerProfiles.contains(where: { $0.id == pid }) {
                 s.activeProfileID = s.providerProfiles.first?.id
             }
-        }
-    }
-
-    private func testActiveEngine() {
-        saveDedicatedKeys()
-        isTestingActive = true
-        activeTestStatus = nil
-        OmniTranslateClient.testConnection(settings: config.settings) { res in
-            DispatchQueue.main.async {
-                isTestingActive = false
-                switch res {
-                case let .success(msg):
-                    activeTestStatus = msg
-                    activeTestError = false
-                case let .failure(err):
-                    activeTestStatus = err.localizedDescription
-                    activeTestError = true
-                }
+            if let fpid = s.fallbackProfileID, !s.providerProfiles.contains(where: { $0.id == fpid }) {
+                s.fallbackProfileID = nil
             }
         }
     }
 
-    private func binding<T>(_ keyPath: WritableKeyPath<OmniTranslateSettings, T>) -> Binding<T> {
-        Binding(
-            get: { config.settings[keyPath: keyPath] },
-            set: { val in config.update { $0[keyPath: keyPath] = val } }
-        )
+    private func runConnectionTest() {
+        isTesting = true
+        testStatusText = nil
+        OmniTranslateClient.testConnection(settings: config.settings) { res in
+            isTesting = false
+            switch res {
+            case let .success(msg):
+                testStatusText = msg
+            case let .failure(err):
+                testStatusText = "Error: \(err.localizedDescription)"
+            }
+        }
     }
 }
 
-// MARK: - Named AI Profile Editor + Rich Model Inspector
+// MARK: - Profile Editor
 
 struct ProfileEditorView: View {
     let profileID: UUID
     @ObservedObject private var config = OmniTranslateConfig.shared
 
-    @State private var name: String = ""
-    @State private var baseURL: String = ""
-    @State private var apiKey: String = ""
-    @State private var model: String = ""
-    @State private var visionModel: String = ""
-    @State private var pathMode: OmniTranslatePathMode = .auto
-    @State private var availableModels: [OmniTranslateModelInfo] = []
-
-    @State private var revealKey = false
     @State private var isFetchingModels = false
     @State private var isTesting = false
-    @State private var statusMsg: String?
-    @State private var statusIsErr = false
+    @State private var statusText: String?
+    @State private var showPrimaryPicker = false
+    @State private var showVisionPicker = false
+    @State private var showFallbackAddPicker = false
 
-    @State private var showModelPicker = false
-    @State private var pickingForVision = false
+    private var profileIndex: Int? {
+        config.settings.providerProfiles.firstIndex { $0.id == profileID }
+    }
+
+    private var profile: OmniTranslateProviderProfile {
+        if let idx = profileIndex {
+            return config.settings.providerProfiles[idx]
+        }
+        return OmniTranslateProviderProfile(name: "Profile", baseURL: "https://api.openai.com/v1", model: "gpt-4o-mini")
+    }
 
     var body: some View {
         Form {
-            Section(header: Text("Provider Identity & Presets")) {
-                TextField("Provider Name (e.g. Gemini Vision)", text: $name)
-                    .textFieldStyle(.roundedBorder)
-
-                Menu("Apply Quick Preset") {
-                    Button("OpenAI (gpt-4o-mini)") {
-                        applyPreset(name: "OpenAI", url: "https://api.openai.com/v1", model: "gpt-4o-mini", vision: "gpt-4o-mini")
+            Section(header: Text("Profile Identity")) {
+                TextField("Profile Name", text: fieldBinding(\.name))
+                Button {
+                    config.update {
+                        $0.activeProfileID = profileID
+                        if $0.fallbackProfileID == profileID {
+                            $0.fallbackProfileID = nil
+                        }
                     }
-                    Button("Google Gemini (OpenAI Compat)") {
-                        applyPreset(name: "Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.0-flash", vision: "gemini-2.0-flash")
-                    }
-                    Button("OpenRouter (Multi-Model + Metadata)") {
-                        applyPreset(name: "OpenRouter", url: "https://openrouter.ai/api/v1", model: "google/gemini-2.0-flash-001", vision: "google/gemini-2.0-flash-001")
-                    }
-                    Button("Groq (Llama 3.3)") {
-                        applyPreset(name: "Groq", url: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", vision: "")
-                    }
-                    Button("DeepSeek (Chat / R1)") {
-                        applyPreset(name: "DeepSeek", url: "https://api.deepseek.com/v1", model: "deepseek-chat", vision: "")
-                    }
-                    Button("Local Ollama (127.0.0.1:11434)") {
-                        applyPreset(name: "Local Ollama", url: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b", vision: "")
+                } label: {
+                    HStack {
+                        Text(config.settings.activeProfileID == profileID ? "Currently Active Profile" : "Set as Active Profile")
+                        Spacer()
+                        if config.settings.activeProfileID == profileID {
+                            Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                        }
                     }
                 }
-            }
 
-            Section(header: Text("Endpoint & Authentication")) {
-                TextField("Base URL", text: $baseURL)
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
-                    .keyboardType(.URL)
-
-                HStack {
-                    if revealKey {
-                        TextField("API Key (optional for local)", text: $apiKey)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                    } else {
-                        SecureField("API Key (optional for local)", text: $apiKey)
+                if config.settings.activeProfileID != profileID {
+                    Button {
+                        config.update {
+                            $0.fallbackProfileID = ($0.fallbackProfileID == profileID) ? nil : profileID
+                        }
+                    } label: {
+                        HStack {
+                            Text(config.settings.fallbackProfileID == profileID ? "Currently Backup Profile" : "Set as Backup Profile")
+                            Spacer()
+                            if config.settings.fallbackProfileID == profileID {
+                                Image(systemName: "checkmark.circle.fill").foregroundColor(.orange)
+                            }
+                        }
                     }
-                    Button { revealKey.toggle() } label: {
-                        Image(systemName: revealKey ? "eye.slash" : "eye").foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
                 }
 
-                Picker("Endpoint Path", selection: $pathMode) {
-                    ForEach(OmniTranslatePathMode.allCases, id: \.self) { m in
-                        Text(m.displayName).tag(m)
-                    }
+                Button {
+                    var copy = profile
+                    copy.id = UUID()
+                    copy.name = "\(profile.name) Copy"
+                    config.update { $0.providerProfiles.append(copy) }
+                    statusText = "OK: Duplicated profile as \"\(copy.name)\"."
+                } label: {
+                    Label("Duplicate Profile", systemImage: "doc.on.doc")
                 }
             }
 
             Section(
-                header: Text("Models & Capabilities"),
-                footer: Text("Fetch Models reads context window length, image/vision input support, and reasoning/thinking capabilities when exposed by the provider (or infers them from model IDs).")
+                header: Text("Endpoint & Credentials"),
+                footer: Text("Auto path mode appends /v1/chat/completions unless your URL already ends with a version segment like /v1, /v1beta, or /openai.")
             ) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Primary Translation Model")
-                            .font(.caption).foregroundColor(.secondary)
-                        Spacer()
-                        if let info = availableModels.first(where: { $0.id == model }) {
-                            ModelBadgesRow(info: info)
-                        }
-                    }
-                    HStack {
-                        TextField("e.g. gpt-4o-mini", text: $model)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        Button("Browse") {
-                            pickingForVision = false
-                            showModelPicker = true
-                        }
-                        .disabled(availableModels.isEmpty)
+                TextField("Base URL (e.g. https://api.openai.com/v1)", text: fieldBinding(\.baseURL))
+                    .autocapitalization(.none).disableAutocorrection(true).keyboardType(.URL)
+                SecureField("API Key", text: fieldBinding(\.apiKey))
+                    .autocapitalization(.none).disableAutocorrection(true)
+                Picker("Endpoint Path Mode", selection: fieldBinding(\.pathMode)) {
+                    ForEach(OmniTranslatePathMode.allCases, id: \.self) { m in
+                        Text(m.displayName).tag(m)
                     }
                 }
+                TextField("Extra Header (optional, e.g. HTTP-Referer: https://app)", text: fieldBinding(\.organizationOrExtraHeader))
+                    .autocapitalization(.none).disableAutocorrection(true)
+            }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Vision Model (Images & Direct Vision AI)")
-                            .font(.caption).foregroundColor(.secondary)
-                        Spacer()
-                        let vID = visionModel.isEmpty ? model : visionModel
-                        if let info = availableModels.first(where: { $0.id == vID }) {
-                            ModelBadgesRow(info: info)
-                        }
-                    }
-                    HStack {
-                        TextField("Leave blank to reuse Primary Model", text: $visionModel)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        Button("Browse") {
-                            pickingForVision = true
-                            showModelPicker = true
-                        }
-                        .disabled(availableModels.isEmpty)
+            Section(
+                header: Text("Primary & Vision Models"),
+                footer: Text("Tap Select to choose from fetched server models or popular suggestions. Use Fetch Models below to pull the live catalog from your endpoint.")
+            ) {
+                HStack {
+                    TextField("Primary Translation Model", text: fieldBinding(\.model))
+                        .autocapitalization(.none).disableAutocorrection(true)
+                    Button("Select") {
+                        showPrimaryPicker = true
                     }
                 }
 
                 HStack {
-                    Button {
-                        fetchNow()
-                    } label: {
-                        if isFetchingModels { ProgressView() } else { Text("Fetch Models (\(availableModels.count))") }
+                    TextField("Vision Model (blank = same)", text: fieldBinding(\.visionModel))
+                        .autocapitalization(.none).disableAutocorrection(true)
+                    Button("Select") {
+                        showVisionPicker = true
                     }
-                    .disabled(isFetchingModels)
-
-                    Spacer()
-
-                    Button {
-                        testNow()
-                    } label: {
-                        if isTesting { ProgressView() } else { Text("Test Profile").fontWeight(.semibold) }
-                    }
-                    .disabled(isTesting)
                 }
 
-                if let statusMsg {
-                    Text(statusMsg)
+                HStack {
+                    Button(isFetchingModels ? "Fetching Models..." : "Fetch Available Models") {
+                        fetchModels()
+                    }
+                    .disabled(isFetchingModels)
+                    Spacer()
+                    if isFetchingModels { ProgressView() }
+                }
+
+                HStack {
+                    Button(isTesting ? "Testing..." : "Test This Profile") {
+                        testThisProfile()
+                    }
+                    .disabled(isTesting)
+                    Spacer()
+                    if isTesting { ProgressView() }
+                }
+
+                if let statusText {
+                    Text(statusText)
                         .font(.caption)
-                        .foregroundColor(statusIsErr ? .red : .green)
+                        .foregroundColor(statusText.hasPrefix("OK") ? .green : .orange)
+                }
+            }
+
+            Section(
+                header: Text("Fallback AI Models (Ordered)"),
+                footer: Text("If the primary model fails (HTTP error, rate limit, or unsupported model), OmniTranslate automatically falls back through this list before trying another profile or free engine.")
+            ) {
+                ForEach(Array(profile.fallbackModels.enumerated()), id: \.offset) { idx, modelName in
+                    HStack {
+                        Text("#\(idx + 1)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundColor(.secondary)
+                        Text(modelName)
+                        Spacer()
+                        if idx > 0 {
+                            Button {
+                                mutateProfile { p in
+                                    let moved = p.fallbackModels.remove(at: idx)
+                                    p.fallbackModels.insert(moved, at: idx - 1)
+                                }
+                            } label: {
+                                Image(systemName: "arrow.up.circle").foregroundColor(.blue)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        Button {
+                            mutateProfile { p in
+                                p.fallbackModels.remove(at: idx)
+                            }
+                        } label: {
+                            Image(systemName: "minus.circle.fill").foregroundColor(.red)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+
+                Button {
+                    showFallbackAddPicker = true
+                } label: {
+                    Label("Add Fallback Model", systemImage: "plus.circle.fill")
                 }
             }
         }
-        .navigationTitle(name.isEmpty ? "Edit Profile" : name)
-        .onAppear { loadProfile() }
-        .onDisappear { saveProfile() }
-        .sheet(isPresented: $showModelPicker) {
+        .navigationTitle(profile.name)
+        .sheet(isPresented: $showPrimaryPicker) {
             ModelPickerSheet(
-                models: availableModels,
-                selectedID: pickingForVision ? visionModel : model,
-                forVision: pickingForVision
-            ) { chosenID in
-                if pickingForVision {
-                    visionModel = chosenID
-                } else {
-                    model = chosenID
+                title: "Select Translation Model",
+                models: profile.availableModels,
+                baseURL: profile.baseURL,
+                apiKey: profile.apiKey,
+                pathMode: profile.pathMode,
+                selectedID: fieldBinding(\.model),
+                visionOnly: false,
+                onFetchedModels: { fetched in
+                    mutateProfile { $0.availableModels = fetched }
                 }
-                saveProfile()
-            }
+            )
+        }
+        .sheet(isPresented: $showVisionPicker) {
+            ModelPickerSheet(
+                title: "Select Vision Model",
+                models: profile.availableModels,
+                baseURL: profile.baseURL,
+                apiKey: profile.apiKey,
+                pathMode: profile.pathMode,
+                selectedID: fieldBinding(\.visionModel),
+                visionOnly: true,
+                onFetchedModels: { fetched in
+                    mutateProfile { $0.availableModels = fetched }
+                }
+            )
+        }
+        .sheet(isPresented: $showFallbackAddPicker) {
+            ModelPickerSheet(
+                title: "Add Fallback AI Model",
+                models: profile.availableModels,
+                baseURL: profile.baseURL,
+                apiKey: profile.apiKey,
+                pathMode: profile.pathMode,
+                selectedID: Binding(
+                    get: { "" },
+                    set: { newVal in
+                        let clean = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !clean.isEmpty else { return }
+                        mutateProfile { p in
+                            if !p.fallbackModels.contains(clean) {
+                                p.fallbackModels.append(clean)
+                            }
+                        }
+                    }
+                ),
+                visionOnly: false,
+                onFetchedModels: { fetched in
+                    mutateProfile { $0.availableModels = fetched }
+                }
+            )
         }
     }
 
-    private func currentSnapshotProfile() -> OmniTranslateProviderProfile {
-        OmniTranslateProviderProfile(
-            id: profileID,
-            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
-            model: model.trimmingCharacters(in: .whitespacesAndNewlines),
-            visionModel: visionModel.trimmingCharacters(in: .whitespacesAndNewlines),
-            pathMode: pathMode,
-            availableModels: availableModels
+    private func mutateProfile(_ block: (inout OmniTranslateProviderProfile) -> Void) {
+        config.update { s in
+            guard let idx = s.providerProfiles.firstIndex(where: { $0.id == profileID }) else { return }
+            block(&s.providerProfiles[idx])
+        }
+    }
+
+    private func fieldBinding<T>(_ kp: WritableKeyPath<OmniTranslateProviderProfile, T>) -> Binding<T> {
+        Binding(
+            get: { profile[keyPath: kp] },
+            set: { val in
+                mutateProfile { $0[keyPath: kp] = val }
+            }
         )
     }
 
-    private func loadProfile() {
-        guard let p = config.settings.providerProfiles.first(where: { $0.id == profileID }) else { return }
-        name = p.name
-        baseURL = p.baseURL
-        apiKey = p.apiKey
-        model = p.model
-        visionModel = p.visionModel
-        pathMode = p.pathMode
-        availableModels = p.availableModels
-    }
-
-    private func saveProfile() {
-        let updated = currentSnapshotProfile()
-        config.update { s in
-            if let idx = s.providerProfiles.firstIndex(where: { $0.id == profileID }) {
-                s.providerProfiles[idx] = updated
-            }
-        }
-    }
-
-    private func applyPreset(name: String, url: String, model: String, vision: String) {
-        if self.name.hasPrefix("Provider ") || self.name == "Default OpenAI" || self.name.isEmpty {
-            self.name = name
-        }
-        baseURL = url
-        self.model = model
-        visionModel = vision
-        pathMode = .auto
-        saveProfile()
-        statusMsg = "Applied \(name) preset."
-        statusIsErr = false
-    }
-
-    private func fetchNow() {
-        saveProfile()
+    private func fetchModels() {
         isFetchingModels = true
-        statusMsg = nil
-        OmniTranslateClient.fetchModels(settings: config.settings, profile: currentSnapshotProfile()) { res in
-            DispatchQueue.main.async {
-                isFetchingModels = false
-                switch res {
-                case let .success(list):
-                    availableModels = list
-                    if model.isEmpty, let first = list.first { model = first.id }
-                    saveProfile()
-                    let visionCount = list.filter(\.inferredSupportsVision).count
-                    statusMsg = "Fetched \(list.count) model(s) (\(visionCount) with Vision)."
-                    statusIsErr = false
-                case let .failure(err):
-                    statusMsg = err.localizedDescription
-                    statusIsErr = true
-                }
+        statusText = nil
+        OmniTranslateClient.fetchModels(settings: config.settings, profile: profile) { res in
+            isFetchingModels = false
+            switch res {
+            case let .success(infos):
+                mutateProfile { $0.availableModels = infos }
+                statusText = "OK: Fetched \(infos.count) models."
+            case let .failure(err):
+                statusText = "Error: \(err.localizedDescription)"
             }
         }
     }
 
-    private func testNow() {
-        saveProfile()
+    private func testThisProfile() {
         isTesting = true
-        statusMsg = nil
+        statusText = nil
         OmniTranslateClient.testConnection(
             settings: config.settings,
-            overrideProfile: currentSnapshotProfile(),
+            overrideProfile: profile,
             overrideEngine: .customAIProfile
         ) { res in
-            DispatchQueue.main.async {
-                isTesting = false
-                switch res {
-                case let .success(msg):
-                    statusMsg = msg
-                    statusIsErr = false
-                case let .failure(err):
-                    statusMsg = err.localizedDescription
-                    statusIsErr = true
-                }
+            isTesting = false
+            switch res {
+            case let .success(msg): statusText = msg
+            case let .failure(err): statusText = "Error: \(err.localizedDescription)"
             }
         }
     }
 }
 
-struct ModelBadgesRow: View {
-    let info: OmniTranslateModelInfo
+// MARK: - Searchable Model Picker Sheet (Fetched + Suggested + Live Fetch)
+
+struct ModelPickerSheet: View {
+    let title: String
+    let models: [OmniTranslateModelInfo]
+    var baseURL: String = ""
+    var apiKey: String = ""
+    var pathMode: OmniTranslatePathMode = .auto
+    @Binding var selectedID: String
+    let visionOnly: Bool
+    var onFetchedModels: (([OmniTranslateModelInfo]) -> Void)? = nil
+
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var searchText = ""
+    @State private var onlyVisionFilter = false
+    @State private var customInput = ""
+    @State private var liveFetched: [OmniTranslateModelInfo] = []
+    @State private var isFetching = false
+    @State private var fetchError: String?
+
+    private var combinedModels: [OmniTranslateModelInfo] {
+        let primaryList = liveFetched.isEmpty ? models : liveFetched
+        let suggested = OmniTranslateConfig.popularModelSuggestions(for: baseURL)
+        var merged = primaryList
+        for s in suggested where !merged.contains(where: { $0.id.caseInsensitiveCompare(s.id) == .orderedSame }) {
+            merged.append(s)
+        }
+        return merged
+    }
+
+    private var filtered: [OmniTranslateModelInfo] {
+        let base = combinedModels.filter { item in
+            if onlyVisionFilter && !item.inferredSupportsVision { return false }
+            let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if q.isEmpty { return true }
+            return item.id.lowercased().contains(q)
+                || (item.displayName?.lowercased().contains(q) ?? false)
+        }
+        return base
+    }
 
     var body: some View {
-        HStack(spacing: 4) {
-            if let ctx = info.formattedContextLabel {
-                badge(ctx, color: .blue)
+        NavigationView {
+            List {
+                Section(header: Text("Custom Model ID")) {
+                    HStack {
+                        TextField("Enter model ID manually...", text: $customInput)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                        Button("Use") {
+                            let clean = customInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !clean.isEmpty {
+                                selectedID = clean
+                                presentationMode.wrappedValue.dismiss()
+                            }
+                        }
+                        .disabled(customInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+
+                if !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Section {
+                        HStack {
+                            Button(isFetching ? "Fetching Live Models..." : "Fetch Live Models from Server") {
+                                runLiveFetch()
+                            }
+                            .disabled(isFetching)
+                            Spacer()
+                            if isFetching { ProgressView() }
+                        }
+                        if let fetchError {
+                            Text(fetchError)
+                                .font(.caption)
+                                .foregroundColor(.orange)
+                        }
+                    }
+                }
+
+                Section(header: Text(liveFetched.isEmpty && models.isEmpty ? "Suggested Models (\(filtered.count))" : "Available & Suggested Models (\(filtered.count))")) {
+                    HStack {
+                        Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+                        TextField("Search models...", text: $searchText)
+                            .autocapitalization(.none).disableAutocorrection(true)
+                    }
+                    Toggle("Vision-Capable Models Only", isOn: $onlyVisionFilter)
+
+                    ForEach(filtered) { item in
+                        Button {
+                            selectedID = item.id
+                            presentationMode.wrappedValue.dismiss()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.id)
+                                        .font(.subheadline.bold())
+                                        .foregroundColor(.primary)
+                                    HStack(spacing: 6) {
+                                        if let ctx = item.formattedContextLabel {
+                                            badge(ctx, color: .blue)
+                                        }
+                                        if item.inferredSupportsVision {
+                                            badge("Vision", color: .green)
+                                        }
+                                        if item.inferredSupportsReasoning {
+                                            badge("Thinking", color: .purple)
+                                        }
+                                    }
+                                }
+                                Spacer()
+                                if item.id == selectedID {
+                                    Image(systemName: "checkmark").foregroundColor(.accentColor)
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            if info.inferredSupportsVision {
-                badge("Vision", color: .green)
+            .navigationTitle(title)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { presentationMode.wrappedValue.dismiss() }
+                }
             }
-            if info.inferredSupportsReasoning {
-                badge("Think", color: .purple)
+            .onAppear {
+                onlyVisionFilter = visionOnly
+            }
+        }
+    }
+
+    private func runLiveFetch() {
+        isFetching = true
+        fetchError = nil
+        let tempProfile = OmniTranslateProviderProfile(
+            name: "Temp",
+            baseURL: baseURL,
+            apiKey: apiKey,
+            model: selectedID.isEmpty ? "gpt-4o-mini" : selectedID,
+            pathMode: pathMode
+        )
+        OmniTranslateClient.fetchModels(settings: OmniTranslateConfig.shared.settings, profile: tempProfile) { res in
+            DispatchQueue.main.async {
+                isFetching = false
+                switch res {
+                case let .success(infos):
+                    liveFetched = infos
+                    onFetchedModels?(infos)
+                case let .failure(err):
+                    fetchError = err.localizedDescription
+                }
             }
         }
     }
 
     private func badge(_ text: String, color: Color) -> some View {
         Text(text)
-            .font(.system(size: 9, weight: .bold))
-            .padding(.horizontal, 5)
+            .font(.caption2.bold())
+            .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(color.opacity(0.16))
+            .background(color.opacity(0.15))
             .foregroundColor(color)
             .cornerRadius(4)
-    }
-}
-
-struct ModelPickerSheet: View {
-    let models: [OmniTranslateModelInfo]
-    let selectedID: String
-    let forVision: Bool
-    let onSelect: (String) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-    @State private var visionOnly = false
-
-    private var filtered: [OmniTranslateModelInfo] {
-        models.filter { info in
-            if visionOnly && !info.inferredSupportsVision { return false }
-            if query.isEmpty { return true }
-            return info.id.localizedCaseInsensitiveContains(query)
-                || (info.displayName?.localizedCaseInsensitiveContains(query) ?? false)
-        }
-    }
-
-    var body: some View {
-        NavigationView {
-            List {
-                Toggle("Show Vision-Capable Models Only", isOn: $visionOnly)
-
-                ForEach(filtered) { item in
-                    Button {
-                        onSelect(item.id)
-                        dismiss()
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.id)
-                                    .font(.subheadline)
-                                    .foregroundColor(.primary)
-                                ModelBadgesRow(info: item)
-                            }
-                            Spacer()
-                            if item.id == selectedID {
-                                Image(systemName: "checkmark")
-                                    .foregroundColor(.accentColor)
-                            }
-                        }
-                    }
-                }
-            }
-            .searchable(text: $query, prompt: "Search models...")
-            .navigationTitle(forVision ? "Choose Vision Model" : "Choose Model")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
-            }
-            .onAppear {
-                if forVision { visionOnly = true }
-            }
-        }
-        .navigationViewStyle(.stack)
     }
 }

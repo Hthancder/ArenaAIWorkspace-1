@@ -33,7 +33,7 @@ OmniTranslate_CFLAGS += -FFrameworks/OmniTranslateCore.xcframework/ios-arm64_arm
 OmniTranslate_LDFLAGS += -FFrameworks/OmniTranslateCore.xcframework/ios-arm64_arm64e -framework OmniTranslateCore
 OmniTranslate_SWIFTFLAGS += -FFrameworks/OmniTranslateCore.xcframework/ios-arm64_arm64e -framework OmniTranslateCore
 
-OmniTranslate_FRAMEWORKS += UIKit Vision WebKit AVFoundation QuartzCore CoreGraphics
+OmniTranslate_FRAMEWORKS += UIKit Vision WebKit AVFoundation QuartzCore CoreGraphics CoreImage
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 

@@ -7,6 +7,7 @@
 @interface NSObject (OmniTranslateBridge)
 + (instancetype)shared;
 - (void)attachToWindow:(UIWindow *)window;
+- (void)attachToActiveWindows;
 - (void)handleShakeInWindow:(UIWindow *)window;
 @end
 
@@ -18,54 +19,47 @@ static id OT_Bridge(void) {
     return nil;
 }
 
+static BOOL OT_IsAttachableWindow(UIWindow *win) {
+    if (!win || win.windowLevel != UIWindowLevelNormal) return NO;
+    NSString *clsName = NSStringFromClass([win class]);
+    if ([clsName containsString:@"TextEffects"] ||
+        [clsName containsString:@"WriteNow"] ||
+        [clsName containsString:@"OmniTranslate"] ||
+        [clsName containsString:@"RealtimeGame"] ||
+        [clsName containsString:@"InteractiveHighlight"]) {
+        return NO;
+    }
+    return YES;
+}
+
 %group OmniTranslateUniversal
 
 %hook UIWindow
 
 - (void)becomeKeyWindow {
     %orig;
-    if (self.windowLevel == UIWindowLevelNormal) {
-        NSString *clsName = NSStringFromClass([self class]);
-        if (![clsName containsString:@"TextEffects"] &&
-            ![clsName containsString:@"WriteNow"] &&
-            ![clsName containsString:@"OmniTranslate"] &&
-            ![clsName containsString:@"RealtimeGame"] &&
-            ![clsName containsString:@"InteractiveHighlight"]) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [OT_Bridge() attachToWindow:self];
-            });
-        }
+    if (OT_IsAttachableWindow(self)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [OT_Bridge() attachToWindow:self];
+        });
     }
 }
 
 - (void)makeKeyAndVisible {
     %orig;
-    if (self.windowLevel == UIWindowLevelNormal) {
-        NSString *clsName = NSStringFromClass([self class]);
-        if (![clsName containsString:@"TextEffects"] &&
-            ![clsName containsString:@"WriteNow"] &&
-            ![clsName containsString:@"OmniTranslate"] &&
-            ![clsName containsString:@"RealtimeGame"] &&
-            ![clsName containsString:@"InteractiveHighlight"]) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [OT_Bridge() attachToWindow:self];
-            });
-        }
+    if (OT_IsAttachableWindow(self)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [OT_Bridge() attachToWindow:self];
+        });
     }
 }
 
 - (void)motionEnded:(UIEventSubtype)motion withEvent:(UIEvent *)event {
     %orig;
-    if (motion == UIEventSubtypeMotionShake && self.windowLevel == UIWindowLevelNormal) {
-        NSString *clsName = NSStringFromClass([self class]);
-        if (![clsName containsString:@"TextEffects"] &&
-            ![clsName containsString:@"WriteNow"] &&
-            ![clsName containsString:@"OmniTranslate"] &&
-            ![clsName containsString:@"RealtimeGame"]) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [OT_Bridge() handleShakeInWindow:self];
-            });
-        }
+    if (motion == UIEventSubtypeMotionShake && OT_IsAttachableWindow(self)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [OT_Bridge() handleShakeInWindow:self];
+        });
     }
 }
 
@@ -76,4 +70,15 @@ static id OT_Bridge(void) {
 %ctor {
     HBLogDebug(@"OmniTranslate loaded!");
     %init(OmniTranslateUniversal);
+
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                      object:nil
+                                                       queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(__unused NSNotification *note) {
+        [OT_Bridge() attachToActiveWindows];
+    }];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [OT_Bridge() attachToActiveWindows];
+    });
 }
