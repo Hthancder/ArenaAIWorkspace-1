@@ -1707,10 +1707,10 @@ public final class OmniTranslateConfig: ObservableObject {
     }
 
     public func update(_ transform: (inout OmniTranslateSettings) -> Void) {
-        let applyUpdate: () -> OmniTranslateSettings = {
-            self.stateLock.lock()
-            var next = self.settings
-            transform(&next)
+        func runLockedUpdate(_ fn: (inout OmniTranslateSettings) -> Void) -> OmniTranslateSettings {
+            stateLock.lock()
+            var next = settings
+            fn(&next)
             next.updatedAt = Date().timeIntervalSince1970
             // Keep active profile synced with top-level baseURL/apiKey/model/visionModel/fallbackModels
             if let pid = next.activeProfileID, let idx = next.providerProfiles.firstIndex(where: { $0.id == pid }) {
@@ -1722,21 +1722,19 @@ public final class OmniTranslateConfig: ObservableObject {
                 next.pathMode = next.providerProfiles[idx].pathMode
                 next.availableModels = next.providerProfiles[idx].availableModels
             }
-            self.settings = next
-            self.cachedEffective = nil
-            self.stateLock.unlock()
+            settings = next
+            cachedEffective = nil
+            stateLock.unlock()
             return next
         }
 
         let committed: OmniTranslateSettings
         if Thread.isMainThread {
-            committed = applyUpdate()
+            committed = runLockedUpdate(transform)
         } else {
-            var temp: OmniTranslateSettings!
-            DispatchQueue.main.sync {
-                temp = applyUpdate()
+            committed = DispatchQueue.main.sync {
+                runLockedUpdate(transform)
             }
-            committed = temp
         }
 
         let synced = saveToStore(committed)
