@@ -60,16 +60,20 @@ enum ScreenTextScanner {
     private static let sharedGraySpace = CGColorSpaceCreateDeviceGray()
     private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
     private static let supportedAccurateVisionLanguages: Set<String> = {
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .accurate
         if #available(iOS 16.0, *) {
-            return Set((try? VNRecognizeTextRequest.supportedRecognitionLanguages(for: .accurate, revision: VNRecognizeTextRequestRevision3)) ?? [])
+            req.revision = VNRecognizeTextRequestRevision3
         }
-        return Set((try? VNRecognizeTextRequest.supportedRecognitionLanguages(for: .accurate, revision: VNRecognizeTextRequestRevision2)) ?? [])
+        return Set((try? req.supportedRecognitionLanguages()) ?? [])
     }()
     private static let supportedFastVisionLanguages: Set<String> = {
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .fast
         if #available(iOS 16.0, *) {
-            return Set((try? VNRecognizeTextRequest.supportedRecognitionLanguages(for: .fast, revision: VNRecognizeTextRequestRevision3)) ?? [])
+            req.revision = VNRecognizeTextRequestRevision3
         }
-        return Set((try? VNRecognizeTextRequest.supportedRecognitionLanguages(for: .fast, revision: VNRecognizeTextRequestRevision2)) ?? [])
+        return Set((try? req.supportedRecognitionLanguages()) ?? [])
     }()
     private static let listItemRegex = try? NSRegularExpression(pattern: #"^\d+[\.\)\:]\s*"#, options: [])
 

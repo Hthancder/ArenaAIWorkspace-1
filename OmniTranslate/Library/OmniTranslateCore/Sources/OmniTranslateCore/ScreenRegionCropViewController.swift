@@ -214,14 +214,16 @@ final class ScreenRegionCropViewController: UIViewController {
                 : eff.defaultTargetLanguage
             let sysPrompt = OmniTranslateClient.buildGameSystemPrompt(
                 targetLanguage: targetLang,
-                customSystemPrompt: eff.customSystemPrompt
+                glossary: "",
+                recentHistory: [],
+                settings: eff,
+                numberedBatch: true
             )
 
             OmniTranslateClient.chatCompletion(
                 systemPrompt: sysPrompt,
                 userPrompt: numbered,
                 targetLanguageForFreeFallback: targetLang,
-                temperature: 0.2,
                 settings: eff
             ) { [weak self] result in
                 DispatchQueue.main.async {
