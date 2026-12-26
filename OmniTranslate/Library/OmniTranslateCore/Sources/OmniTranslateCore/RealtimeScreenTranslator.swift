@@ -420,13 +420,17 @@ final class RealtimeScreenTranslator: NSObject {
         presentOCRInspector(in: window)
     }
 
-    func openSettings(in window: UIWindow) {
+    func openSettings(in window: UIWindow, presenterOverride: UIViewController? = nil, onApplied: (() -> Void)? = nil) {
         sourceWindow = sourceWindow ?? window
+        OmniTranslateConfig.shared.reload()
         syncOptionsFromConfig()
-        let presenter = hudController ?? Self.findTopViewController(in: window)
+        let presenter = presenterOverride ?? hudController ?? Self.findTopViewController(in: window)
         guard let presenter else { return }
         let sheet = RealtimeGameSettingsController(options: options, glossary: gameGlossary) { [weak self] updated, newGlossary in
-            guard let self else { return }
+            guard let self else {
+                onApplied?()
+                return
+            }
             self.options = updated
             self.saveOptions()
             self.saveGlossary(newGlossary)
@@ -450,6 +454,7 @@ final class RealtimeScreenTranslator: NSObject {
                     self.triggerScanCycle(force: true)
                 }
             }
+            onApplied?()
         }
         sheet.onOpenRegionManager = { [weak self] in
             self?.presentRegionManager(in: window)
@@ -473,6 +478,7 @@ final class RealtimeScreenTranslator: NSObject {
     }
 
     private func syncOptionsFromConfig() {
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         let eff = OmniTranslateConfig.shared.effectiveSettings()
         options.targetLanguage = eff.defaultTargetLanguage
         options.bgStyle = eff.defaultOverlayStyle
@@ -2735,6 +2741,7 @@ private final class RealtimeGameOverlayViewController: UIViewController {
     @objc private func didTapCompare() { onToggleCompare?() }
 
     @objc private func didTapSettings() {
+        OmniTranslateConfig.shared.reload()
         let sheet = RealtimeGameSettingsController(options: options, glossary: glossary) { [weak self] updated, newGlossary in
             guard let self else { return }
             self.options = updated
@@ -3369,6 +3376,7 @@ private final class RealtimeOCRInspectorViewController: UIViewController {
         scopeSegment.selectedSegmentIndex = 0
         scopeSegment.selectedSegmentTintColor = UIColor.systemMint.withAlphaComponent(0.35)
         scopeSegment.setTitleTextAttributes([.foregroundColor: UIColor.white, .font: UIFont.systemFont(ofSize: 11, weight: .semibold)], for: .normal)
+        scopeSegment.addTarget(self, action: #selector(scopeSegmentChanged), for: .valueChanged)
 
         minPctSlider.minimumValue = 0.0
         minPctSlider.maximumValue = 8.0
@@ -3429,6 +3437,18 @@ private final class RealtimeOCRInspectorViewController: UIViewController {
             maxPctLabel.text = String(format: "Max Size: %.1f%%", maxPctSlider.value)
         }
         confLabel.text = "Min Clarity: \(Int(round(confSlider.value * 100)))%"
+    }
+
+    @objc private func scopeSegmentChanged() {
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
+        let target = (scopeSegment.selectedSegmentIndex == 0)
+            ? OmniTranslateConfig.shared.effectiveSettings()
+            : OmniTranslateConfig.shared.settings
+        minPctSlider.value = Float(min(8.0, target.minTextHeightPercent))
+        maxPctSlider.value = Float(target.maxTextHeightPercent >= 35.0 ? 35.0 : max(2.0, target.maxTextHeightPercent))
+        confSlider.value = Float(target.minOCRConfidence)
+        updateSliderLabels()
+        rebuildDetectedBoxes()
     }
 
     @objc private func sliderChanged() {
@@ -3652,10 +3672,7 @@ private final class RealtimeGameSettingsController: UIViewController {
     private var selectedOCREngine: OmniTranslateOCREngine
     private var selectedFontFamily: OmniTranslateFontFamily
 
-    private let languages = [
-        "Vietnamese", "English", "Chinese", "Japanese", "Korean",
-        "Thai", "Indonesian", "French", "German", "Spanish", "Russian", "Portuguese",
-    ]
+    private let languages = OmniTranslateConfig.supportedLanguages
 
     private let scopeControl = UISegmentedControl(items: ["Global (Sync)", "This App Override"])
     private let scopeHintLbl = UILabel()
@@ -3663,6 +3680,7 @@ private final class RealtimeGameSettingsController: UIViewController {
 
     private let engineBtn = UIButton(type: .system)
     private let profileBtn = UIButton(type: .system)
+    private let addProviderBtn = UIButton(type: .system)
     private let modelBtn = UIButton(type: .system)
     private let backupModelsBtn = UIButton(type: .system)
     private let fallbackBtn = UIButton(type: .system)
@@ -3695,6 +3713,9 @@ private final class RealtimeGameSettingsController: UIViewController {
     private let maxPctLbl = UILabel()
     private let confLbl = UILabel()
 
+    private let ocrAutoDetectSwitch = UISwitch()
+    private let typewriterDebounceSwitch = UISwitch()
+    private let persistentCacheSwitch = UISwitch()
     private let instantClearSwitch = UISwitch()
     private let matchInkSwitch = UISwitch()
     private let dualLangSwitch = UISwitch()
@@ -3714,6 +3735,7 @@ private final class RealtimeGameSettingsController: UIViewController {
         glossary: String,
         onApply: @escaping (RealtimeTranslateOptions, String) -> Void
     ) {
+        OmniTranslateConfig.shared.reload()
         self.options = options
         self.glossary = glossary
         self.onApply = onApply
@@ -3729,6 +3751,10 @@ private final class RealtimeGameSettingsController: UIViewController {
         super.init(nibName: nil, bundle: nil)
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -3737,8 +3763,15 @@ private final class RealtimeGameSettingsController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 0.06, green: 0.08, blue: 0.12, alpha: 1.0)
+        OmniTranslateConfig.shared.reload()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleExternalConfigUpdate),
+            name: OmniTranslateConfig.settingsDidUpdateNotification,
+            object: nil
+        )
+
         let global = OmniTranslateConfig.shared.settings
-        let eff = OmniTranslateConfig.shared.effectiveSettings()
         let bid = Bundle.main.bundleIdentifier ?? ""
         let currentOv = bid.isEmpty ? nil : global.appOverrides.first(where: { $0.bundleID.caseInsensitiveCompare(bid) == .orderedSame })
         let hasAppOverride = (currentOv?.overrideCount ?? 0) > 0
@@ -3779,11 +3812,14 @@ private final class RealtimeGameSettingsController: UIViewController {
         resetAppOverridesBtn.addTarget(self, action: #selector(didTapResetAppOverrides), for: .touchUpInside)
         updateScopeHint()
 
-        for btn in [engineBtn, profileBtn, modelBtn, backupModelsBtn, fallbackBtn, langBtn, ocrEngineBtn, fontFamilyBtn] {
+        for btn in [engineBtn, profileBtn, addProviderBtn, modelBtn, backupModelsBtn, fallbackBtn, langBtn, ocrEngineBtn, fontFamilyBtn] {
             stylePickerButton(btn)
         }
+        addProviderBtn.setTitle("  + Add New AI Provider...", for: .normal)
+        addProviderBtn.tintColor = .systemGreen
         engineBtn.addTarget(self, action: #selector(didTapEnginePicker), for: .touchUpInside)
         profileBtn.addTarget(self, action: #selector(didTapProfilePicker), for: .touchUpInside)
+        addProviderBtn.addTarget(self, action: #selector(didTapAddProvider), for: .touchUpInside)
         modelBtn.addTarget(self, action: #selector(didTapModelPicker), for: .touchUpInside)
         backupModelsBtn.addTarget(self, action: #selector(didTapBackupModels), for: .touchUpInside)
         fallbackBtn.addTarget(self, action: #selector(didTapFallbackPicker), for: .touchUpInside)
@@ -3803,73 +3839,41 @@ private final class RealtimeGameSettingsController: UIViewController {
         testStatusLbl.numberOfLines = 2
         testStatusLbl.isHidden = true
 
-        recogControl.selectedSegmentIndex = OmniTranslateRecognitionMode.allCases.firstIndex(of: eff.recognitionMode) ?? 0
         styleSegmented(recogControl)
-
-        promptControl.selectedSegmentIndex = OmniTranslatePromptStyle.allCases.firstIndex(of: eff.promptStyle) ?? 0
         styleSegmented(promptControl)
-
-        styleControl.selectedSegmentIndex = OmniTranslateOverlayStyle.allCases.firstIndex(of: eff.defaultOverlayStyle) ?? 0
         styleSegmented(styleControl)
-
-        layoutControl.selectedSegmentIndex = RealtimeLayoutMode.allCases.firstIndex(of: options.layoutMode) ?? 0
         styleSegmented(layoutControl)
-
-        fontSizeModeControl.selectedSegmentIndex = (eff.fontSizeMode == .fixed) ? 1 : 0
         styleSegmented(fontSizeModeControl)
         fontSizeModeControl.addTarget(self, action: #selector(fontSizeModeChanged), for: .valueChanged)
-
-        if options.intervalSeconds < 0.8 {
-            speedControl.selectedSegmentIndex = 0
-        } else if options.intervalSeconds > 1.5 {
-            speedControl.selectedSegmentIndex = 2
-        } else {
-            speedControl.selectedSegmentIndex = 1
-        }
         styleSegmented(speedControl)
 
         bgAlphaSlider.minimumValue = 0.0
         bgAlphaSlider.maximumValue = 1.0
-        bgAlphaSlider.value = Float(eff.bgOpacity)
         bgAlphaSlider.addTarget(self, action: #selector(updateDynamicLabels), for: .valueChanged)
 
         textAlphaSlider.minimumValue = 0.20
         textAlphaSlider.maximumValue = 1.0
-        textAlphaSlider.value = Float(eff.textOpacity)
         textAlphaSlider.addTarget(self, action: #selector(updateDynamicLabels), for: .valueChanged)
 
         fontScaleSlider.minimumValue = 0.70
         fontScaleSlider.maximumValue = 2.20
-        fontScaleSlider.value = Float(min(2.20, max(0.70, eff.autoFontScale)))
         fontScaleSlider.addTarget(self, action: #selector(updateDynamicLabels), for: .valueChanged)
 
         fixedFontSlider.minimumValue = 9
         fixedFontSlider.maximumValue = 48
-        fixedFontSlider.value = Float(min(48, max(9, eff.fixedFontSize)))
         fixedFontSlider.addTarget(self, action: #selector(updateDynamicLabels), for: .valueChanged)
 
         minPctSlider.minimumValue = 0.0
         minPctSlider.maximumValue = 8.0
-        minPctSlider.value = Float(min(8.0, eff.minTextHeightPercent))
         minPctSlider.addTarget(self, action: #selector(updateDynamicLabels), for: .valueChanged)
 
         maxPctSlider.minimumValue = 2.0
         maxPctSlider.maximumValue = 35.0
-        maxPctSlider.value = Float(eff.maxTextHeightPercent >= 35.0 ? 35.0 : max(2.0, eff.maxTextHeightPercent))
         maxPctSlider.addTarget(self, action: #selector(updateDynamicLabels), for: .valueChanged)
 
         confSlider.minimumValue = 0.0
         confSlider.maximumValue = 0.95
-        confSlider.value = Float(eff.minOCRConfidence)
         confSlider.addTarget(self, action: #selector(updateDynamicLabels), for: .valueChanged)
-
-        instantClearSwitch.isOn = eff.instantClearOnChange
-        matchInkSwitch.isOn = (eff.textColorMode == .autoOriginalInk)
-        dualLangSwitch.isOn = eff.dualLanguageSubtitle
-        ignoreNumbersSwitch.isOn = options.ignorePureNumbers
-        passThroughSwitch.isOn = options.passThroughTouches
-        showGuidesSwitch.isOn = options.showRegionGuides
-        blurEffectSwitch.isOn = eff.enableOverlayBlur
 
         glossaryField.text = glossary
         glossaryField.font = .systemFont(ofSize: 13)
@@ -3899,15 +3903,15 @@ private final class RealtimeGameSettingsController: UIViewController {
         clearCacheBtn.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
         clearCacheBtn.addTarget(self, action: #selector(didTapClearCacheBtn(_:)), for: .touchUpInside)
 
-        refreshEngineButtons()
-        fontSizeModeChanged()
+        populateControls(from: hasAppOverride ? OmniTranslateConfig.shared.effectiveSettings() : global)
 
         let scopeCard = makeCard(title: "SAVE SCOPE", arranged: [scopeControl, scopeHintLbl, resetAppOverridesBtn])
-        let aiCard = makeCard(title: "ENGINE, AI PROFILE & MODELS", arranged: [engineBtn, profileBtn, modelBtn, backupModelsBtn, fallbackBtn, testConnBtn, testStatusLbl])
+        let aiCard = makeCard(title: "ENGINE, AI PROFILE & MODELS", arranged: [engineBtn, profileBtn, addProviderBtn, modelBtn, backupModelsBtn, fallbackBtn, testConnBtn, testStatusLbl])
         let langPromptCard = makeCard(title: "LANGUAGE, RECOGNITION & PROMPT", arranged: [
             langBtn,
             ocrEngineBtn,
-            subLabel("Text Recognition (OCR vs Vision AI)"), recogControl,
+            subLabel("Recognition Pipeline"), recogControl,
+            switchRow("Auto-Detect OCR Source Language", toggle: ocrAutoDetectSwitch),
             subLabel("Translation Prompt Style"), promptControl,
         ])
         let appearanceCard = makeCard(title: "APPEARANCE & TYPOGRAPHY", arranged: [
@@ -3925,6 +3929,8 @@ private final class RealtimeGameSettingsController: UIViewController {
         ])
         let filterCard = makeCard(title: "TIMING, REGIONS & OCR FILTERS", arranged: [
             subLabel("Scan Speed"), speedControl,
+            switchRow("Wait for Typewriter Text to Finish", toggle: typewriterDebounceSwitch),
+            switchRow("Persistent Disk Translation Cache", toggle: persistentCacheSwitch),
             minPctLbl, minPctSlider,
             maxPctLbl, maxPctSlider,
             confLbl, confSlider,
@@ -3941,8 +3947,13 @@ private final class RealtimeGameSettingsController: UIViewController {
         ])
 
         let scroll = UIScrollView()
+        scroll.keyboardDismissMode = .interactive
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
+
+        let dismissTap = UITapGestureRecognizer(target: self, action: #selector(dismissKeyboard))
+        dismissTap.cancelsTouchesInView = false
+        scroll.addGestureRecognizer(dismissTap)
 
         let stack = UIStackView(arrangedSubviews: [
             header,
@@ -4039,8 +4050,73 @@ private final class RealtimeGameSettingsController: UIViewController {
         fontFamilyBtn.setTitle("  Font Family: \(selectedFontFamily.displayName) ▾", for: .normal)
     }
 
+    private func populateControls(from src: OmniTranslateSettings) {
+        selectedEngine = src.engineKind
+        selectedProfileID = src.activeProfileID
+        selectedModel = src.model
+        selectedFallbackModels = src.fallbackModels
+        selectedFallbackEngine = src.fallbackEngine
+        selectedLanguage = src.defaultTargetLanguage.isEmpty ? "Vietnamese" : src.defaultTargetLanguage
+        selectedOCREngine = src.ocrEngine
+        selectedFontFamily = src.fontFamily
+
+        recogControl.selectedSegmentIndex = OmniTranslateRecognitionMode.allCases.firstIndex(of: src.recognitionMode) ?? 0
+        promptControl.selectedSegmentIndex = OmniTranslatePromptStyle.allCases.firstIndex(of: src.promptStyle) ?? 0
+        styleControl.selectedSegmentIndex = OmniTranslateOverlayStyle.allCases.firstIndex(of: src.defaultOverlayStyle) ?? 0
+        let layoutMode = RealtimeLayoutMode(rawValue: src.defaultLayoutModeRaw) ?? .tightInPlace
+        layoutControl.selectedSegmentIndex = RealtimeLayoutMode.allCases.firstIndex(of: layoutMode) ?? 0
+        fontSizeModeControl.selectedSegmentIndex = (src.fontSizeMode == .fixed) ? 1 : 0
+
+        if src.defaultScanIntervalSeconds < 0.8 {
+            speedControl.selectedSegmentIndex = 0
+        } else if src.defaultScanIntervalSeconds > 1.5 {
+            speedControl.selectedSegmentIndex = 2
+        } else {
+            speedControl.selectedSegmentIndex = 1
+        }
+
+        bgAlphaSlider.value = Float(src.bgOpacity)
+        textAlphaSlider.value = Float(src.textOpacity)
+        fontScaleSlider.value = Float(min(2.20, max(0.70, src.autoFontScale)))
+        fixedFontSlider.value = Float(min(48, max(9, src.fixedFontSize)))
+        minPctSlider.value = Float(min(8.0, src.minTextHeightPercent))
+        maxPctSlider.value = Float(src.maxTextHeightPercent >= 35.0 ? 35.0 : max(2.0, src.maxTextHeightPercent))
+        confSlider.value = Float(src.minOCRConfidence)
+
+        ocrAutoDetectSwitch.isOn = src.ocrAutoDetectLanguage
+        typewriterDebounceSwitch.isOn = src.typewriterDebounceEnabled
+        persistentCacheSwitch.isOn = src.persistentCacheEnabled
+        instantClearSwitch.isOn = src.instantClearOnChange
+        matchInkSwitch.isOn = (src.textColorMode == .autoOriginalInk)
+        dualLangSwitch.isOn = src.dualLanguageSubtitle
+        ignoreNumbersSwitch.isOn = src.ignorePureNumbers
+        passThroughSwitch.isOn = src.defaultPassThroughTouches
+        showGuidesSwitch.isOn = src.showRegionGuides
+        blurEffectSwitch.isOn = src.enableOverlayBlur
+
+        refreshEngineButtons()
+        fontSizeModeChanged()
+    }
+
+    @objc private func handleExternalConfigUpdate() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.refreshEngineButtons()
+            self.updateScopeHint()
+        }
+    }
+
+    @objc private func dismissKeyboard() {
+        view.endEditing(true)
+    }
+
     @objc private func scopeChanged() {
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         updateScopeHint()
+        let src = (scopeControl.selectedSegmentIndex == 0)
+            ? OmniTranslateConfig.shared.settings
+            : OmniTranslateConfig.shared.effectiveSettings()
+        populateControls(from: src)
     }
 
     private func updateScopeHint() {
@@ -4063,17 +4139,9 @@ private final class RealtimeGameSettingsController: UIViewController {
 
     @objc private func didTapResetAppOverrides() {
         OmniTranslateConfig.shared.resetCurrentAppOverrides(keepGlossary: true)
-        let eff = OmniTranslateConfig.shared.effectiveSettings()
-        selectedEngine = eff.engineKind
-        selectedProfileID = eff.activeProfileID
-        selectedModel = eff.model
-        selectedFallbackModels = eff.fallbackModels
-        selectedFallbackEngine = eff.fallbackEngine
-        selectedLanguage = eff.defaultTargetLanguage
-        selectedFontFamily = eff.fontFamily
         scopeControl.selectedSegmentIndex = 0
         updateScopeHint()
-        refreshEngineButtons()
+        populateControls(from: OmniTranslateConfig.shared.effectiveSettings())
     }
 
     @objc private func didTapEnginePicker() {
@@ -4094,6 +4162,7 @@ private final class RealtimeGameSettingsController: UIViewController {
     }
 
     @objc private func didTapProfilePicker() {
+        OmniTranslateConfig.shared.reload()
         let profiles = OmniTranslateConfig.shared.settings.providerProfiles
         let alert = UIAlertController(title: "Select AI Provider Profile", message: nil, preferredStyle: .actionSheet)
         for p in profiles {
@@ -4105,12 +4174,105 @@ private final class RealtimeGameSettingsController: UIViewController {
                 self?.refreshEngineButtons()
             })
         }
+        alert.addAction(UIAlertAction(title: "+ Add New AI Provider...", style: .default) { [weak self] _ in
+            self?.presentQuickAddProviderSheet()
+        })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         if let pop = alert.popoverPresentationController {
             pop.sourceView = profileBtn
             pop.sourceRect = profileBtn.bounds
         }
         present(alert, animated: true)
+    }
+
+    @objc private func didTapAddProvider() {
+        presentQuickAddProviderSheet()
+    }
+
+    private func presentQuickAddProviderSheet() {
+        let sheet = UIAlertController(
+            title: "Add AI Provider Profile",
+            message: "Choose a preset or custom endpoint (syncs with Settings app)",
+            preferredStyle: .actionSheet
+        )
+        let presets: [(title: String, name: String, url: String, model: String, vision: String)] = [
+            ("OpenAI (gpt-4o-mini)", "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", "gpt-4o-mini"),
+            ("Google Gemini (gemini-2.5-flash)", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", "gemini-2.5-flash"),
+            ("Groq Fast (llama-3.3-70b)", "Groq Fast", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "meta-llama/llama-4-scout-17b-16e-instruct"),
+            ("DeepSeek (deepseek-chat)", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", ""),
+            ("OpenRouter", "OpenRouter", "https://openrouter.ai/api/v1", "google/gemini-2.0-flash-001", "google/gemini-2.0-flash-001"),
+            ("Custom OpenAI-Compatible Endpoint...", "Custom AI", "https://api.openai.com/v1", "gpt-4o-mini", ""),
+        ]
+        for p in presets {
+            sheet.addAction(UIAlertAction(title: p.title, style: .default) { [weak self] _ in
+                self?.promptAddProviderDetails(defaultName: p.name, defaultURL: p.url, defaultModel: p.model, defaultVision: p.vision)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = addProviderBtn
+            pop.sourceRect = addProviderBtn.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func promptAddProviderDetails(defaultName: String, defaultURL: String, defaultModel: String, defaultVision: String) {
+        let prompt = UIAlertController(title: "Configure \(defaultName)", message: "Saved directly to your synced AI Profiles list.", preferredStyle: .alert)
+        prompt.addTextField { tf in
+            tf.placeholder = "Profile Name"
+            tf.text = defaultName
+        }
+        prompt.addTextField { tf in
+            tf.placeholder = "Base URL (e.g. https://api.openai.com/v1)"
+            tf.text = defaultURL
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+            tf.keyboardType = .URL
+        }
+        prompt.addTextField { tf in
+            tf.placeholder = "API Key (sk-... / AIza...)"
+            tf.isSecureTextEntry = true
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+        }
+        prompt.addTextField { tf in
+            tf.placeholder = "Model ID (e.g. \(defaultModel))"
+            tf.text = defaultModel
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+        }
+        prompt.addAction(UIAlertAction(title: "Save & Use Provider", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let fields = prompt.textFields ?? []
+            let name = (fields.indices.contains(0) ? fields[0].text : nil)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let baseURL = (fields.indices.contains(1) ? fields[1].text : nil)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let apiKey = (fields.indices.contains(2) ? fields[2].text : nil)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let model = (fields.indices.contains(3) ? fields[3].text : nil)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+            let finalName = name.isEmpty ? defaultName : name
+            let finalURL = baseURL.isEmpty ? defaultURL : baseURL
+            let finalModel = model.isEmpty ? defaultModel : model
+            let newProfile = OmniTranslateProviderProfile(
+                name: finalName,
+                baseURL: finalURL,
+                apiKey: apiKey,
+                model: finalModel,
+                visionModel: defaultVision
+            )
+            OmniTranslateConfig.shared.update { s in
+                s.providerProfiles.append(newProfile)
+                s.engineKind = .customAIProfile
+                s.activeProfileID = newProfile.id
+            }
+            self.selectedEngine = .customAIProfile
+            self.selectedProfileID = newProfile.id
+            self.selectedModel = finalModel
+            self.selectedFallbackModels = []
+            self.refreshEngineButtons()
+        })
+        prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        present(prompt, animated: true)
+    }
     }
 
     @objc private func didTapModelPicker() {
@@ -4409,6 +4571,9 @@ private final class RealtimeGameSettingsController: UIViewController {
         let chosenPromptStyle = OmniTranslatePromptStyle.allCases[max(0, min(OmniTranslatePromptStyle.allCases.count - 1, promptControl.selectedSegmentIndex))]
         let trimmedGlossary = (glossaryField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let saveAppOnly = (scopeControl.selectedSegmentIndex == 1)
+        let autoDetectOCR = ocrAutoDetectSwitch.isOn
+        let debounceTypewriter = typewriterDebounceSwitch.isOn
+        let persistCache = persistentCacheSwitch.isOn
 
         if saveAppOnly, let bid = Bundle.main.bundleIdentifier, !bid.isEmpty {
             OmniTranslateConfig.shared.updateCurrentAppOverride { ov in
@@ -4419,8 +4584,10 @@ private final class RealtimeGameSettingsController: UIViewController {
                 ov.targetLanguage = self.options.targetLanguage
                 ov.recognitionMode = chosenRecog
                 ov.ocrEngine = self.selectedOCREngine
+                ov.ocrAutoDetectLanguage = autoDetectOCR
                 ov.promptStyle = chosenPromptStyle
                 ov.overlayStyle = self.options.bgStyle
+                ov.layoutModeRaw = self.options.layoutModeRaw
                 ov.bgOpacity = self.options.overlayAlpha
                 ov.textOpacity = self.options.textAlpha
                 ov.fontFamily = self.selectedFontFamily
@@ -4431,6 +4598,11 @@ private final class RealtimeGameSettingsController: UIViewController {
                 ov.scanIntervalSeconds = self.options.intervalSeconds
                 ov.dualLanguageSubtitle = self.options.dualLanguageSubtitle
                 ov.textColorMode = self.options.matchOriginalInk ? .autoOriginalInk : .autoContrast
+                ov.ignorePureNumbers = self.options.ignorePureNumbers
+                ov.passThroughTouches = self.options.passThroughTouches
+                ov.showRegionGuides = self.options.showRegionGuides
+                ov.typewriterDebounceEnabled = debounceTypewriter
+                ov.persistentCacheEnabled = persistCache
                 ov.minTextHeightPercent = minP
                 ov.maxTextHeightPercent = maxP
                 ov.minOCRConfidence = conf
@@ -4456,6 +4628,7 @@ private final class RealtimeGameSettingsController: UIViewController {
                 s.defaultTargetLanguage = self.options.targetLanguage
                 s.recognitionMode = chosenRecog
                 s.ocrEngine = self.selectedOCREngine
+                s.ocrAutoDetectLanguage = autoDetectOCR
                 s.promptStyle = chosenPromptStyle
                 s.defaultOverlayStyle = self.options.bgStyle
                 s.bgOpacity = self.options.overlayAlpha
@@ -4473,6 +4646,8 @@ private final class RealtimeGameSettingsController: UIViewController {
                 s.ignorePureNumbers = self.options.ignorePureNumbers
                 s.defaultPassThroughTouches = self.options.passThroughTouches
                 s.showRegionGuides = self.options.showRegionGuides
+                s.typewriterDebounceEnabled = debounceTypewriter
+                s.persistentCacheEnabled = persistCache
                 s.minTextHeightPercent = minP
                 s.maxTextHeightPercent = maxP
                 s.minOCRConfidence = conf
@@ -4487,8 +4662,10 @@ private final class RealtimeGameSettingsController: UIViewController {
                     s.appOverrides[ovIdx].targetLanguage = nil
                     s.appOverrides[ovIdx].recognitionMode = nil
                     s.appOverrides[ovIdx].ocrEngine = nil
+                    s.appOverrides[ovIdx].ocrAutoDetectLanguage = nil
                     s.appOverrides[ovIdx].promptStyle = nil
                     s.appOverrides[ovIdx].overlayStyle = nil
+                    s.appOverrides[ovIdx].layoutModeRaw = nil
                     s.appOverrides[ovIdx].bgOpacity = nil
                     s.appOverrides[ovIdx].textOpacity = nil
                     s.appOverrides[ovIdx].fontFamily = nil
@@ -4499,6 +4676,11 @@ private final class RealtimeGameSettingsController: UIViewController {
                     s.appOverrides[ovIdx].scanIntervalSeconds = nil
                     s.appOverrides[ovIdx].textColorMode = nil
                     s.appOverrides[ovIdx].instantClearOnChange = nil
+                    s.appOverrides[ovIdx].ignorePureNumbers = nil
+                    s.appOverrides[ovIdx].passThroughTouches = nil
+                    s.appOverrides[ovIdx].showRegionGuides = nil
+                    s.appOverrides[ovIdx].typewriterDebounceEnabled = nil
+                    s.appOverrides[ovIdx].persistentCacheEnabled = nil
                     s.appOverrides[ovIdx].minTextHeightPercent = nil
                     s.appOverrides[ovIdx].maxTextHeightPercent = nil
                     s.appOverrides[ovIdx].minOCRConfidence = nil

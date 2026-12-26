@@ -5,11 +5,6 @@ struct OmniTranslatePrefsView: View {
     @State private var showResetConfirm = false
     @State private var statusBanner: String?
 
-    private let languages = [
-        "Vietnamese", "English", "Chinese", "Japanese", "Korean",
-        "Thai", "Indonesian", "French", "German", "Spanish", "Russian", "Portuguese",
-    ]
-
     var body: some View {
         let s = config.settings
         let effectiveOCR = s.ocrEngine.isSupportedOnCurrentIOS ? s.ocrEngine : .appleAccurate
@@ -64,41 +59,9 @@ struct OmniTranslatePrefsView: View {
                 Toggle("Enable OmniTranslate", isOn: binding(\.enabled))
             }
 
-            Section(header: Text("Quick Setup")) {
-                Picker("Target Language", selection: binding(\.defaultTargetLanguage)) {
-                    ForEach(languages, id: \.self) { lang in
-                        Text(lang).tag(lang)
-                    }
-                }
-
-                Picker("Translation Engine", selection: binding(\.engineKind)) {
-                    ForEach(OmniTranslateEngineKind.allCases, id: \.self) { kind in
-                        Text(kind.displayName).tag(kind)
-                    }
-                }
-
-                Picker("OCR Engine", selection: compatibleOCREngineBinding) {
-                    ForEach(OmniTranslateOCREngine.availableForCurrentIOS, id: \.self) { eng in
-                        Text(eng.displayName).tag(eng)
-                    }
-                }
-
-                Picker("Recognition Pipeline", selection: binding(\.recognitionMode)) {
-                    ForEach(OmniTranslateRecognitionMode.allCases, id: \.self) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-
-                Picker("Tap Floating Bubble", selection: binding(\.tapBubbleAction)) {
-                    ForEach(OmniTranslateBubbleTapAction.allCases, id: \.self) { act in
-                        Text(act.displayName).tag(act)
-                    }
-                }
-            }
-
             Section(
-                header: Text("Configuration Modules"),
-                footer: Text("All settings apply globally and sync live with the In-App Settings sheet. Customize individual games in Per-App Profiles.")
+                header: Text("Settings Modules"),
+                footer: Text("Every setting lives in one logical place and syncs directly with the In-App Settings & OCR Menu. Customize individual games in Per-App Profiles.")
             ) {
                 NavigationLink {
                     PrefsProvidersView()
@@ -106,7 +69,7 @@ struct OmniTranslatePrefsView: View {
                     moduleRow(
                         icon: "cpu",
                         color: .blue,
-                        title: "Translation Engines & AI Providers",
+                        title: "AI Providers & Translation Engines",
                         subtitle: providerSummary(s)
                     )
                 }
@@ -117,7 +80,7 @@ struct OmniTranslatePrefsView: View {
                     moduleRow(
                         icon: "slider.horizontal.3",
                         color: .purple,
-                        title: "AI Parameters, Prompts & Dictionary",
+                        title: "Language, AI Params & Dictionary",
                         subtitle: aiSummary(s)
                     )
                 }
@@ -128,7 +91,7 @@ struct OmniTranslatePrefsView: View {
                     moduleRow(
                         icon: "text.viewfinder",
                         color: .orange,
-                        title: "OCR Engines, Languages & Filters",
+                        title: "OCR Engine, Pipeline & Filters",
                         subtitle: ocrSummary(s, effectiveOCR: effectiveOCR)
                     )
                 }
@@ -139,7 +102,7 @@ struct OmniTranslatePrefsView: View {
                     moduleRow(
                         icon: "speedometer",
                         color: .teal,
-                        title: "Realtime Speed, Motion & Cache",
+                        title: "Realtime Speed, Motion & Touch",
                         subtitle: realtimeSummary(s)
                     )
                 }
@@ -150,7 +113,7 @@ struct OmniTranslatePrefsView: View {
                     moduleRow(
                         icon: "paintbrush.fill",
                         color: .pink,
-                        title: "Appearance (Font, Colors, Blur & Layout)",
+                        title: "Appearance, Layout & Typography",
                         subtitle: appearanceSummary(s)
                     )
                 }
@@ -239,18 +202,6 @@ struct OmniTranslatePrefsView: View {
         }
     }
 
-    private var compatibleOCREngineBinding: Binding<OmniTranslateOCREngine> {
-        Binding(
-            get: {
-                let raw = config.settings.ocrEngine
-                return raw.isSupportedOnCurrentIOS ? raw : .appleAccurate
-            },
-            set: { newEng in
-                config.update { $0.ocrEngine = newEng }
-            }
-        )
-    }
-
     private func statusChip(icon: String, text: String, color: Color) -> some View {
         HStack(spacing: 4) {
             Image(systemName: icon)
@@ -303,7 +254,7 @@ struct OmniTranslatePrefsView: View {
     private func aiSummary(_ s: OmniTranslateSettings) -> String {
         let temp = String(format: "%.2f", s.temperature)
         let think = s.thinkingEnabled ? "Think:\(s.thinkingEffort.displayName)" : "NoThink"
-        return "\(s.promptStyle.displayName) · T:\(temp) · \(think) · \(s.globalGlossary.count) terms"
+        return "\(s.defaultTargetLanguage) · \(s.promptStyle.displayName) · T:\(temp) · \(think) · \(s.globalGlossary.count) terms"
     }
 
     private func ocrSummary(_ s: OmniTranslateSettings, effectiveOCR: OmniTranslateOCREngine) -> String {
@@ -371,6 +322,12 @@ struct PrefsOCRSettingsView: View {
                 Picker("Active OCR Engine", selection: compatibleOCREngineBinding) {
                     ForEach(OmniTranslateOCREngine.availableForCurrentIOS, id: \.self) { eng in
                         Text(eng.displayName).tag(eng)
+                    }
+                }
+
+                Picker("Recognition Pipeline", selection: binding(\.recognitionMode)) {
+                    ForEach(OmniTranslateRecognitionMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
                     }
                 }
 

@@ -665,6 +665,13 @@ public struct OmniTranslateAppOverride: Codable, Equatable, Identifiable {
     public var dualLanguageSubtitle: Bool?
 
     // Behavior & Detection Filter override
+    public var layoutModeRaw: String?
+    public var ignorePureNumbers: Bool?
+    public var passThroughTouches: Bool?
+    public var showRegionGuides: Bool?
+    public var ocrAutoDetectLanguage: Bool?
+    public var typewriterDebounceEnabled: Bool?
+    public var persistentCacheEnabled: Bool?
     public var instantClearOnChange: Bool?
     public var scanIntervalSeconds: Double?
     public var minTextHeightPercent: Double?
@@ -717,6 +724,13 @@ public struct OmniTranslateAppOverride: Codable, Equatable, Identifiable {
         if overlayCornerRadius != nil { count += 1 }
         if boxPadding != nil { count += 1 }
         if dualLanguageSubtitle != nil { count += 1 }
+        if layoutModeRaw != nil { count += 1 }
+        if ignorePureNumbers != nil { count += 1 }
+        if passThroughTouches != nil { count += 1 }
+        if showRegionGuides != nil { count += 1 }
+        if ocrAutoDetectLanguage != nil { count += 1 }
+        if typewriterDebounceEnabled != nil { count += 1 }
+        if persistentCacheEnabled != nil { count += 1 }
         if instantClearOnChange != nil { count += 1 }
         if scanIntervalSeconds != nil { count += 1 }
         if minTextHeightPercent != nil { count += 1 }
@@ -1523,6 +1537,13 @@ public struct OmniTranslateSettings: Codable, Equatable {
         if let v = ov.overlayCornerRadius { resolved.overlayCornerRadius = v }
         if let v = ov.boxPadding { resolved.boxPadding = v }
         if let v = ov.dualLanguageSubtitle { resolved.dualLanguageSubtitle = v }
+        if let v = ov.layoutModeRaw, !v.isEmpty { resolved.defaultLayoutModeRaw = v }
+        if let v = ov.ignorePureNumbers { resolved.ignorePureNumbers = v }
+        if let v = ov.passThroughTouches { resolved.defaultPassThroughTouches = v }
+        if let v = ov.showRegionGuides { resolved.showRegionGuides = v }
+        if let v = ov.ocrAutoDetectLanguage { resolved.ocrAutoDetectLanguage = v }
+        if let v = ov.typewriterDebounceEnabled { resolved.typewriterDebounceEnabled = v }
+        if let v = ov.persistentCacheEnabled { resolved.persistentCacheEnabled = v }
         if let v = ov.scanIntervalSeconds { resolved.defaultScanIntervalSeconds = v }
         if let v = ov.instantClearOnChange { resolved.instantClearOnChange = v }
         if let v = ov.minTextHeightPercent { resolved.minTextHeightPercent = v }
@@ -1541,11 +1562,17 @@ public struct OmniTranslateSettings: Codable, Equatable {
 public final class OmniTranslateConfig: ObservableObject {
     public static let shared = OmniTranslateConfig()
 
+    public static let supportedLanguages: [String] = [
+        "Vietnamese", "English", "Chinese", "Japanese", "Korean",
+        "Thai", "Indonesian", "French", "German", "Spanish", "Russian", "Portuguese",
+    ]
+
     public static let suiteName = "wiki.qaq.omnitranslate"
     private static let settingsKey = "OmniTranslateSettingsV2"
     private static let legacySettingsKeyV1 = "OmniTranslateSettingsV1"
     private static let cacheEpochKey = "OmniTranslateCacheClearEpoch"
     private static let localPendingKey = "OmniTranslateLocalPendingSettingsV2"
+    private static let lastKnownGlobalUpdatedAtKey = "OmniTranslateLastGlobalUpdatedAtV2"
     private static let sharedJSONPath = "/var/mobile/Library/Preferences/wiki.qaq.omnitranslate.json"
     public static let darwinSettingsChangedName = "wiki.qaq.omnitranslate.settings.changed"
     public static let settingsDidUpdateNotification = Notification.Name("OmniTranslateSettingsDidUpdate")
@@ -1556,6 +1583,7 @@ public final class OmniTranslateConfig: ObservableObject {
     private let stateLock = NSLock()
     private var cachedEffective: (bundleID: String, updatedAt: TimeInterval, resolved: OmniTranslateSettings)?
     private var cachedEpoch: Int
+    private var lastReloadTimestamp: CFAbsoluteTime = 0
 
     private static var isPreferencesProcess: Bool {
         Bundle.main.bundleIdentifier == "com.apple.Preferences"
@@ -1754,27 +1782,42 @@ public final class OmniTranslateConfig: ObservableObject {
         )
     }
 
+    public func reloadIfNeeded(maxAge: TimeInterval = 0.6) {
+        let now = CFAbsoluteTimeGetCurrent()
+        stateLock.lock()
+        let shouldCheck = (now - lastReloadTimestamp) >= maxAge
+        stateLock.unlock()
+        if shouldCheck {
+            reload()
+        }
+    }
+
     public func reload() {
         let loaded = Self.loadFromStore()
         let latestEpoch = Self.readGlobalCacheEpoch()
-        stateLock.lock()
-        let settingsChanged = loaded != settings
-        let epochChanged = latestEpoch != cachedEpoch
-        cachedEpoch = latestEpoch
-        if settingsChanged {
-            cachedEffective = nil
-        }
-        stateLock.unlock()
 
-        if settingsChanged || epochChanged {
-            DispatchQueue.main.async {
-                self.stateLock.lock()
-                if loaded != self.settings && loaded.updatedAt >= self.settings.updatedAt {
-                    self.settings = loaded
-                    self.cachedEffective = nil
-                }
-                self.stateLock.unlock()
+        func applyReloadOnMain() {
+            stateLock.lock()
+            lastReloadTimestamp = CFAbsoluteTimeGetCurrent()
+            let settingsChanged = loaded != settings
+            let epochChanged = latestEpoch != cachedEpoch
+            cachedEpoch = latestEpoch
+            if settingsChanged {
+                settings = loaded
+                cachedEffective = nil
+            }
+            stateLock.unlock()
+
+            if settingsChanged || epochChanged {
                 NotificationCenter.default.post(name: Self.settingsDidUpdateNotification, object: nil)
+            }
+        }
+
+        if Thread.isMainThread {
+            applyReloadOnMain()
+        } else {
+            DispatchQueue.main.async {
+                applyReloadOnMain()
             }
         }
     }
@@ -1821,21 +1864,39 @@ public final class OmniTranslateConfig: ObservableObject {
 
     private static func loadFromStore() -> OmniTranslateSettings {
         let global = readGlobalStore()
+        if let global {
+            let lastSeenGlobal = UserDefaults.standard.double(forKey: lastKnownGlobalUpdatedAtKey)
+            let globalAdvancedSinceLastSeen = global.updatedAt > lastSeenGlobal + 0.001
+
+            if !isPreferencesProcess,
+               let localData = UserDefaults.standard.data(forKey: localPendingKey),
+               var local = try? JSONDecoder().decode(OmniTranslateSettings.self, from: localData)
+            {
+                if global.updatedAt >= local.updatedAt || globalAdvancedSinceLastSeen {
+                    // Settings app updated globally: adopt global settings and drop stale local pending copy.
+                    UserDefaults.standard.removeObject(forKey: localPendingKey)
+                    UserDefaults.standard.set(global.updatedAt, forKey: lastKnownGlobalUpdatedAtKey)
+                    return global
+                }
+                // Local app changes are newer than global, still merge any newly added global AI provider profiles.
+                let existingIDs = Set(local.providerProfiles.map(\.id))
+                let extraProfiles = global.providerProfiles.filter { !existingIDs.contains($0.id) }
+                if !extraProfiles.isEmpty {
+                    local.providerProfiles.append(contentsOf: extraProfiles)
+                }
+                return local
+            }
+            UserDefaults.standard.set(global.updatedAt, forKey: lastKnownGlobalUpdatedAtKey)
+            return global
+        }
+
         if !isPreferencesProcess,
            let localData = UserDefaults.standard.data(forKey: localPendingKey),
            let local = try? JSONDecoder().decode(OmniTranslateSettings.self, from: localData)
         {
-            if let global {
-                if global.updatedAt >= local.updatedAt {
-                    // Settings app updated more recently; adopt global and clear local fallback.
-                    UserDefaults.standard.removeObject(forKey: localPendingKey)
-                    return global
-                }
-                return local
-            }
             return local
         }
-        return global ?? .default
+        return .default
     }
 
     @discardableResult
@@ -1844,6 +1905,7 @@ public final class OmniTranslateConfig: ObservableObject {
 
         CFPreferencesSetValue(Self.settingsKey as CFString, data as CFData, Self.suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
         let cfSyncOK = CFPreferencesSynchronize(Self.suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        CFPreferencesAppSynchronize(Self.suiteName as CFString)
 
         var jsonWriteOK = false
         let jsonURL = URL(fileURLWithPath: Self.sharedJSONPath)
@@ -1873,6 +1935,7 @@ public final class OmniTranslateConfig: ObservableObject {
 
         if verifiedGlobal {
             UserDefaults.standard.removeObject(forKey: Self.localPendingKey)
+            UserDefaults.standard.set(value.updatedAt, forKey: Self.lastKnownGlobalUpdatedAtKey)
             return true
         } else {
             // App sandbox blocked writing global prefs: persist locally so changes immediately apply in this app

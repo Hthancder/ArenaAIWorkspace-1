@@ -186,7 +186,71 @@ final class ScreenRegionCropViewController: UIViewController {
         liveWatchButton.isEnabled = false
         hintLabel.text = "Recognizing & translating region..."
 
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         let eff = OmniTranslateConfig.shared.effectiveSettings()
+        let targetLang = eff.defaultTargetLanguage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Vietnamese"
+            : eff.defaultTargetLanguage
+
+        if eff.recognitionMode == .visionAIDirect,
+           let cg = snap.cgImage,
+           view.bounds.width > 0, view.bounds.height > 0
+        {
+            let sx = CGFloat(cg.width) / view.bounds.width
+            let sy = CGFloat(cg.height) / view.bounds.height
+            let pxRect = CGRect(
+                x: max(0, selectedRect.minX * sx),
+                y: max(0, selectedRect.minY * sy),
+                width: min(CGFloat(cg.width), selectedRect.width * sx),
+                height: min(CGFloat(cg.height), selectedRect.height * sy)
+            ).integral
+            if let cropped = cg.cropping(to: pxRect),
+               let jpeg = UIImage(cgImage: cropped, scale: snap.scale, orientation: snap.imageOrientation).jpegData(compressionQuality: 0.78)
+            {
+                hintLabel.text = "Reading & translating region via Vision AI..."
+                OmniTranslateClient.visionTranslateScreen(
+                    imageJPEGData: jpeg,
+                    targetLanguage: targetLang,
+                    glossary: "",
+                    settings: eff
+                ) { [weak self] res in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.isBusy = false
+                        self.spinner.stopAnimating()
+                        switch res {
+                        case let .success(detections) where !detections.isEmpty:
+                            let requests = detections.map { det in
+                                let subFrame = CGRect(
+                                    x: self.selectedRect.minX + det.normalizedRect.minX * self.selectedRect.width,
+                                    y: self.selectedRect.minY + det.normalizedRect.minY * self.selectedRect.height,
+                                    width: max(40, det.normalizedRect.width * self.selectedRect.width),
+                                    height: max(22, det.normalizedRect.height * self.selectedRect.height)
+                                )
+                                return InPlaceReplacementRequest(
+                                    frameInWindow: subFrame,
+                                    originalText: det.originalText,
+                                    replacedText: det.translatedText,
+                                    targetView: nil,
+                                    selectedNSRange: nil
+                                )
+                            }
+                            let win = self.sourceWindow
+                            self.closeWindow()
+                            InPlaceTextReplacementManager.shared.applyReplacements(requests: requests, in: win, snapshot: snap)
+                        case .success:
+                            self.updateSelectionMask()
+                            self.hintLabel.text = "No text detected in selected area."
+                        case let .failure(err):
+                            self.updateSelectionMask()
+                            self.hintLabel.text = err.localizedDescription
+                        }
+                    }
+                }
+                return
+            }
+        }
+
         ScreenTextScanner.recognizeText(
             in: snap,
             windowBounds: view.bounds,
@@ -209,9 +273,6 @@ final class ScreenRegionCropViewController: UIViewController {
             let numbered = limited.enumerated().map { idx, b in
                 "[\(idx + 1)] \(b.text.replacingOccurrences(of: "\n", with: " "))"
             }.joined(separator: "\n")
-            let targetLang = eff.defaultTargetLanguage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? "Vietnamese"
-                : eff.defaultTargetLanguage
             let sysPrompt = OmniTranslateClient.buildGameSystemPrompt(
                 targetLanguage: targetLang,
                 glossary: "",

@@ -377,6 +377,10 @@ struct PrefsProvidersView: View {
             }
         }
         .navigationTitle("Engines & Providers")
+        .onAppear { config.reload() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            config.reload()
+        }
     }
 
     private var engineBinding: Binding<OmniTranslateEngineKind> {

@@ -66,6 +66,18 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
             name: UIDevice.orientationDidChangeNotification,
             object: nil
         )
+        nc.addObserver(
+            self,
+            selector: #selector(handleAppDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleAppDidBecomeActive() {
+        guard isPrimaryOwner, isNormalAppProcess else { return }
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.35)
+        handleSettingsUpdate()
     }
 
     private var isNormalAppProcess: Bool {
@@ -404,6 +416,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
         guard now.timeIntervalSince(lastBubbleTapAt) > 0.28 else { return }
         lastBubbleTapAt = now
 
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         guard let window = resolveActiveSourceWindow() else { return }
         bubbleVC?.bubbleControl.alpha = 0.98
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -429,6 +442,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func handleBubbleLongPress() {
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         guard let window = resolveActiveSourceWindow() else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         bubbleVC?.bubbleControl.alpha = 0.98
@@ -436,6 +450,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func presentQuickMenu(in window: UIWindow) {
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         guard let presenter = bubbleVC ?? topViewController(in: window) else { return }
         if presenter.presentedViewController != nil {
             presenter.dismiss(animated: false) { [weak self] in
@@ -449,10 +464,12 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
         let hasAppOverride = OmniTranslateConfig.shared.settings.appOverrides.contains {
             $0.bundleID.caseInsensitiveCompare(bid) == .orderedSame && $0.overrideCount > 0
         }
+        let profTag = eff.activeProfile?.name ?? "Default"
         let modelTag = (eff.engineKind == .auto || eff.engineKind == .customAIProfile)
-            ? (eff.model.isEmpty ? "Unset" : eff.model)
+            ? "\(profTag): \(eff.model.isEmpty ? "Unset" : eff.model)"
             : eff.engineKind.shortName
-        let statusLine = "\(eff.engineKind.shortName) · \(modelTag) · → \(eff.defaultTargetLanguage) · \(hasAppOverride ? "App Override" : "Global")"
+        let ocrTag = (eff.ocrEngine.isSupportedOnCurrentIOS ? eff.ocrEngine : .appleAccurate).shortName
+        let statusLine = "\(modelTag) · OCR: \(ocrTag) · → \(eff.defaultTargetLanguage) · \(hasAppOverride ? "App Override" : "Global")"
 
         let sheet = UIAlertController(title: "OmniTranslate", message: statusLine, preferredStyle: .actionSheet)
         if RealtimeScreenTranslator.shared.isActive {
@@ -506,6 +523,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
     // MARK: - Presenters
 
     func presentRegionCapture(in window: UIWindow) {
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         guard !isOverlayPresented else { return }
         isOverlayPresented = true
         bubbleVC?.bubbleControl.isHidden = true
@@ -533,6 +551,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
     }
 
     func presentPicker(in window: UIWindow, forceFullOCR: Bool) {
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         guard !isOverlayPresented else { return }
         isOverlayPresented = true
         bubbleVC?.bubbleControl.isHidden = true

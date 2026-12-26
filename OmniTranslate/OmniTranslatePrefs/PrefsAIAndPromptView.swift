@@ -9,6 +9,14 @@ struct PrefsAIAndPromptView: View {
     var body: some View {
         let s = config.settings
         Form {
+            Section(header: Text("Translation Output Language")) {
+                Picker("Target Language", selection: binding(\.defaultTargetLanguage)) {
+                    ForEach(OmniTranslateConfig.supportedLanguages, id: \.self) { lang in
+                        Text(lang).tag(lang)
+                    }
+                }
+            }
+
             Section(header: Text("Core Sampling & Limits")) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {

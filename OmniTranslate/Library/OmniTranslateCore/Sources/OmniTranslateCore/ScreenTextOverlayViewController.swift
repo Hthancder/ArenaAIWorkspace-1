@@ -32,7 +32,10 @@ final class ScreenTextOverlayViewController: UIViewController {
     private let fullOCRButton = UIButton(type: .system)
     private let liveTranslateButton = UIButton(type: .system)
     private let askImageButton = UIButton(type: .system)
+    private let settingsButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
+
+    private let statusConfigPill = UIButton(type: .system)
 
     private let bottomActionBar = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
     private let hintLabel = UILabel()
@@ -60,9 +63,21 @@ final class ScreenTextOverlayViewController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
+
+        OmniTranslateConfig.shared.reload()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleConfigUpdated),
+            name: OmniTranslateConfig.settingsDidUpdateNotification,
+            object: nil
+        )
 
         setupBackdrop()
         setupTopBar()
@@ -70,6 +85,7 @@ final class ScreenTextOverlayViewController: UIViewController {
         setupDragOCR()
         rebuildBlockButtons()
         updateModeUI()
+        refreshStatusConfigPill()
 
         if blocks.isEmpty {
             runFullScreenOCR()
@@ -78,7 +94,15 @@ final class ScreenTextOverlayViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        cleanupOverlayIfNeeded()
+        if presentedViewController == nil {
+            cleanupOverlayIfNeeded()
+        }
+    }
+
+    @objc private func handleConfigUpdated() {
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshStatusConfigPill()
+        }
     }
 
     private func cleanupOverlayIfNeeded() {
@@ -131,16 +155,32 @@ final class ScreenTextOverlayViewController: UIViewController {
         askImageButton.tintColor = .systemGreen
         askImageButton.addTarget(self, action: #selector(didTapAskWithScreenshot), for: .touchUpInside)
 
+        settingsButton.setImage(UIImage(systemName: "slider.horizontal.3"), for: .normal)
+        settingsButton.tintColor = .white
+        settingsButton.addTarget(self, action: #selector(didTapOpenSettings), for: .touchUpInside)
+
         closeButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
         closeButton.tintColor = UIColor.white.withAlphaComponent(0.85)
         closeButton.addTarget(self, action: #selector(didTapClose), for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [modeControl, fullOCRButton, liveTranslateButton, askImageButton, closeButton])
+        let stack = UIStackView(arrangedSubviews: [modeControl, fullOCRButton, liveTranslateButton, askImageButton, settingsButton, closeButton])
         stack.axis = .horizontal
-        stack.spacing = 7
+        stack.spacing = 6
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         topBar.contentView.addSubview(stack)
+
+        statusConfigPill.backgroundColor = UIColor(red: 0.06, green: 0.09, blue: 0.14, alpha: 0.86)
+        statusConfigPill.layer.cornerRadius = 11
+        statusConfigPill.layer.borderWidth = 0.6
+        statusConfigPill.layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.45).cgColor
+        statusConfigPill.titleLabel?.font = .systemFont(ofSize: 11, weight: .semibold)
+        statusConfigPill.titleLabel?.lineBreakMode = .byTruncatingMiddle
+        statusConfigPill.tintColor = .systemCyan
+        statusConfigPill.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        statusConfigPill.translatesAutoresizingMaskIntoConstraints = false
+        statusConfigPill.addTarget(self, action: #selector(didTapQuickConfigPill), for: .touchUpInside)
+        view.addSubview(statusConfigPill)
 
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
@@ -153,11 +193,18 @@ final class ScreenTextOverlayViewController: UIViewController {
             stack.leadingAnchor.constraint(equalTo: topBar.contentView.leadingAnchor, constant: 10),
             stack.trailingAnchor.constraint(equalTo: topBar.contentView.trailingAnchor, constant: -10),
 
-            modeControl.widthAnchor.constraint(greaterThanOrEqualToConstant: 144),
-            askImageButton.widthAnchor.constraint(equalToConstant: 26),
-            askImageButton.heightAnchor.constraint(equalToConstant: 26),
-            closeButton.widthAnchor.constraint(equalToConstant: 28),
-            closeButton.heightAnchor.constraint(equalToConstant: 28),
+            modeControl.widthAnchor.constraint(greaterThanOrEqualToConstant: 132),
+            askImageButton.widthAnchor.constraint(equalToConstant: 24),
+            askImageButton.heightAnchor.constraint(equalToConstant: 24),
+            settingsButton.widthAnchor.constraint(equalToConstant: 24),
+            settingsButton.heightAnchor.constraint(equalToConstant: 24),
+            closeButton.widthAnchor.constraint(equalToConstant: 26),
+            closeButton.heightAnchor.constraint(equalToConstant: 26),
+
+            statusConfigPill.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 6),
+            statusConfigPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            statusConfigPill.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 14),
+            statusConfigPill.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -14),
         ])
     }
 
@@ -365,15 +412,177 @@ final class ScreenTextOverlayViewController: UIViewController {
     }
 
     @objc private func didTapFullOCR() {
+        OmniTranslateConfig.shared.reload()
+        refreshStatusConfigPill()
         runFullScreenOCR()
     }
 
     @objc private func didTapLiveTranslate() {
+        OmniTranslateConfig.shared.reload()
         let win = sourceWindow
         didTapClose()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
             RealtimeScreenTranslator.shared.start(in: win)
         }
+    }
+
+    @objc private func didTapOpenSettings() {
+        OmniTranslateConfig.shared.reload()
+        RealtimeScreenTranslator.shared.openSettings(in: sourceWindow, presenterOverride: self) { [weak self] in
+            self?.refreshStatusConfigPill()
+        }
+    }
+
+    private func refreshStatusConfigPill() {
+        let cfg = OmniTranslateConfig.shared.effectiveSettings()
+        let aiName: String
+        if cfg.engineKind == .customAIProfile,
+           let prof = OmniTranslateConfig.shared.activeProfile(in: cfg)
+        {
+            aiName = prof.name
+        } else {
+            aiName = cfg.engineKind.displayName
+        }
+        let ocrName = cfg.ocrEngine.displayName
+        let lang = cfg.defaultTargetLanguage.isEmpty ? "Vietnamese" : cfg.defaultTargetLanguage
+        statusConfigPill.setTitle("AI: \(aiName)  ·  OCR: \(ocrName)  ·  → \(lang) ▾", for: .normal)
+    }
+
+    @objc private func didTapQuickConfigPill() {
+        OmniTranslateConfig.shared.reload()
+        refreshStatusConfigPill()
+        let cfg = OmniTranslateConfig.shared.effectiveSettings()
+        let activeProfName = OmniTranslateConfig.shared.activeProfile(in: cfg)?.name ?? cfg.engineKind.displayName
+
+        let sheet = UIAlertController(
+            title: "Quick Switch (OCR & Translation)",
+            message: "AI: \(activeProfName) · OCR: \(cfg.ocrEngine.displayName) · → \(cfg.defaultTargetLanguage)",
+            preferredStyle: .actionSheet
+        )
+        sheet.addAction(UIAlertAction(title: "AI Profile (\(activeProfName))", style: .default) { [weak self] _ in
+            self?.presentAIProfilePicker()
+        })
+        sheet.addAction(UIAlertAction(title: "Translation Engine (\(cfg.engineKind.displayName))", style: .default) { [weak self] _ in
+            self?.presentTranslationEnginePicker()
+        })
+        sheet.addAction(UIAlertAction(title: "OCR Engine (\(cfg.ocrEngine.displayName))", style: .default) { [weak self] _ in
+            self?.presentOCREnginePicker()
+        })
+        sheet.addAction(UIAlertAction(title: "Target Language (\(cfg.defaultTargetLanguage))", style: .default) { [weak self] _ in
+            self?.presentTargetLanguagePicker()
+        })
+        sheet.addAction(UIAlertAction(title: "Open Full Settings...", style: .default) { [weak self] _ in
+            self?.didTapOpenSettings()
+        })
+        sheet.addAction(UIAlertAction(title: "↻ Sync from Settings App", style: .default) { [weak self] _ in
+            OmniTranslateConfig.shared.reload()
+            self?.refreshStatusConfigPill()
+            self?.hintLabel.text = "Synced latest settings!"
+        })
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = statusConfigPill
+            pop.sourceRect = statusConfigPill.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func presentAIProfilePicker() {
+        OmniTranslateConfig.shared.reload()
+        let global = OmniTranslateConfig.shared.settings
+        let eff = OmniTranslateConfig.shared.effectiveSettings()
+        let sheet = UIAlertController(
+            title: "Select AI Provider Profile",
+            message: "Includes all providers configured in Settings → OmniTranslate",
+            preferredStyle: .actionSheet
+        )
+        for prof in global.providerProfiles {
+            let selected = (eff.engineKind == .customAIProfile && eff.activeProfileID == prof.id)
+            let mark = selected ? "✓ " : ""
+            let isLocal = prof.baseURL.contains("127.0.0.1") || prof.baseURL.contains("localhost")
+            let badge = prof.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isLocal ? " (No Key)" : ""
+            sheet.addAction(UIAlertAction(title: "\(mark)\(prof.name) · \(prof.model)\(badge)", style: .default) { [weak self] _ in
+                OmniTranslateConfig.shared.update { s in
+                    s.engineKind = .customAIProfile
+                    s.activeProfileID = prof.id
+                }
+                self?.refreshStatusConfigPill()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Manage / Add Providers in Settings...", style: .default) { [weak self] _ in
+            self?.didTapOpenSettings()
+        })
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = statusConfigPill
+            pop.sourceRect = statusConfigPill.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func presentTranslationEnginePicker() {
+        let eff = OmniTranslateConfig.shared.effectiveSettings()
+        let sheet = UIAlertController(title: "Select Translation Engine", message: nil, preferredStyle: .actionSheet)
+        for kind in OmniTranslateEngineKind.allCases {
+            let mark = (eff.engineKind == kind) ? "✓ " : ""
+            sheet.addAction(UIAlertAction(title: "\(mark)\(kind.displayName)", style: .default) { [weak self] _ in
+                OmniTranslateConfig.shared.update { s in
+                    s.engineKind = kind
+                }
+                self?.refreshStatusConfigPill()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = statusConfigPill
+            pop.sourceRect = statusConfigPill.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func presentOCREnginePicker() {
+        let eff = OmniTranslateConfig.shared.effectiveSettings()
+        let sheet = UIAlertController(
+            title: "Select OCR Engine",
+            message: "Selecting a new OCR engine re-scans the screen automatically.",
+            preferredStyle: .actionSheet
+        )
+        for engine in OmniTranslateOCREngine.availableForCurrentIOS {
+            let mark = (eff.ocrEngine == engine) ? "✓ " : ""
+            sheet.addAction(UIAlertAction(title: "\(mark)\(engine.displayName)", style: .default) { [weak self] _ in
+                OmniTranslateConfig.shared.update { s in
+                    s.ocrEngine = engine
+                }
+                self?.refreshStatusConfigPill()
+                self?.runFullScreenOCR()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = statusConfigPill
+            pop.sourceRect = statusConfigPill.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func presentTargetLanguagePicker() {
+        let eff = OmniTranslateConfig.shared.effectiveSettings()
+        let sheet = UIAlertController(title: "Target Language", message: nil, preferredStyle: .actionSheet)
+        for lang in OmniTranslateConfig.supportedLanguages {
+            let mark = (eff.defaultTargetLanguage.caseInsensitiveCompare(lang) == .orderedSame) ? "✓ " : ""
+            sheet.addAction(UIAlertAction(title: "\(mark)\(lang)", style: .default) { [weak self] _ in
+                OmniTranslateConfig.shared.update { s in
+                    s.defaultTargetLanguage = lang
+                }
+                self?.refreshStatusConfigPill()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = statusConfigPill
+            pop.sourceRect = statusConfigPill.bounds
+        }
+        present(sheet, animated: true)
     }
 
     @objc private func didTapAskWithScreenshot() {
@@ -388,6 +597,7 @@ final class ScreenTextOverlayViewController: UIViewController {
         translateHereButton.isEnabled = false
         hintLabel.text = "Translating screenshot via Vision AI..."
 
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         let cfg = OmniTranslateConfig.shared.effectiveSettings()
         let targetLang = cfg.defaultTargetLanguage
         let sysPrompt = OmniTranslateClient.buildGameSystemPrompt(
@@ -495,6 +705,7 @@ final class ScreenTextOverlayViewController: UIViewController {
         translateHereButton.isEnabled = false
         hintLabel.text = "Translating selection..."
 
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         let cfg = OmniTranslateConfig.shared.effectiveSettings()
         let targetLang = cfg.defaultTargetLanguage
         let sysPrompt = OmniTranslateClient.buildGameSystemPrompt(
@@ -553,6 +764,7 @@ final class ScreenTextOverlayViewController: UIViewController {
             "[\(idx + 1)] \(blk.text.replacingOccurrences(of: "\n", with: " "))"
         }.joined(separator: "\n")
 
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         let cfg = OmniTranslateConfig.shared.effectiveSettings()
         let targetLang = cfg.defaultTargetLanguage
         let defaultTarget = targetLang.isEmpty ? "Vietnamese" : targetLang
@@ -661,14 +873,20 @@ final class ScreenTextOverlayViewController: UIViewController {
     }
 
     private func runFullScreenOCR() {
-        guard !isProcessingOCR, let snapshot else { return }
+        guard !isProcessingOCR else { return }
+        let snap = snapshot ?? ScreenTextScanner.captureSnapshot(of: sourceWindow)
+        guard let snap else {
+            hintLabel.text = "Could not capture screen image."
+            return
+        }
         isProcessingOCR = true
         ocrSpinner.startAnimating()
         hintLabel.text = "Scanning text on screen (OCR)..."
 
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         let eff = OmniTranslateConfig.shared.effectiveSettings()
         ScreenTextScanner.recognizeText(
-            in: snapshot,
+            in: snap,
             windowBounds: view.bounds,
             regionInWindow: nil,
             preferredLanguages: eff.ocrPreferredLanguages,
@@ -691,13 +909,19 @@ final class ScreenTextOverlayViewController: UIViewController {
     }
 
     private func runRegionOCR(rect: CGRect) {
-        guard !isProcessingOCR, let snapshot else { return }
+        guard !isProcessingOCR else { return }
+        let snap = snapshot ?? ScreenTextScanner.captureSnapshot(of: sourceWindow)
+        guard let snap else {
+            hintLabel.text = "Could not capture screen image."
+            return
+        }
         isProcessingOCR = true
         ocrSpinner.startAnimating()
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
         let cfg = OmniTranslateConfig.shared.effectiveSettings()
 
         if cfg.recognitionMode == .visionAIDirect,
-           let cropped = Self.cropSnapshot(snapshot, regionInWindow: rect, windowBounds: view.bounds),
+           let cropped = Self.cropSnapshot(snap, regionInWindow: rect, windowBounds: view.bounds),
            let jpeg = cropped.jpegData(compressionQuality: 0.78)
         {
             hintLabel.text = "Reading & translating region via Vision AI..."
@@ -746,7 +970,7 @@ final class ScreenTextOverlayViewController: UIViewController {
         hintLabel.text = "Recognizing selected area..."
 
         ScreenTextScanner.recognizeText(
-            in: snapshot,
+            in: snap,
             windowBounds: view.bounds,
             regionInWindow: rect,
             preferredLanguages: cfg.ocrPreferredLanguages,

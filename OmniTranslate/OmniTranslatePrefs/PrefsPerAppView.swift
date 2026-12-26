@@ -210,11 +210,6 @@ struct PerAppOverrideEditorView: View {
     @State private var showVisionPicker = false
     @State private var showFallbackAddPicker = false
 
-    private let languages = [
-        "Vietnamese", "English", "Chinese", "Japanese", "Korean",
-        "Thai", "Indonesian", "French", "German", "Spanish", "Russian", "Portuguese",
-    ]
-
     private var index: Int? {
         config.settings.appOverrides.firstIndex { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
     }
@@ -322,7 +317,7 @@ struct PerAppOverrideEditorView: View {
 
                 Picker("Target Language", selection: optionalBinding(\.targetLanguage)) {
                     Text("Inherit Global").tag(Optional<String>.none)
-                    ForEach(languages, id: \.self) { lang in
+                    ForEach(OmniTranslateConfig.supportedLanguages, id: \.self) { lang in
                         Text(lang).tag(Optional<String>.some(lang))
                     }
                 }
@@ -505,7 +500,57 @@ struct PerAppOverrideEditorView: View {
                     )
                 }
 
+                Picker("Default Overlay Layout", selection: Binding<String?>(
+                    get: {
+                        guard let raw = current.layoutModeRaw else { return nil }
+                        return (raw == "subtitle" || raw == "subtitle_dock") ? "subtitle" : "tight"
+                    },
+                    set: { newVal in updateOverride { $0.layoutModeRaw = newVal } }
+                )) {
+                    Text("Inherit Global").tag(Optional<String>.none)
+                    Text("On-Screen Floating").tag(Optional<String>.some("tight"))
+                    Text("Bottom Subtitle Box").tag(Optional<String>.some("subtitle"))
+                }
+
                 Picker("Instant Clear Old Text", selection: optionalBoolBinding(\.instantClearOnChange)) {
+                    Text("Inherit Global").tag(Optional<Bool>.none)
+                    Text("On").tag(Optional<Bool>.some(true))
+                    Text("Off").tag(Optional<Bool>.some(false))
+                }
+
+                Picker("Pass-Through Touches", selection: optionalBoolBinding(\.passThroughTouches)) {
+                    Text("Inherit Global").tag(Optional<Bool>.none)
+                    Text("On").tag(Optional<Bool>.some(true))
+                    Text("Off").tag(Optional<Bool>.some(false))
+                }
+
+                Picker("Show Region Outlines", selection: optionalBoolBinding(\.showRegionGuides)) {
+                    Text("Inherit Global").tag(Optional<Bool>.none)
+                    Text("On").tag(Optional<Bool>.some(true))
+                    Text("Off").tag(Optional<Bool>.some(false))
+                }
+
+                Picker("Ignore Pure Numbers / FPS / HP", selection: optionalBoolBinding(\.ignorePureNumbers)) {
+                    Text("Inherit Global").tag(Optional<Bool>.none)
+                    Text("On").tag(Optional<Bool>.some(true))
+                    Text("Off").tag(Optional<Bool>.some(false))
+                }
+
+                if OmniTranslateSystemCapabilities.isIOS16OrLater {
+                    Picker("Auto-Detect OCR Language (iOS 16+)", selection: optionalBoolBinding(\.ocrAutoDetectLanguage)) {
+                        Text("Inherit Global").tag(Optional<Bool>.none)
+                        Text("On").tag(Optional<Bool>.some(true))
+                        Text("Off").tag(Optional<Bool>.some(false))
+                    }
+                }
+
+                Picker("Typewriter Dialogue Debounce", selection: optionalBoolBinding(\.typewriterDebounceEnabled)) {
+                    Text("Inherit Global").tag(Optional<Bool>.none)
+                    Text("On").tag(Optional<Bool>.some(true))
+                    Text("Off").tag(Optional<Bool>.some(false))
+                }
+
+                Picker("Persistent Per-Game Cache", selection: optionalBoolBinding(\.persistentCacheEnabled)) {
                     Text("Inherit Global").tag(Optional<Bool>.none)
                     Text("On").tag(Optional<Bool>.some(true))
                     Text("Off").tag(Optional<Bool>.some(false))
