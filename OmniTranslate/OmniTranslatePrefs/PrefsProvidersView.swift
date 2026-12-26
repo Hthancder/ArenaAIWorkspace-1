@@ -29,10 +29,11 @@ struct PrefsProvidersView: View {
     }
 
     var body: some View {
+        let isUsingAI = (config.settings.engineKind == .auto || config.settings.engineKind == .customAIProfile)
         Form {
             Section(
-                header: Text("Primary & Fallback Chain"),
-                footer: Text("When an AI model returns an error or quota limit, OmniTranslate automatically tries each Fallback AI Model in order, then Fallback AI Profile, and finally the Fallback Free Engine.")
+                header: Text("Active Setup"),
+                footer: Text(isUsingAI ? "Pick your active AI provider profile and models, then verify with Test Connection." : "Built-in translators work without an AI key.")
             ) {
                 Picker("Primary Engine", selection: engineBinding) {
                     ForEach(OmniTranslateEngineKind.allCases, id: \.self) { kind in
@@ -40,49 +41,7 @@ struct PrefsProvidersView: View {
                     }
                 }
 
-                if config.settings.engineKind == .auto || config.settings.engineKind == .customAIProfile {
-                    Picker("Fallback AI Profile", selection: fallbackProfileBinding) {
-                        Text("None").tag(Optional<UUID>.none)
-                        ForEach(config.settings.providerProfiles) { prof in
-                            if prof.id != activeProfile?.id {
-                                Text("\(prof.name) (\(prof.model))").tag(Optional<UUID>.some(prof.id))
-                            }
-                        }
-                    }
-                }
-
-                Picker("Fallback Free Engine", selection: fallbackBinding) {
-                    ForEach(OmniTranslateFallbackEngine.allCases, id: \.self) { fb in
-                        Text(fb.displayName).tag(fb)
-                    }
-                }
-
-                HStack {
-                    Button(isTesting ? "Testing Active Engine..." : "Test Translation Connection") {
-                        runConnectionTest()
-                    }
-                    .disabled(isTesting)
-                    Spacer()
-                    if isTesting {
-                        ProgressView()
-                    }
-                }
-
-                if let testStatusText {
-                    Text(testStatusText)
-                        .font(.caption)
-                        .foregroundColor(testStatusText.hasPrefix("OK") ? .green : .orange)
-                }
-            }
-
-            if (config.settings.engineKind == .auto || config.settings.engineKind == .customAIProfile),
-               let prof = activeProfile,
-               let pIdx = activeProfileIndex
-            {
-                Section(
-                    header: Text("Active AI Translation Models"),
-                    footer: Text("Choose the AI model for translation and add ordered fallback models from your fetched or suggested model list.")
-                ) {
+                if isUsingAI, let prof = activeProfile, let pIdx = activeProfileIndex {
                     if config.settings.providerProfiles.count > 1 {
                         Picker("Active AI Profile", selection: activeProfileBinding) {
                             ForEach(config.settings.providerProfiles) { item in
@@ -111,7 +70,7 @@ struct PrefsProvidersView: View {
                         showQuickVisionPicker = true
                     } label: {
                         HStack {
-                            Text("Vision AI Model")
+                            Text("Vision Model")
                                 .foregroundColor(.primary)
                             Spacer()
                             Text(prof.visionModel.isEmpty ? "Same as Translation" : prof.visionModel)
@@ -124,7 +83,7 @@ struct PrefsProvidersView: View {
                     }
 
                     HStack {
-                        Button(isFetchingQuickModels ? "Fetching Models..." : "Fetch Available Models from API") {
+                        Button(isFetchingQuickModels ? "Fetching Models..." : "Fetch Models from API") {
                             fetchModelsForActiveProfile(index: pIdx)
                         }
                         .disabled(isFetchingQuickModels || prof.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -137,140 +96,29 @@ struct PrefsProvidersView: View {
                                 .foregroundColor(.secondary)
                         }
                     }
+                }
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Fallback AI Models (in order)")
-                                .font(.subheadline)
-                            Spacer()
-                            Button {
-                                showQuickFallbackPicker = true
-                            } label: {
-                                Label("Add", systemImage: "plus.circle.fill")
-                                    .font(.subheadline)
-                            }
-                        }
-
-                        if prof.fallbackModels.isEmpty {
-                            Text("No fallback AI models set. Tap + Add to choose backup models.")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        } else {
-                            ForEach(Array(prof.fallbackModels.enumerated()), id: \.offset) { idx, fbModel in
-                                HStack(spacing: 8) {
-                                    Text("#\(idx + 1)")
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundColor(.secondary)
-                                    Text(fbModel)
-                                        .font(.subheadline)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    if idx > 0 {
-                                        Button {
-                                            moveFallbackModel(inProfileAt: pIdx, from: idx, to: idx - 1)
-                                        } label: {
-                                            Image(systemName: "arrow.up.circle")
-                                                .foregroundColor(.blue)
-                                        }
-                                        .buttonStyle(.borderless)
-                                    }
-                                    Button {
-                                        removeFallbackModel(inProfileAt: pIdx, at: idx)
-                                    } label: {
-                                        Image(systemName: "minus.circle.fill")
-                                            .foregroundColor(.red)
-                                    }
-                                    .buttonStyle(.borderless)
-                                }
-                                .padding(.vertical, 2)
-                            }
-                        }
+                HStack {
+                    Button(isTesting ? "Testing Active Engine..." : "Test Connection") {
+                        runConnectionTest()
+                    }
+                    .disabled(isTesting)
+                    Spacer()
+                    if isTesting {
+                        ProgressView()
                     }
                 }
-                .sheet(isPresented: $showQuickPrimaryPicker) {
-                    ModelPickerSheet(
-                        title: "Select Translation Model",
-                        models: prof.availableModels,
-                        baseURL: prof.baseURL,
-                        apiKey: prof.apiKey,
-                        pathMode: prof.pathMode,
-                        selectedID: Binding(
-                            get: { activeProfile?.model ?? "" },
-                            set: { newVal in
-                                config.update { s in
-                                    guard s.providerProfiles.indices.contains(pIdx) else { return }
-                                    s.providerProfiles[pIdx].model = newVal
-                                }
-                            }
-                        ),
-                        visionOnly: false,
-                        onFetchedModels: { fetched in
-                            config.update { s in
-                                guard s.providerProfiles.indices.contains(pIdx) else { return }
-                                s.providerProfiles[pIdx].availableModels = fetched
-                            }
-                        }
-                    )
-                }
-                .sheet(isPresented: $showQuickVisionPicker) {
-                    ModelPickerSheet(
-                        title: "Select Vision Model",
-                        models: prof.availableModels,
-                        baseURL: prof.baseURL,
-                        apiKey: prof.apiKey,
-                        pathMode: prof.pathMode,
-                        selectedID: Binding(
-                            get: { activeProfile?.visionModel ?? "" },
-                            set: { newVal in
-                                config.update { s in
-                                    guard s.providerProfiles.indices.contains(pIdx) else { return }
-                                    s.providerProfiles[pIdx].visionModel = newVal
-                                }
-                            }
-                        ),
-                        visionOnly: true,
-                        onFetchedModels: { fetched in
-                            config.update { s in
-                                guard s.providerProfiles.indices.contains(pIdx) else { return }
-                                s.providerProfiles[pIdx].availableModels = fetched
-                            }
-                        }
-                    )
-                }
-                .sheet(isPresented: $showQuickFallbackPicker) {
-                    ModelPickerSheet(
-                        title: "Add Fallback AI Model",
-                        models: prof.availableModels,
-                        baseURL: prof.baseURL,
-                        apiKey: prof.apiKey,
-                        pathMode: prof.pathMode,
-                        selectedID: Binding(
-                            get: { "" },
-                            set: { newVal in
-                                let clean = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !clean.isEmpty else { return }
-                                config.update { s in
-                                    guard s.providerProfiles.indices.contains(pIdx) else { return }
-                                    if !s.providerProfiles[pIdx].fallbackModels.contains(clean) {
-                                        s.providerProfiles[pIdx].fallbackModels.append(clean)
-                                    }
-                                }
-                            }
-                        ),
-                        visionOnly: false,
-                        onFetchedModels: { fetched in
-                            config.update { s in
-                                guard s.providerProfiles.indices.contains(pIdx) else { return }
-                                s.providerProfiles[pIdx].availableModels = fetched
-                            }
-                        }
-                    )
+
+                if let testStatusText {
+                    Text(testStatusText)
+                        .font(.caption)
+                        .foregroundColor(testStatusText.hasPrefix("OK") ? .green : .orange)
                 }
             }
 
             Section(
-                header: Text("Named AI Provider Profiles"),
-                footer: Text("Save OpenAI, Gemini, DeepSeek, Groq, OpenRouter, Claude-proxy, or Ollama profiles and switch or use them as fallbacks.")
+                header: Text("AI Provider Profiles"),
+                footer: Text("Tap a profile to edit its API key, endpoint URL, or models. Profiles sync automatically with all apps.")
             ) {
                 ForEach(config.settings.providerProfiles) { profile in
                     NavigationLink(destination: ProfileEditorView(profileID: profile.id)) {
@@ -302,12 +150,6 @@ struct PrefsProvidersView: View {
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                                     .lineLimit(1)
-                                if !profile.fallbackModels.isEmpty {
-                                    Text("Fallbacks: \(profile.fallbackModels.joined(separator: " -> "))")
-                                        .font(.caption2)
-                                        .foregroundColor(.blue)
-                                        .lineLimit(1)
-                                }
                             }
                             Spacer()
                         }
@@ -321,7 +163,7 @@ struct PrefsProvidersView: View {
                     Label("Add New AI Profile", systemImage: "plus.circle.fill")
                 }
 
-                Menu("Add Quick Preset Profile") {
+                Menu {
                     Button("OpenAI (api.openai.com/v1)") {
                         addPreset(name: "OpenAI", url: "https://api.openai.com/v1", model: "gpt-4o-mini", vision: "gpt-4o-mini", fallbacks: ["gpt-4.1-mini", "gpt-4o"])
                     }
@@ -343,36 +185,119 @@ struct PrefsProvidersView: View {
                     Button("Local Ollama (127.0.0.1:11434/v1)") {
                         addPreset(name: "Local Ollama", url: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b", vision: "qwen2.5vl:7b", fallbacks: [])
                     }
+                } label: {
+                    Label("Add Quick Preset Profile", systemImage: "wand.and.stars")
                 }
             }
 
             Section(
-                header: Text("Built-in Free / API Translators (No AI Key Needed)"),
-                footer: Text("Google GTX/Web, Microsoft/Bing, and Tencent Transmart work out of the box. DeepL, Yandex, and Youdao also offer free web tiers or optional paid API keys below.")
+                header: Text("Fallback & Free Translators"),
+                footer: Text("When the primary model fails or hits rate limits, OmniTranslate tries Backup Models → Fallback Profile → Fallback Free Engine.")
             ) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("DeepL API Key or DeepLX Endpoint (optional)")
-                        .font(.caption).foregroundColor(.secondary)
-                    TextField("DeepL Auth Key (ends with :fx for Free)", text: stringBinding(\.deeplAPIKey))
-                        .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
-                    TextField("Custom DeepLX URL (e.g. http://127.0.0.1:1188/translate)", text: stringBinding(\.deeplCustomURL))
-                        .autocapitalization(.none).disableAutocorrection(true).keyboardType(.URL).textFieldStyle(.roundedBorder)
+                DisclosureGroup {
+                    if isUsingAI, let prof = activeProfile, let pIdx = activeProfileIndex {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Backup AI Models")
+                                    .font(.subheadline)
+                                Spacer()
+                                Button {
+                                    showQuickFallbackPicker = true
+                                } label: {
+                                    Label("Add", systemImage: "plus.circle.fill")
+                                        .font(.subheadline)
+                                }
+                            }
+
+                            if prof.fallbackModels.isEmpty {
+                                Text("No backup models configured.")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            } else {
+                                ForEach(Array(prof.fallbackModels.enumerated()), id: \.offset) { idx, fbModel in
+                                    HStack(spacing: 8) {
+                                        Text("#\(idx + 1)")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundColor(.secondary)
+                                        Text(fbModel)
+                                            .font(.subheadline)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if idx > 0 {
+                                            Button {
+                                                moveFallbackModel(inProfileAt: pIdx, from: idx, to: idx - 1)
+                                            } label: {
+                                                Image(systemName: "arrow.up.circle")
+                                                    .foregroundColor(.blue)
+                                            }
+                                            .buttonStyle(.borderless)
+                                        }
+                                        Button {
+                                            removeFallbackModel(inProfileAt: pIdx, at: idx)
+                                        } label: {
+                                            Image(systemName: "minus.circle.fill")
+                                                .foregroundColor(.red)
+                                        }
+                                        .buttonStyle(.borderless)
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
+                        }
+
+                        Picker("Fallback AI Profile", selection: fallbackProfileBinding) {
+                            Text("None").tag(Optional<UUID>.none)
+                            ForEach(config.settings.providerProfiles) { item in
+                                if item.id != prof.id {
+                                    Text("\(item.name) (\(item.model))").tag(Optional<UUID>.some(item.id))
+                                }
+                            }
+                        }
+                    }
+
+                    Picker("Fallback Free Engine", selection: fallbackBinding) {
+                        ForEach(OmniTranslateFallbackEngine.allCases, id: \.self) { fb in
+                            Text(fb.displayName).tag(fb)
+                        }
+                    }
+                } label: {
+                    let fbCount = activeProfile?.fallbackModels.count ?? 0
+                    HStack {
+                        Text("Fallback Chain")
+                        Spacer()
+                        Text("\(fbCount) model(s) · \(config.settings.fallbackEngine.displayName)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Yandex Cloud API Key (optional; blank uses Free Web)")
-                        .font(.caption).foregroundColor(.secondary)
-                    SecureField("Api-Key ...", text: stringBinding(\.yandexAPIKey))
-                        .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
-                }
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("DeepL API Key or DeepLX Endpoint")
+                            .font(.caption).foregroundColor(.secondary)
+                        TextField("DeepL Auth Key (ends with :fx for Free)", text: stringBinding(\.deeplAPIKey))
+                            .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
+                        TextField("Custom DeepLX URL (e.g. http://127.0.0.1:1188/translate)", text: stringBinding(\.deeplCustomURL))
+                            .autocapitalization(.none).disableAutocorrection(true).keyboardType(.URL).textFieldStyle(.roundedBorder)
+                    }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Youdao OpenAPI AppKey & Secret (optional)")
-                        .font(.caption).foregroundColor(.secondary)
-                    TextField("App Key", text: stringBinding(\.youdaoAppKey))
-                        .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
-                    SecureField("App Secret", text: stringBinding(\.youdaoAppSecret))
-                        .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Yandex Cloud API Key (blank = Free Web)")
+                            .font(.caption).foregroundColor(.secondary)
+                        SecureField("Api-Key ...", text: stringBinding(\.yandexAPIKey))
+                            .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Youdao OpenAPI AppKey & Secret")
+                            .font(.caption).foregroundColor(.secondary)
+                        TextField("App Key", text: stringBinding(\.youdaoAppKey))
+                            .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
+                        SecureField("App Secret", text: stringBinding(\.youdaoAppSecret))
+                            .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
+                    }
+                } label: {
+                    Text("Optional Free Translator API Keys")
                 }
             }
         }
@@ -380,6 +305,91 @@ struct PrefsProvidersView: View {
         .onAppear { config.reload() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             config.reload()
+        }
+        .sheet(isPresented: $showQuickPrimaryPicker) {
+            if let prof = activeProfile, let pIdx = activeProfileIndex {
+                ModelPickerSheet(
+                    title: "Select Translation Model",
+                    models: prof.availableModels,
+                    baseURL: prof.baseURL,
+                    apiKey: prof.apiKey,
+                    pathMode: prof.pathMode,
+                    selectedID: Binding(
+                        get: { activeProfile?.model ?? "" },
+                        set: { newVal in
+                            config.update { s in
+                                guard s.providerProfiles.indices.contains(pIdx) else { return }
+                                s.providerProfiles[pIdx].model = newVal
+                            }
+                        }
+                    ),
+                    visionOnly: false,
+                    onFetchedModels: { fetched in
+                        config.update { s in
+                            guard s.providerProfiles.indices.contains(pIdx) else { return }
+                            s.providerProfiles[pIdx].availableModels = fetched
+                        }
+                    }
+                )
+            }
+        }
+        .sheet(isPresented: $showQuickVisionPicker) {
+            if let prof = activeProfile, let pIdx = activeProfileIndex {
+                ModelPickerSheet(
+                    title: "Select Vision Model",
+                    models: prof.availableModels,
+                    baseURL: prof.baseURL,
+                    apiKey: prof.apiKey,
+                    pathMode: prof.pathMode,
+                    selectedID: Binding(
+                        get: { activeProfile?.visionModel ?? "" },
+                        set: { newVal in
+                            config.update { s in
+                                guard s.providerProfiles.indices.contains(pIdx) else { return }
+                                s.providerProfiles[pIdx].visionModel = newVal
+                            }
+                        }
+                    ),
+                    visionOnly: true,
+                    onFetchedModels: { fetched in
+                        config.update { s in
+                            guard s.providerProfiles.indices.contains(pIdx) else { return }
+                            s.providerProfiles[pIdx].availableModels = fetched
+                        }
+                    }
+                )
+            }
+        }
+        .sheet(isPresented: $showQuickFallbackPicker) {
+            if let prof = activeProfile, let pIdx = activeProfileIndex {
+                ModelPickerSheet(
+                    title: "Add Fallback AI Model",
+                    models: prof.availableModels,
+                    baseURL: prof.baseURL,
+                    apiKey: prof.apiKey,
+                    pathMode: prof.pathMode,
+                    selectedID: Binding(
+                        get: { "" },
+                        set: { newVal in
+                            let clean = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !clean.isEmpty else { return }
+                            config.update { s in
+                                guard s.providerProfiles.indices.contains(pIdx) else { return }
+                                if !s.providerProfiles[pIdx].fallbackModels.contains(clean) {
+                                    s.providerProfiles[pIdx].fallbackModels.append(clean)
+                                }
+                            }
+                        }
+                    ),
+                    visionOnly: false,
+                    onFetchedModels: { fetched in
+                        config.update { s in
+                            guard s.providerProfiles.indices.contains(pIdx) else { return }
+                            s.providerProfiles[pIdx].availableModels = fetched
+                        }
+                    }
+                )
+            }
         }
     }
 

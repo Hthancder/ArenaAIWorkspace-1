@@ -28,7 +28,7 @@ final class ScreenTextOverlayViewController: UIViewController {
     private var blockButtons: [UIButton] = []
 
     private let topBar = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
-    private let modeControl = UISegmentedControl(items: ["Tap", "Multi", "OCR Box"])
+    private let modeControl = UISegmentedControl(items: ["Tap", "Multi", "Box"])
     private let fullOCRButton = UIButton(type: .system)
     private let liveTranslateButton = UIButton(type: .system)
     private let askImageButton = UIButton(type: .system)
@@ -139,60 +139,93 @@ final class ScreenTextOverlayViewController: UIViewController {
         modeControl.setTitleTextAttributes([.foregroundColor: UIColor.white, .font: UIFont.systemFont(ofSize: 11.5, weight: .semibold)], for: .normal)
         modeControl.addTarget(self, action: #selector(modeChanged), for: .valueChanged)
 
-        fullOCRButton.setImage(UIImage(systemName: "text.viewfinder"), for: .normal)
-        fullOCRButton.setTitle(" OCR", for: .normal)
-        fullOCRButton.titleLabel?.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        fullOCRButton.setImage(UIImage(systemName: "arrow.clockwise"), for: .normal)
+        fullOCRButton.setTitle(" Scan", for: .normal)
+        fullOCRButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
         fullOCRButton.tintColor = .systemCyan
         fullOCRButton.addTarget(self, action: #selector(didTapFullOCR), for: .touchUpInside)
 
-        liveTranslateButton.setImage(UIImage(systemName: "play.circle.fill"), for: .normal)
-        liveTranslateButton.setTitle(" Live", for: .normal)
-        liveTranslateButton.titleLabel?.font = .systemFont(ofSize: 11.5, weight: .bold)
-        liveTranslateButton.tintColor = .systemOrange
-        liveTranslateButton.addTarget(self, action: #selector(didTapLiveTranslate), for: .touchUpInside)
-
-        askImageButton.setImage(UIImage(systemName: "photo.on.rectangle.angled"), for: .normal)
-        askImageButton.tintColor = .systemGreen
-        askImageButton.addTarget(self, action: #selector(didTapAskWithScreenshot), for: .touchUpInside)
-
-        settingsButton.setImage(UIImage(systemName: "slider.horizontal.3"), for: .normal)
-        settingsButton.tintColor = .white
+        settingsButton.setImage(UIImage(systemName: "gearshape.fill"), for: .normal)
+        settingsButton.tintColor = UIColor.white.withAlphaComponent(0.92)
         settingsButton.addTarget(self, action: #selector(didTapOpenSettings), for: .touchUpInside)
 
         closeButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
         closeButton.tintColor = UIColor.white.withAlphaComponent(0.85)
         closeButton.addTarget(self, action: #selector(didTapClose), for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [modeControl, fullOCRButton, liveTranslateButton, askImageButton, settingsButton, closeButton])
+        let stack = UIStackView(arrangedSubviews: [modeControl, fullOCRButton, settingsButton, closeButton])
         stack.axis = .horizontal
-        stack.spacing = 6
+        stack.spacing = 9
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         topBar.contentView.addSubview(stack)
 
         var pillCfg = UIButton.Configuration.plain()
         pillCfg.baseForegroundColor = .systemCyan
-        pillCfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
+        pillCfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10)
         pillCfg.titleLineBreakMode = .byTruncatingMiddle
         pillCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
-            out.font = .systemFont(ofSize: 11, weight: .semibold)
+            out.font = .systemFont(ofSize: 11.5, weight: .semibold)
             out.foregroundColor = .systemCyan
             return out
         }
         statusConfigPill.configuration = pillCfg
-        statusConfigPill.backgroundColor = UIColor(red: 0.06, green: 0.09, blue: 0.14, alpha: 0.86)
+        statusConfigPill.backgroundColor = UIColor(red: 0.06, green: 0.09, blue: 0.14, alpha: 0.88)
         statusConfigPill.layer.cornerRadius = 11
         statusConfigPill.layer.borderWidth = 0.6
         statusConfigPill.layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.45).cgColor
-        statusConfigPill.translatesAutoresizingMaskIntoConstraints = false
         statusConfigPill.addTarget(self, action: #selector(didTapQuickConfigPill), for: .touchUpInside)
-        view.addSubview(statusConfigPill)
+
+        var liveCfg = UIButton.Configuration.filled()
+        liveCfg.title = "Live"
+        liveCfg.image = UIImage(systemName: "play.fill")
+        liveCfg.imagePadding = 4
+        liveCfg.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 10, weight: .bold)
+        liveCfg.baseBackgroundColor = UIColor.systemOrange.withAlphaComponent(0.92)
+        liveCfg.baseForegroundColor = .black
+        liveCfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 9, bottom: 5, trailing: 10)
+        liveCfg.background.cornerRadius = 11
+        liveCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 11.5, weight: .bold)
+            return out
+        }
+        liveTranslateButton.configuration = liveCfg
+        liveTranslateButton.addTarget(self, action: #selector(didTapLiveTranslate), for: .touchUpInside)
+
+        var visCfg = UIButton.Configuration.filled()
+        visCfg.title = "Vision"
+        visCfg.image = UIImage(systemName: "photo.on.rectangle.angled")
+        visCfg.imagePadding = 4
+        visCfg.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 10, weight: .bold)
+        visCfg.baseBackgroundColor = UIColor.systemGreen.withAlphaComponent(0.88)
+        visCfg.baseForegroundColor = .black
+        visCfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 9, bottom: 5, trailing: 10)
+        visCfg.background.cornerRadius = 11
+        visCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 11.5, weight: .bold)
+            return out
+        }
+        askImageButton.configuration = visCfg
+        askImageButton.addTarget(self, action: #selector(didTapAskWithScreenshot), for: .touchUpInside)
+
+        let quickRow = UIStackView(arrangedSubviews: [statusConfigPill, liveTranslateButton, askImageButton])
+        quickRow.axis = .horizontal
+        quickRow.spacing = 6
+        quickRow.alignment = .center
+        quickRow.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(quickRow)
+
+        statusConfigPill.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        liveTranslateButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        askImageButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            topBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 8),
-            topBar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -8),
+            topBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 10),
+            topBar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -10),
             topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
 
             stack.topAnchor.constraint(equalTo: topBar.contentView.topAnchor, constant: 6),
@@ -200,18 +233,16 @@ final class ScreenTextOverlayViewController: UIViewController {
             stack.leadingAnchor.constraint(equalTo: topBar.contentView.leadingAnchor, constant: 10),
             stack.trailingAnchor.constraint(equalTo: topBar.contentView.trailingAnchor, constant: -10),
 
-            modeControl.widthAnchor.constraint(greaterThanOrEqualToConstant: 132),
-            askImageButton.widthAnchor.constraint(equalToConstant: 24),
-            askImageButton.heightAnchor.constraint(equalToConstant: 24),
-            settingsButton.widthAnchor.constraint(equalToConstant: 24),
-            settingsButton.heightAnchor.constraint(equalToConstant: 24),
+            modeControl.widthAnchor.constraint(greaterThanOrEqualToConstant: 152),
+            settingsButton.widthAnchor.constraint(equalToConstant: 26),
+            settingsButton.heightAnchor.constraint(equalToConstant: 26),
             closeButton.widthAnchor.constraint(equalToConstant: 26),
             closeButton.heightAnchor.constraint(equalToConstant: 26),
 
-            statusConfigPill.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 6),
-            statusConfigPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            statusConfigPill.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 14),
-            statusConfigPill.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -14),
+            quickRow.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 6),
+            quickRow.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            quickRow.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 10),
+            quickRow.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -10),
         ])
     }
 
@@ -448,11 +479,11 @@ final class ScreenTextOverlayViewController: UIViewController {
         {
             aiName = prof.name
         } else {
-            aiName = cfg.engineKind.displayName
+            aiName = cfg.engineKind.shortName
         }
-        let ocrName = cfg.ocrEngine.displayName
+        let ocrName = cfg.ocrEngine.shortName
         let lang = cfg.defaultTargetLanguage.isEmpty ? "Vietnamese" : cfg.defaultTargetLanguage
-        statusConfigPill.configuration?.title = "AI: \(aiName)  ·  OCR: \(ocrName)  ·  → \(lang) ▾"
+        statusConfigPill.configuration?.title = "\(aiName) · \(ocrName) · → \(lang) ▾"
     }
 
     @objc private func didTapQuickConfigPill() {

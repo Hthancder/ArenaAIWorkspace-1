@@ -473,12 +473,12 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
 
         let sheet = UIAlertController(title: "OmniTranslate", message: statusLine, preferredStyle: .actionSheet)
         if RealtimeScreenTranslator.shared.isActive {
-            sheet.addAction(UIAlertAction(title: "Stop Auto / Realtime Translate", style: .destructive) { [weak self] _ in
+            sheet.addAction(UIAlertAction(title: "Stop Auto Translate", style: .destructive) { [weak self] _ in
                 RealtimeScreenTranslator.shared.stop()
                 self?.bubbleVC?.updateRealtimeAppearance(isActive: false)
             })
         } else {
-            sheet.addAction(UIAlertAction(title: "Start Auto / Realtime Translate", style: .default) { [weak self] _ in
+            sheet.addAction(UIAlertAction(title: "Start Auto Translate", style: .default) { [weak self] _ in
                 RealtimeScreenTranslator.shared.start(in: window)
                 self?.bubbleVC?.updateRealtimeAppearance(isActive: true)
             })
@@ -486,7 +486,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
         sheet.addAction(UIAlertAction(title: "Capture & Translate Region", style: .default) { [weak self] _ in
             self?.presentRegionCapture(in: window)
         })
-        sheet.addAction(UIAlertAction(title: "Full-Screen OCR & In-Place", style: .default) { [weak self] _ in
+        sheet.addAction(UIAlertAction(title: "Full-Screen OCR Menu", style: .default) { [weak self] _ in
             self?.presentPicker(in: window, forceFullOCR: true)
         })
         if InPlaceTextReplacementManager.shared.isShowingOverlay {
@@ -494,22 +494,14 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
                 InPlaceTextReplacementManager.shared.clearAll()
             })
         }
-        sheet.addAction(UIAlertAction(title: "In-App Settings & Model Picker", style: .default) { _ in
+        sheet.addAction(UIAlertAction(title: "Settings & AI Providers...", style: .default) { _ in
             RealtimeScreenTranslator.shared.openSettings(in: window)
         })
-        sheet.addAction(UIAlertAction(title: "Manage Watch / Exclude Regions", style: .default) { _ in
-            RealtimeScreenTranslator.shared.openRegionManager(in: window)
+        sheet.addAction(UIAlertAction(title: "Screen Tools (Regions / OCR Filter)...", style: .default) { [weak self] _ in
+            self?.presentScreenToolsMenu(in: window, presenter: presenter)
         })
-        sheet.addAction(UIAlertAction(title: "Inspect OCR Sizes & Filter", style: .default) { _ in
-            RealtimeScreenTranslator.shared.openOCRInspector(in: window)
-        })
-        sheet.addAction(UIAlertAction(title: "Hide Bubble Until App Relaunch", style: .default) { [weak self] _ in
-            self?.hiddenForCurrentSession = true
-            self?.removeBubble()
-        })
-        sheet.addAction(UIAlertAction(title: "Disable in This App", style: .destructive) { [weak self] _ in
-            _ = OmniTranslateConfig.shared.toggleCurrentAppDisabled()
-            self?.removeBubble()
+        sheet.addAction(UIAlertAction(title: "Hide / Disable Bubble...", style: .default) { [weak self] _ in
+            self?.presentBubbleHideMenu(presenter: presenter)
         })
         sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
 
@@ -518,6 +510,40 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
             pop.sourceRect = ctrl.bounds
         }
         presenter.present(sheet, animated: true)
+    }
+
+    private func presentScreenToolsMenu(in window: UIWindow, presenter: UIViewController) {
+        let sub = UIAlertController(title: "Screen & OCR Tools", message: nil, preferredStyle: .actionSheet)
+        sub.addAction(UIAlertAction(title: "Manage Watch / Exclude Regions", style: .default) { _ in
+            RealtimeScreenTranslator.shared.openRegionManager(in: window)
+        })
+        sub.addAction(UIAlertAction(title: "Inspect OCR Sizes & Filter", style: .default) { _ in
+            RealtimeScreenTranslator.shared.openOCRInspector(in: window)
+        })
+        sub.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let pop = sub.popoverPresentationController, let ctrl = bubbleVC?.bubbleControl {
+            pop.sourceView = ctrl
+            pop.sourceRect = ctrl.bounds
+        }
+        presenter.present(sub, animated: true)
+    }
+
+    private func presentBubbleHideMenu(presenter: UIViewController) {
+        let sub = UIAlertController(title: "Bubble Visibility", message: nil, preferredStyle: .actionSheet)
+        sub.addAction(UIAlertAction(title: "Hide Until App Relaunch", style: .default) { [weak self] _ in
+            self?.hiddenForCurrentSession = true
+            self?.removeBubble()
+        })
+        sub.addAction(UIAlertAction(title: "Disable Permanently in This App", style: .destructive) { [weak self] _ in
+            _ = OmniTranslateConfig.shared.toggleCurrentAppDisabled()
+            self?.removeBubble()
+        })
+        sub.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let pop = sub.popoverPresentationController, let ctrl = bubbleVC?.bubbleControl {
+            pop.sourceView = ctrl
+            pop.sourceRect = ctrl.bounds
+        }
+        presenter.present(sub, animated: true)
     }
 
     // MARK: - Presenters

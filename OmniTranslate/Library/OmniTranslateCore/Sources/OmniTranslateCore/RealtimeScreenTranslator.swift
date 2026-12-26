@@ -3674,9 +3674,16 @@ private final class RealtimeGameSettingsController: UIViewController {
 
     private let languages = OmniTranslateConfig.supportedLanguages
 
-    private let scopeControl = UISegmentedControl(items: ["Global (Sync)", "This App Override"])
+    private let scopeControl = UISegmentedControl(items: ["Global (Sync)", "This App Only"])
     private let scopeHintLbl = UILabel()
     private let resetAppOverridesBtn = UIButton(type: .system)
+    private let tabControl = UISegmentedControl(items: ["Quick", "AI & OCR", "Display", "Filters"])
+    private var tabPages: [UIView] = []
+    private let scroll = UIScrollView()
+
+    private var profileRowView: UIView?
+    private var modelRowView: UIView?
+    private var backupModelsRowView: UIView?
 
     private let engineBtn = UIButton(type: .system)
     private let profileBtn = UIButton(type: .system)
@@ -3798,25 +3805,59 @@ private final class RealtimeGameSettingsController: UIViewController {
         header.alignment = .center
 
         scopeControl.selectedSegmentIndex = hasAppOverride ? 1 : 0
-        styleSegmented(scopeControl, tint: .systemCyan)
+        styleSegmented(scopeControl, tint: UIColor.systemCyan.withAlphaComponent(0.36))
         scopeControl.addTarget(self, action: #selector(scopeChanged), for: .valueChanged)
 
         scopeHintLbl.font = .systemFont(ofSize: 11, weight: .regular)
         scopeHintLbl.textColor = UIColor.white.withAlphaComponent(0.65)
-        scopeHintLbl.numberOfLines = 2
+        scopeHintLbl.numberOfLines = 1
 
-        resetAppOverridesBtn.setTitle("Reset App Overrides to Inherit Global", for: .normal)
-        resetAppOverridesBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
+        resetAppOverridesBtn.setTitle("Reset", for: .normal)
+        resetAppOverridesBtn.titleLabel?.font = .systemFont(ofSize: 11, weight: .bold)
         resetAppOverridesBtn.tintColor = .systemOrange
-        resetAppOverridesBtn.contentHorizontalAlignment = .left
+        resetAppOverridesBtn.setContentHuggingPriority(.required, for: .horizontal)
         resetAppOverridesBtn.addTarget(self, action: #selector(didTapResetAppOverrides), for: .touchUpInside)
+
+        let scopeHintRow = UIStackView(arrangedSubviews: [scopeHintLbl, resetAppOverridesBtn])
+        scopeHintRow.axis = .horizontal
+        scopeHintRow.spacing = 8
+        scopeHintRow.alignment = .center
+
+        tabControl.selectedSegmentIndex = 0
+        styleSegmented(tabControl, tint: UIColor.systemCyan.withAlphaComponent(0.40))
+        tabControl.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
+
+        let topChrome = UIStackView(arrangedSubviews: [header, scopeControl, scopeHintRow, tabControl])
+        topChrome.axis = .vertical
+        topChrome.spacing = 8
+        topChrome.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topChrome)
+
+        let topDivider = UIView()
+        topDivider.backgroundColor = UIColor.white.withAlphaComponent(0.09)
+        topDivider.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topDivider)
+
         updateScopeHint()
 
-        for btn in [engineBtn, profileBtn, addProviderBtn, modelBtn, backupModelsBtn, fallbackBtn, langBtn, ocrEngineBtn, fontFamilyBtn] {
-            stylePickerButton(btn)
+        for btn in [engineBtn, profileBtn, modelBtn, backupModelsBtn, fallbackBtn, langBtn, ocrEngineBtn, fontFamilyBtn] {
+            styleRowValueButton(btn)
         }
-        addProviderBtn.setTitle("  + Add New AI Provider...", for: .normal)
-        addProviderBtn.tintColor = .systemGreen
+        var addCfg = UIButton.Configuration.filled()
+        addCfg.title = "+ Add"
+        addCfg.baseBackgroundColor = UIColor.systemGreen.withAlphaComponent(0.22)
+        addCfg.baseForegroundColor = .systemGreen
+        addCfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 9, bottom: 5, trailing: 9)
+        addCfg.background.cornerRadius = 7
+        addCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 11.5, weight: .bold)
+            return out
+        }
+        addProviderBtn.configuration = addCfg
+        addProviderBtn.setContentHuggingPriority(.required, for: .horizontal)
+        addProviderBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+
         engineBtn.addTarget(self, action: #selector(didTapEnginePicker), for: .touchUpInside)
         profileBtn.addTarget(self, action: #selector(didTapProfilePicker), for: .touchUpInside)
         addProviderBtn.addTarget(self, action: #selector(didTapAddProvider), for: .touchUpInside)
@@ -3832,7 +3873,7 @@ private final class RealtimeGameSettingsController: UIViewController {
         testConnBtn.tintColor = .black
         testConnBtn.backgroundColor = UIColor.systemCyan.withAlphaComponent(0.90)
         testConnBtn.layer.cornerRadius = 8
-        testConnBtn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        testConnBtn.heightAnchor.constraint(equalToConstant: 36).isActive = true
         testConnBtn.addTarget(self, action: #selector(didTapTestConnection), for: .touchUpInside)
 
         testStatusLbl.font = .systemFont(ofSize: 11.5, weight: .medium)
@@ -3880,21 +3921,22 @@ private final class RealtimeGameSettingsController: UIViewController {
         glossaryField.textColor = .white
         glossaryField.backgroundColor = UIColor.white.withAlphaComponent(0.08)
         glossaryField.layer.cornerRadius = 8
-        glossaryField.heightAnchor.constraint(equalToConstant: 72).isActive = true
+        glossaryField.heightAnchor.constraint(equalToConstant: 78).isActive = true
 
-        let manageRegionsBtn = UIButton(type: .system)
-        manageRegionsBtn.setTitle("Watch & Exclude Regions (\(options.watchRegions.count) / \(options.excludeRegions.count))", for: .normal)
-        manageRegionsBtn.tintColor = .systemCyan
-        manageRegionsBtn.contentHorizontalAlignment = .left
-        manageRegionsBtn.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
-        manageRegionsBtn.addTarget(self, action: #selector(didTapManageRegions), for: .touchUpInside)
-
-        let inspectOCRBtn = UIButton(type: .system)
-        inspectOCRBtn.setTitle("Inspect Detected OCR Text & Sizes", for: .normal)
-        inspectOCRBtn.tintColor = .systemMint
-        inspectOCRBtn.contentHorizontalAlignment = .left
-        inspectOCRBtn.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
-        inspectOCRBtn.addTarget(self, action: #selector(didTapInspectOCR), for: .touchUpInside)
+        let manageRegionsBtn = makeActionRow(
+            title: "Watch & Exclude Regions",
+            detail: "\(options.watchRegions.count) watch · \(options.excludeRegions.count) exclude ›",
+            tint: .systemCyan,
+            target: self,
+            action: #selector(didTapManageRegions)
+        )
+        let inspectOCRBtn = makeActionRow(
+            title: "OCR Size & Clarity Inspector",
+            detail: "Live Screen ›",
+            tint: .systemMint,
+            target: self,
+            action: #selector(didTapInspectOCR)
+        )
 
         let clearCacheBtn = UIButton(type: .system)
         clearCacheBtn.setTitle("Clear Translation Memory Cache", for: .normal)
@@ -3903,50 +3945,93 @@ private final class RealtimeGameSettingsController: UIViewController {
         clearCacheBtn.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
         clearCacheBtn.addTarget(self, action: #selector(didTapClearCacheBtn(_:)), for: .touchUpInside)
 
+        let langRow = makePickerRow(title: "Target Language", button: langBtn)
+        let engineRow = makePickerRow(title: "Translation Engine", button: engineBtn)
+        let profRow = makePickerRow(title: "AI Profile", button: profileBtn, extraButton: addProviderBtn)
+        let modRow = makePickerRow(title: "Model", button: modelBtn)
+        let backupRow = makePickerRow(title: "Backup Models", button: backupModelsBtn)
+        let fallbackRow = makePickerRow(title: "Fallback Free", button: fallbackBtn)
+        let ocrRow = makePickerRow(title: "OCR Engine", button: ocrEngineBtn)
+        let fontRow = makePickerRow(title: "Font Family", button: fontFamilyBtn)
+
+        profileRowView = profRow
+        modelRowView = modRow
+        backupModelsRowView = backupRow
+
         populateControls(from: hasAppOverride ? OmniTranslateConfig.shared.effectiveSettings() : global)
 
-        let scopeCard = makeCard(title: "SAVE SCOPE", arranged: [scopeControl, scopeHintLbl, resetAppOverridesBtn])
-        let aiCard = makeCard(title: "ENGINE, AI PROFILE & MODELS", arranged: [engineBtn, profileBtn, addProviderBtn, modelBtn, backupModelsBtn, fallbackBtn, testConnBtn, testStatusLbl])
-        let langPromptCard = makeCard(title: "LANGUAGE, RECOGNITION & PROMPT", arranged: [
-            langBtn,
-            ocrEngineBtn,
+        // Tab 0: Quick (most used everyday controls in one screen)
+        let quickSetupCard = makeCard(title: "ESSENTIALS", arranged: [
+            langRow,
+            engineRow,
+            profRow,
+            modRow,
+        ])
+        let quickBehaviorCard = makeCard(title: "PIPELINE, LAYOUT & SPEED", arranged: [
             subLabel("Recognition Pipeline"), recogControl,
-            switchRow("Auto-Detect OCR Source Language", toggle: ocrAutoDetectSwitch),
-            subLabel("Translation Prompt Style"), promptControl,
-        ])
-        let appearanceCard = makeCard(title: "APPEARANCE & TYPOGRAPHY", arranged: [
-            subLabel("Overlay Background Style"), styleControl,
-            subLabel("Layout Mode"), layoutControl,
-            fontFamilyBtn,
-            subLabel("Text Size Mode"), fontSizeModeControl,
-            fontSizeLbl, fontScaleSlider, fixedFontSlider,
-            bgAlphaLbl, bgAlphaSlider,
-            textAlphaLbl, textAlphaSlider,
-            switchRow("Instant Clear Old Text on Change", toggle: instantClearSwitch),
-            switchRow("Match Original Text Ink Color", toggle: matchInkSwitch),
-            switchRow("Dual-Language in Subtitle Box", toggle: dualLangSwitch),
-            switchRow("Enable Blur Effect (Higher GPU Usage)", toggle: blurEffectSwitch),
-        ])
-        let filterCard = makeCard(title: "TIMING, REGIONS & OCR FILTERS", arranged: [
+            subLabel("Overlay Layout"), layoutControl,
+            subLabel("Background Style"), styleControl,
             subLabel("Scan Speed"), speedControl,
-            switchRow("Wait for Typewriter Text to Finish", toggle: typewriterDebounceSwitch),
-            switchRow("Persistent Disk Translation Cache", toggle: persistentCacheSwitch),
-            minPctLbl, minPctSlider,
-            maxPctLbl, maxPctSlider,
-            confLbl, confSlider,
-            switchRow("Show Region Outlines on Screen", toggle: showGuidesSwitch),
-            switchRow("Ignore Pure Numbers / FPS / HP", toggle: ignoreNumbersSwitch),
-            switchRow("Pass-Through Touches to Game", toggle: passThroughSwitch),
-            manageRegionsBtn,
-            inspectOCRBtn,
+        ])
+        let quickPage = makePageStack([quickSetupCard, quickBehaviorCard])
+
+        // Tab 1: AI & OCR
+        let aiChainCard = makeCard(title: "AI FALLBACK & CONNECTION", arranged: [
+            backupRow,
+            fallbackRow,
+            testConnBtn,
+            testStatusLbl,
+        ])
+        let ocrPromptCard = makeCard(title: "OCR ENGINE & PROMPT", arranged: [
+            ocrRow,
+            switchRow("Auto-Detect OCR Language (iOS 16+)", toggle: ocrAutoDetectSwitch),
+            subLabel("Translation Prompt Style"), promptControl,
         ])
         let glossaryCard = makeCard(title: "GAME GLOSSARY & CACHE", arranged: [
             subLabel("One entry per line (Original = Translation)"),
             glossaryField,
             clearCacheBtn,
         ])
+        let aiOcrPage = makePageStack([aiChainCard, ocrPromptCard, glossaryCard])
 
-        let scroll = UIScrollView()
+        // Tab 2: Display
+        let typographyCard = makeCard(title: "TYPOGRAPHY", arranged: [
+            fontRow,
+            subLabel("Text Size Mode"), fontSizeModeControl,
+            fontSizeLbl, fontScaleSlider, fixedFontSlider,
+            switchRow("Match Original Text Ink Color", toggle: matchInkSwitch),
+        ])
+        let overlayCard = makeCard(title: "TRANSPARENCY & EFFECTS", arranged: [
+            bgAlphaLbl, bgAlphaSlider,
+            textAlphaLbl, textAlphaSlider,
+            switchRow("Dual-Language in Subtitle Box", toggle: dualLangSwitch),
+            switchRow("Instant Clear Old Text on Change", toggle: instantClearSwitch),
+            switchRow("Enable Blur Effect (Higher GPU)", toggle: blurEffectSwitch),
+        ])
+        let displayPage = makePageStack([typographyCard, overlayCard])
+
+        // Tab 3: Filters & Tools
+        let thresholdsCard = makeCard(title: "SIZE & CLARITY FILTERS", arranged: [
+            minPctLbl, minPctSlider,
+            maxPctLbl, maxPctSlider,
+            confLbl, confSlider,
+        ])
+        let noiseCard = makeCard(title: "NOISE, DEBOUNCE & CACHE", arranged: [
+            switchRow("Ignore Pure Numbers / FPS / HP", toggle: ignoreNumbersSwitch),
+            switchRow("Wait for Typewriter Text to Finish", toggle: typewriterDebounceSwitch),
+            switchRow("Persistent Disk Translation Cache", toggle: persistentCacheSwitch),
+        ])
+        let toolsCard = makeCard(title: "SCREEN REGIONS & TOUCH", arranged: [
+            switchRow("Show Region Outlines on Screen", toggle: showGuidesSwitch),
+            switchRow("Pass-Through Touches to Game", toggle: passThroughSwitch),
+            manageRegionsBtn,
+            inspectOCRBtn,
+        ])
+        let filtersPage = makePageStack([thresholdsCard, noiseCard, toolsCard])
+
+        tabPages = [quickPage, aiOcrPage, displayPage, filtersPage]
+        updateVisibleTab()
+
         scroll.keyboardDismissMode = .interactive
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
@@ -3955,22 +4040,23 @@ private final class RealtimeGameSettingsController: UIViewController {
         dismissTap.cancelsTouchesInView = false
         scroll.addGestureRecognizer(dismissTap)
 
-        let stack = UIStackView(arrangedSubviews: [
-            header,
-            scopeCard,
-            aiCard,
-            langPromptCard,
-            appearanceCard,
-            filterCard,
-            glossaryCard,
-        ])
+        let stack = UIStackView(arrangedSubviews: tabPages)
         stack.axis = .vertical
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
 
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            topChrome.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            topChrome.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
+            topChrome.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+
+            topDivider.topAnchor.constraint(equalTo: topChrome.bottomAnchor, constant: 8),
+            topDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topDivider.heightAnchor.constraint(equalToConstant: 0.6),
+
+            scroll.topAnchor.constraint(equalTo: topDivider.bottomAnchor, constant: 10),
             scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
@@ -3983,19 +4069,106 @@ private final class RealtimeGameSettingsController: UIViewController {
         ])
     }
 
+    @objc private func tabChanged() {
+        updateVisibleTab()
+        scroll.setContentOffset(.zero, animated: false)
+    }
+
+    private func updateVisibleTab() {
+        let selected = tabControl.selectedSegmentIndex
+        for (idx, page) in tabPages.enumerated() {
+            page.isHidden = (idx != selected)
+        }
+    }
+
+    private func makePageStack(_ cards: [UIView]) -> UIView {
+        let stack = UIStackView(arrangedSubviews: cards)
+        stack.axis = .vertical
+        stack.spacing = 12
+        return stack
+    }
+
     private func styleSegmented(_ seg: UISegmentedControl, tint: UIColor = UIColor.systemCyan.withAlphaComponent(0.32)) {
         seg.selectedSegmentTintColor = tint
         seg.setTitleTextAttributes([.foregroundColor: UIColor.white.withAlphaComponent(0.78), .font: UIFont.systemFont(ofSize: 11.5, weight: .semibold)], for: .normal)
         seg.setTitleTextAttributes([.foregroundColor: UIColor.white, .font: UIFont.systemFont(ofSize: 11.5, weight: .bold)], for: .selected)
     }
 
-    private func stylePickerButton(_ btn: UIButton) {
-        btn.contentHorizontalAlignment = .left
-        btn.backgroundColor = UIColor.white.withAlphaComponent(0.08)
-        btn.layer.cornerRadius = 8
+    private func styleRowValueButton(_ btn: UIButton) {
+        btn.contentHorizontalAlignment = .trailing
         btn.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        btn.titleLabel?.lineBreakMode = .byTruncatingMiddle
         btn.tintColor = .systemCyan
-        btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
+    }
+
+    private func makePickerRow(title: String, button: UIButton, extraButton: UIButton? = nil) -> UIView {
+        let row = UIView()
+        row.backgroundColor = UIColor.white.withAlphaComponent(0.065)
+        row.layer.cornerRadius = 9
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+
+        let titleLbl = UILabel()
+        titleLbl.text = title
+        titleLbl.font = .systemFont(ofSize: 13.5, weight: .medium)
+        titleLbl.textColor = .white
+        titleLbl.setContentCompressionResistancePriority(.required, for: .horizontal)
+        titleLbl.setContentHuggingPriority(.required, for: .horizontal)
+
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        var arranged: [UIView] = [titleLbl, button]
+        if let extraButton {
+            arranged.append(extraButton)
+        }
+        let hStack = UIStackView(arrangedSubviews: arranged)
+        hStack.axis = .horizontal
+        hStack.spacing = 8
+        hStack.alignment = .center
+        hStack.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(hStack)
+
+        NSLayoutConstraint.activate([
+            hStack.topAnchor.constraint(equalTo: row.topAnchor, constant: 4),
+            hStack.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -4),
+            hStack.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 12),
+            hStack.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -10),
+        ])
+        return row
+    }
+
+    private func makeActionRow(title: String, detail: String, tint: UIColor, target: Any, action: Selector) -> UIButton {
+        let btn = UIButton(type: .system)
+        btn.backgroundColor = UIColor.white.withAlphaComponent(0.065)
+        btn.layer.cornerRadius = 9
+        btn.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        btn.addTarget(target, action: action, for: .touchUpInside)
+
+        let leftLbl = UILabel()
+        leftLbl.text = title
+        leftLbl.font = .systemFont(ofSize: 13.5, weight: .medium)
+        leftLbl.textColor = .white
+        leftLbl.isUserInteractionEnabled = false
+
+        let rightLbl = UILabel()
+        rightLbl.text = detail
+        rightLbl.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        rightLbl.textColor = tint
+        rightLbl.isUserInteractionEnabled = false
+
+        let stack = UIStackView(arrangedSubviews: [leftLbl, UIView(), rightLbl])
+        stack.axis = .horizontal
+        stack.spacing = 8
+        stack.alignment = .center
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        btn.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: btn.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: btn.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: btn.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: btn.trailingAnchor, constant: -12),
+        ])
+        return btn
     }
 
     private func makeCard(title: String, arranged: [UIView]) -> UIView {
@@ -4036,18 +4209,18 @@ private final class RealtimeGameSettingsController: UIViewController {
         let profiles = OmniTranslateConfig.shared.settings.providerProfiles
         let activeProf = profiles.first(where: { $0.id == selectedProfileID }) ?? profiles.first
         let isAI = (selectedEngine == .auto || selectedEngine == .customAIProfile)
-        engineBtn.setTitle("  Engine: \(selectedEngine.shortName) ▾", for: .normal)
-        profileBtn.isHidden = !isAI
-        modelBtn.isHidden = !isAI
-        backupModelsBtn.isHidden = !isAI
-        profileBtn.setTitle("  AI Profile: \(activeProf?.name ?? "Default") ▾", for: .normal)
-        modelBtn.setTitle("  Primary Model: \(selectedModel.isEmpty ? (activeProf?.model ?? "gpt-4o-mini") : selectedModel) ▾", for: .normal)
-        let fbLabel = selectedFallbackModels.isEmpty ? "None (Tap to Add)" : "\(selectedFallbackModels.count) backup: \(selectedFallbackModels.joined(separator: ", "))"
-        backupModelsBtn.setTitle("  Backup Models: \(fbLabel) ▾", for: .normal)
-        fallbackBtn.setTitle("  Fallback Free Engine: \(selectedFallbackEngine.displayName) ▾", for: .normal)
-        langBtn.setTitle("  Target Language: \(selectedLanguage) ▾", for: .normal)
-        ocrEngineBtn.setTitle("  OCR Engine: \(selectedOCREngine.shortName) ▾", for: .normal)
-        fontFamilyBtn.setTitle("  Font Family: \(selectedFontFamily.displayName) ▾", for: .normal)
+        engineBtn.setTitle("\(selectedEngine.shortName) ▾", for: .normal)
+        profileRowView?.isHidden = !isAI
+        modelRowView?.isHidden = !isAI
+        backupModelsRowView?.isHidden = !isAI
+        profileBtn.setTitle("\(activeProf?.name ?? "Default") ▾", for: .normal)
+        modelBtn.setTitle("\(selectedModel.isEmpty ? (activeProf?.model ?? "gpt-4o-mini") : selectedModel) ▾", for: .normal)
+        let fbLabel = selectedFallbackModels.isEmpty ? "None" : "\(selectedFallbackModels.count) backup"
+        backupModelsBtn.setTitle("\(fbLabel) ▾", for: .normal)
+        fallbackBtn.setTitle("\(selectedFallbackEngine.displayName) ▾", for: .normal)
+        langBtn.setTitle("\(selectedLanguage) ▾", for: .normal)
+        ocrEngineBtn.setTitle("\(selectedOCREngine.shortName) ▾", for: .normal)
+        fontFamilyBtn.setTitle("\(selectedFontFamily.displayName) ▾", for: .normal)
     }
 
     private func populateControls(from src: OmniTranslateSettings) {
@@ -4123,9 +4296,9 @@ private final class RealtimeGameSettingsController: UIViewController {
         let bid = Bundle.main.bundleIdentifier ?? ""
         let ovCount = OmniTranslateConfig.shared.settings.appOverrides.first(where: { $0.bundleID.caseInsensitiveCompare(bid) == .orderedSame })?.overrideCount ?? 0
         if scopeControl.selectedSegmentIndex == 0 {
-            scopeHintLbl.text = "Saves to Global Settings and syncs with the Settings app."
+            scopeHintLbl.text = "Global Sync · applies across apps & Settings"
         } else {
-            scopeHintLbl.text = "Saves only to this app's Per-App Override profile (\(ovCount) custom)."
+            scopeHintLbl.text = "This App Only · \(ovCount) custom override(s)"
         }
         resetAppOverridesBtn.isHidden = (scopeControl.selectedSegmentIndex != 1 || ovCount == 0)
     }

@@ -209,6 +209,10 @@ struct PerAppOverrideEditorView: View {
     @State private var showModelPicker = false
     @State private var showVisionPicker = false
     @State private var showFallbackAddPicker = false
+    @State private var expandAIModels = false
+    @State private var expandOCR = false
+    @State private var expandAppearance = false
+    @State private var expandBehavior = false
 
     private var index: Int? {
         config.settings.appOverrides.firstIndex { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
@@ -224,6 +228,55 @@ struct PerAppOverrideEditorView: View {
             return found
         }
         return config.settings.activeProfile
+    }
+
+    private func aiModelsCount(_ ov: OmniTranslateAppOverride) -> Int {
+        var c = 0
+        if !(ov.modelOverride ?? "").isEmpty { c += 1 }
+        if !(ov.visionModelOverride ?? "").isEmpty { c += 1 }
+        if !(ov.fallbackModelsOverride ?? []).isEmpty { c += 1 }
+        if ov.promptStyle != nil { c += 1 }
+        if !(ov.customPromptTemplate ?? "").isEmpty { c += 1 }
+        if !(ov.customSystemPrompt ?? "").isEmpty { c += 1 }
+        if !ov.glossaryEntries.isEmpty { c += 1 }
+        return c
+    }
+
+    private func ocrOverrideCount(_ ov: OmniTranslateAppOverride) -> Int {
+        var c = 0
+        if ov.ocrEngine != nil { c += 1 }
+        if ov.recognitionMode != nil { c += 1 }
+        if ov.ocrAutoDetectLanguage != nil { c += 1 }
+        if ov.ignorePureNumbers != nil { c += 1 }
+        if ov.minTextHeightPercent != nil { c += 1 }
+        if ov.maxTextHeightPercent != nil { c += 1 }
+        if ov.minOCRConfidence != nil { c += 1 }
+        if !(ov.ignorePhrases ?? []).isEmpty { c += 1 }
+        return c
+    }
+
+    private func appearanceOverrideCount(_ ov: OmniTranslateAppOverride) -> Int {
+        var c = 0
+        if ov.layoutModeRaw != nil { c += 1 }
+        if ov.overlayStyle != nil { c += 1 }
+        if ov.textColorMode != nil { c += 1 }
+        if ov.fontFamily != nil { c += 1 }
+        if ov.fontSizeMode != nil { c += 1 }
+        if ov.bgOpacity != nil { c += 1 }
+        if ov.textOpacity != nil { c += 1 }
+        if ov.dualLanguageSubtitle != nil { c += 1 }
+        if ov.enableOverlayBlur != nil { c += 1 }
+        return c
+    }
+
+    private func behaviorOverrideCount(_ ov: OmniTranslateAppOverride) -> Int {
+        var c = 0
+        if ov.instantClearOnChange != nil { c += 1 }
+        if ov.typewriterDebounceEnabled != nil { c += 1 }
+        if ov.passThroughTouches != nil { c += 1 }
+        if ov.showRegionGuides != nil { c += 1 }
+        if ov.persistentCacheEnabled != nil { c += 1 }
+        return c
     }
 
     var body: some View {
@@ -248,7 +301,17 @@ struct PerAppOverrideEditorView: View {
                 }
             }
 
-            Section(header: Text("Engine, AI Profile & Language")) {
+            Section(
+                header: Text("Quick App Overrides"),
+                footer: Text("Settings left on Inherit Global automatically follow your main settings.")
+            ) {
+                Picker("Target Language", selection: optionalBinding(\.targetLanguage)) {
+                    Text("Inherit Global").tag(Optional<String>.none)
+                    ForEach(OmniTranslateConfig.supportedLanguages, id: \.self) { lang in
+                        Text(lang).tag(Optional<String>.some(lang))
+                    }
+                }
+
                 Picker("Translation Engine", selection: optionalBinding(\.engineKind)) {
                     Text("Inherit Global").tag(Optional<OmniTranslateEngineKind>.none)
                     ForEach(OmniTranslateEngineKind.allCases, id: \.self) { k in
@@ -260,87 +323,6 @@ struct PerAppOverrideEditorView: View {
                     Text("Inherit Global Active").tag(Optional<UUID>.none)
                     ForEach(config.settings.providerProfiles) { p in
                         Text(p.name).tag(Optional<UUID>.some(p.id))
-                    }
-                }
-
-                HStack {
-                    TextField("Model Override (blank = profile default)", text: optionalStringBinding(\.modelOverride))
-                        .autocapitalization(.none).disableAutocorrection(true)
-                    Button("Select") { showModelPicker = true }
-                }
-
-                HStack {
-                    TextField("Vision Model Override (blank = default)", text: optionalStringBinding(\.visionModelOverride))
-                        .autocapitalization(.none).disableAutocorrection(true)
-                    Button("Select") { showVisionPicker = true }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Fallback AI Models (This App)")
-                            .font(.subheadline)
-                        Spacer()
-                        Button {
-                            showFallbackAddPicker = true
-                        } label: {
-                            Label("Add", systemImage: "plus.circle.fill")
-                                .font(.subheadline)
-                        }
-                    }
-                    let fbList = ov.fallbackModelsOverride ?? []
-                    if fbList.isEmpty {
-                        Text("Inheriting global profile fallback models")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    } else {
-                        ForEach(Array(fbList.enumerated()), id: \.offset) { idx, name in
-                            HStack {
-                                Text("#\(idx + 1) \(name)")
-                                    .font(.caption)
-                                Spacer()
-                                Button {
-                                    updateOverride { appOv in
-                                        var arr = appOv.fallbackModelsOverride ?? []
-                                        if arr.indices.contains(idx) {
-                                            arr.remove(at: idx)
-                                        }
-                                        appOv.fallbackModelsOverride = arr.isEmpty ? nil : arr
-                                    }
-                                } label: {
-                                    Image(systemName: "minus.circle.fill").foregroundColor(.red)
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
-                    }
-                }
-
-                Picker("Target Language", selection: optionalBinding(\.targetLanguage)) {
-                    Text("Inherit Global").tag(Optional<String>.none)
-                    ForEach(OmniTranslateConfig.supportedLanguages, id: \.self) { lang in
-                        Text(lang).tag(Optional<String>.some(lang))
-                    }
-                }
-
-                Picker("Text Recognition", selection: optionalBinding(\.recognitionMode)) {
-                    Text("Inherit Global").tag(Optional<OmniTranslateRecognitionMode>.none)
-                    ForEach(OmniTranslateRecognitionMode.allCases, id: \.self) { m in
-                        Text(m.displayName).tag(Optional<OmniTranslateRecognitionMode>.some(m))
-                    }
-                }
-
-                Picker("OCR Engine", selection: Binding<OmniTranslateOCREngine?>(
-                    get: {
-                        guard let raw = current.ocrEngine else { return nil }
-                        return raw.isSupportedOnCurrentIOS ? raw : .appleAccurate
-                    },
-                    set: { newVal in
-                        updateOverride { $0.ocrEngine = newVal }
-                    }
-                )) {
-                    Text("Inherit Global").tag(Optional<OmniTranslateOCREngine>.none)
-                    ForEach(OmniTranslateOCREngine.availableForCurrentIOS, id: \.self) { eng in
-                        Text(eng.displayName).tag(Optional<OmniTranslateOCREngine>.some(eng))
                     }
                 }
 
@@ -363,294 +345,380 @@ struct PerAppOverrideEditorView: View {
                 }
             }
 
-            Section(
-                header: Text("Custom Prompt & Dictionary for This App"),
-                footer: Text("App dictionary terms are merged with the Global Dictionary when translating inside this app.")
-            ) {
-                Picker("Prompt Style", selection: optionalBinding(\.promptStyle)) {
-                    Text("Inherit Global").tag(Optional<OmniTranslatePromptStyle>.none)
-                    ForEach(OmniTranslatePromptStyle.allCases, id: \.self) { st in
-                        Text(st.displayName).tag(Optional<OmniTranslatePromptStyle>.some(st))
-                    }
-                }
-
-                if ov.promptStyle == .custom {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Custom Prompt Template ({targetLanguage}, {glossary})")
-                            .font(.caption).foregroundColor(.secondary)
-                        TextEditor(text: optionalStringBinding(\.customPromptTemplate))
-                            .font(.system(.caption, design: .monospaced))
-                            .frame(minHeight: 88)
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25), lineWidth: 1))
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Extra Instructions for This App (Optional)")
-                        .font(.caption).foregroundColor(.secondary)
-                    TextField("e.g. Translate character dialogue casually", text: optionalStringBinding(\.customSystemPrompt))
-                        .textFieldStyle(.roundedBorder)
-                }
-
-                NavigationLink {
-                    GlossaryManagerView(
-                        title: "\(ov.appName) Dictionary",
-                        entries: Binding(
-                            get: { current.glossaryEntries },
-                            set: { newList in updateOverride { $0.glossaryEntries = newList } }
-                        )
-                    )
-                } label: {
+            Section(header: Text("Detailed Category Overrides")) {
+                DisclosureGroup(isExpanded: $expandAIModels) {
                     HStack {
-                        Label("App-Specific Dictionary", systemImage: "book.fill")
-                        Spacer()
-                        Text("\(ov.glossaryEntries.count) terms")
-                            .foregroundColor(.secondary)
+                        TextField("Model Override (blank = profile default)", text: optionalStringBinding(\.modelOverride))
+                            .autocapitalization(.none).disableAutocorrection(true)
+                        Button("Select") { showModelPicker = true }
                     }
-                }
-            }
 
-            Section(header: Text("Appearance & Eviction Override")) {
-                Picker("Overlay Style", selection: optionalBinding(\.overlayStyle)) {
-                    Text("Inherit Global").tag(Optional<OmniTranslateOverlayStyle>.none)
-                    ForEach(OmniTranslateOverlayStyle.allCases, id: \.self) { st in
-                        Text(st.displayName).tag(Optional<OmniTranslateOverlayStyle>.some(st))
+                    HStack {
+                        TextField("Vision Model Override (blank = default)", text: optionalStringBinding(\.visionModelOverride))
+                            .autocapitalization(.none).disableAutocorrection(true)
+                        Button("Select") { showVisionPicker = true }
                     }
-                }
 
-                Picker("Text Color Mode", selection: optionalBinding(\.textColorMode)) {
-                    Text("Inherit Global").tag(Optional<OmniTranslateTextColorMode>.none)
-                    ForEach(OmniTranslateTextColorMode.allCases, id: \.self) { m in
-                        Text(m.displayName).tag(Optional<OmniTranslateTextColorMode>.some(m))
-                    }
-                }
-
-                if ov.textColorMode == .custom {
-                    ColorPicker("Custom Text Color", selection: appColorBinding(\.customTextColorHex, fallback: "#FFFFFF"), supportsOpacity: false)
-                }
-
-                if ov.overlayStyle == .customColor {
-                    ColorPicker("Custom Background Color", selection: appColorBinding(\.customBgColorHex, fallback: "#10141C"), supportsOpacity: false)
-                }
-
-                Picker("Font Family", selection: optionalBinding(\.fontFamily)) {
-                    Text("Inherit Global").tag(Optional<OmniTranslateFontFamily>.none)
-                    ForEach(OmniTranslateFontFamily.allCases, id: \.self) { f in
-                        Text(f.displayName).tag(Optional<OmniTranslateFontFamily>.some(f))
-                    }
-                }
-
-                Picker("Font Size Mode", selection: optionalBinding(\.fontSizeMode)) {
-                    Text("Inherit Global").tag(Optional<OmniTranslateFontSizeMode>.none)
-                    ForEach(OmniTranslateFontSizeMode.allCases, id: \.self) { m in
-                        Text(m.displayName).tag(Optional<OmniTranslateFontSizeMode>.some(m))
-                    }
-                }
-
-                if ov.fontSizeMode == .fixed {
-                    VStack(alignment: .leading, spacing: 4) {
-                        let sz = ov.fixedFontSize ?? config.settings.fixedFontSize
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text("Fixed Font Size")
+                            Text("Fallback AI Models (This App)")
+                                .font(.subheadline)
                             Spacer()
-                            Text("\(Int(sz)) pt").foregroundColor(.secondary)
+                            Button {
+                                showFallbackAddPicker = true
+                            } label: {
+                                Label("Add", systemImage: "plus.circle.fill")
+                                    .font(.subheadline)
+                            }
                         }
-                        Slider(
-                            value: Binding(
-                                get: { current.fixedFontSize ?? config.settings.fixedFontSize },
-                                set: { val in updateOverride { $0.fixedFontSize = val } }
-                            ),
-                            in: 9 ... 48,
-                            step: 1
+                        let fbList = ov.fallbackModelsOverride ?? []
+                        if fbList.isEmpty {
+                            Text("Inheriting global profile fallback models")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        } else {
+                            ForEach(Array(fbList.enumerated()), id: \.offset) { idx, name in
+                                HStack {
+                                    Text("#\(idx + 1) \(name)")
+                                        .font(.caption)
+                                    Spacer()
+                                    Button {
+                                        updateOverride { appOv in
+                                            var arr = appOv.fallbackModelsOverride ?? []
+                                            if arr.indices.contains(idx) {
+                                                arr.remove(at: idx)
+                                            }
+                                            appOv.fallbackModelsOverride = arr.isEmpty ? nil : arr
+                                        }
+                                    } label: {
+                                        Image(systemName: "minus.circle.fill").foregroundColor(.red)
+                                    }
+                                    .buttonStyle(.borderless)
+                                }
+                            }
+                        }
+                    }
+
+                    Picker("Prompt Style", selection: optionalBinding(\.promptStyle)) {
+                        Text("Inherit Global").tag(Optional<OmniTranslatePromptStyle>.none)
+                        ForEach(OmniTranslatePromptStyle.allCases, id: \.self) { st in
+                            Text(st.displayName).tag(Optional<OmniTranslatePromptStyle>.some(st))
+                        }
+                    }
+
+                    if ov.promptStyle == .custom {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Custom Prompt Template ({targetLanguage}, {glossary})")
+                                .font(.caption).foregroundColor(.secondary)
+                            TextEditor(text: optionalStringBinding(\.customPromptTemplate))
+                                .font(.system(.caption, design: .monospaced))
+                                .frame(minHeight: 88)
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25), lineWidth: 1))
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Extra Instructions for This App (Optional)")
+                            .font(.caption).foregroundColor(.secondary)
+                        TextField("e.g. Translate character dialogue casually", text: optionalStringBinding(\.customSystemPrompt))
+                            .textFieldStyle(.roundedBorder)
+                    }
+
+                    NavigationLink {
+                        GlossaryManagerView(
+                            title: "\(ov.appName) Dictionary",
+                            entries: Binding(
+                                get: { current.glossaryEntries },
+                                set: { newList in updateOverride { $0.glossaryEntries = newList } }
+                            )
                         )
+                    } label: {
+                        HStack {
+                            Label("App-Specific Dictionary", systemImage: "book.fill")
+                            Spacer()
+                            Text("\(ov.glossaryEntries.count) terms")
+                                .foregroundColor(.secondary)
+                        }
                     }
+                } label: {
+                    overrideGroupHeader(title: "AI Models, Prompt & Dictionary", count: aiModelsCount(ov), icon: "sparkles", color: .purple)
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    let op = ov.bgOpacity ?? config.settings.bgOpacity
-                    HStack {
-                        Text("Background Opacity")
-                        Spacer()
-                        Text("\(Int(op * 100))%").foregroundColor(.secondary)
+                DisclosureGroup(isExpanded: $expandOCR) {
+                    Picker("OCR Engine", selection: Binding<OmniTranslateOCREngine?>(
+                        get: {
+                            guard let raw = current.ocrEngine else { return nil }
+                            return raw.isSupportedOnCurrentIOS ? raw : .appleAccurate
+                        },
+                        set: { newVal in
+                            updateOverride { $0.ocrEngine = newVal }
+                        }
+                    )) {
+                        Text("Inherit Global").tag(Optional<OmniTranslateOCREngine>.none)
+                        ForEach(OmniTranslateOCREngine.availableForCurrentIOS, id: \.self) { eng in
+                            Text(eng.displayName).tag(Optional<OmniTranslateOCREngine>.some(eng))
+                        }
                     }
-                    Slider(
-                        value: Binding(
-                            get: { current.bgOpacity ?? config.settings.bgOpacity },
-                            set: { val in updateOverride { $0.bgOpacity = val } }
-                        ),
-                        in: 0.0 ... 1.0,
-                        step: 0.05
-                    )
-                }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    let top = ov.textOpacity ?? config.settings.textOpacity
-                    HStack {
-                        Text("Text Opacity")
-                        Spacer()
-                        Text("\(Int(top * 100))%").foregroundColor(.secondary)
+                    Picker("Recognition Pipeline", selection: optionalBinding(\.recognitionMode)) {
+                        Text("Inherit Global").tag(Optional<OmniTranslateRecognitionMode>.none)
+                        ForEach(OmniTranslateRecognitionMode.allCases, id: \.self) { m in
+                            Text(m.displayName).tag(Optional<OmniTranslateRecognitionMode>.some(m))
+                        }
                     }
-                    Slider(
-                        value: Binding(
-                            get: { current.textOpacity ?? config.settings.textOpacity },
-                            set: { val in updateOverride { $0.textOpacity = val } }
-                        ),
-                        in: 0.20 ... 1.0,
-                        step: 0.05
-                    )
-                }
 
-                Picker("Default Overlay Layout", selection: Binding<String?>(
-                    get: {
-                        guard let raw = current.layoutModeRaw else { return nil }
-                        return (raw == "subtitle" || raw == "subtitle_dock") ? "subtitle" : "tight"
-                    },
-                    set: { newVal in updateOverride { $0.layoutModeRaw = newVal } }
-                )) {
-                    Text("Inherit Global").tag(Optional<String>.none)
-                    Text("On-Screen Floating").tag(Optional<String>.some("tight"))
-                    Text("Bottom Subtitle Box").tag(Optional<String>.some("subtitle"))
-                }
+                    if OmniTranslateSystemCapabilities.isIOS16OrLater {
+                        Picker("Auto-Detect OCR Language (iOS 16+)", selection: optionalBoolBinding(\.ocrAutoDetectLanguage)) {
+                            Text("Inherit Global").tag(Optional<Bool>.none)
+                            Text("On").tag(Optional<Bool>.some(true))
+                            Text("Off").tag(Optional<Bool>.some(false))
+                        }
+                    }
 
-                Picker("Instant Clear Old Text", selection: optionalBoolBinding(\.instantClearOnChange)) {
-                    Text("Inherit Global").tag(Optional<Bool>.none)
-                    Text("On").tag(Optional<Bool>.some(true))
-                    Text("Off").tag(Optional<Bool>.some(false))
-                }
-
-                Picker("Pass-Through Touches", selection: optionalBoolBinding(\.passThroughTouches)) {
-                    Text("Inherit Global").tag(Optional<Bool>.none)
-                    Text("On").tag(Optional<Bool>.some(true))
-                    Text("Off").tag(Optional<Bool>.some(false))
-                }
-
-                Picker("Show Region Outlines", selection: optionalBoolBinding(\.showRegionGuides)) {
-                    Text("Inherit Global").tag(Optional<Bool>.none)
-                    Text("On").tag(Optional<Bool>.some(true))
-                    Text("Off").tag(Optional<Bool>.some(false))
-                }
-
-                Picker("Ignore Pure Numbers / FPS / HP", selection: optionalBoolBinding(\.ignorePureNumbers)) {
-                    Text("Inherit Global").tag(Optional<Bool>.none)
-                    Text("On").tag(Optional<Bool>.some(true))
-                    Text("Off").tag(Optional<Bool>.some(false))
-                }
-
-                if OmniTranslateSystemCapabilities.isIOS16OrLater {
-                    Picker("Auto-Detect OCR Language (iOS 16+)", selection: optionalBoolBinding(\.ocrAutoDetectLanguage)) {
+                    Picker("Ignore Pure Numbers / FPS / HP", selection: optionalBoolBinding(\.ignorePureNumbers)) {
                         Text("Inherit Global").tag(Optional<Bool>.none)
                         Text("On").tag(Optional<Bool>.some(true))
                         Text("Off").tag(Optional<Bool>.some(false))
                     }
-                }
 
-                Picker("Typewriter Dialogue Debounce", selection: optionalBoolBinding(\.typewriterDebounceEnabled)) {
-                    Text("Inherit Global").tag(Optional<Bool>.none)
-                    Text("On").tag(Optional<Bool>.some(true))
-                    Text("Off").tag(Optional<Bool>.some(false))
-                }
-
-                Picker("Persistent Per-Game Cache", selection: optionalBoolBinding(\.persistentCacheEnabled)) {
-                    Text("Inherit Global").tag(Optional<Bool>.none)
-                    Text("On").tag(Optional<Bool>.some(true))
-                    Text("Off").tag(Optional<Bool>.some(false))
-                }
-
-                Picker("Blur Effect (High GPU)", selection: optionalBoolBinding(\.enableOverlayBlur)) {
-                    Text("Inherit Global").tag(Optional<Bool>.none)
-                    Text("On").tag(Optional<Bool>.some(true))
-                    Text("Off (Fast)").tag(Optional<Bool>.some(false))
-                }
-            }
-
-            Section(
-                header: Text("OCR Size Thresholds & Ignored Phrases (This App)"),
-                footer: Text("Override size filters (%) and extra ignored phrases specifically for this game/app.")
-            ) {
-                VStack(alignment: .leading, spacing: 4) {
-                    let minP = ov.minTextHeightPercent ?? config.settings.minTextHeightPercent
-                    HStack {
-                        Text("Min Text Height (%)")
-                        Spacer()
-                        Text(ov.minTextHeightPercent == nil ? String(format: "Inherit (%.1f%%)", minP) : String(format: "%.1f%%", minP))
-                            .foregroundColor(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { current.minTextHeightPercent ?? config.settings.minTextHeightPercent },
-                            set: { val in updateOverride { $0.minTextHeightPercent = val } }
-                        ),
-                        in: 0.0 ... 8.0,
-                        step: 0.1
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    let rawMax = ov.maxTextHeightPercent ?? config.settings.maxTextHeightPercent
-                    HStack {
-                        Text("Max Text Height (%)")
-                        Spacer()
-                        Text(rawMax >= 34.8 ? (ov.maxTextHeightPercent == nil ? "Inherit (Unlimited)" : "Unlimited") : String(format: "%.1f%%", rawMax))
-                            .foregroundColor(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: {
-                                let raw = current.maxTextHeightPercent ?? config.settings.maxTextHeightPercent
-                                return raw >= 35.0 ? 35.0 : max(2.0, raw)
-                            },
-                            set: { val in updateOverride { $0.maxTextHeightPercent = val >= 34.8 ? 100.0 : val } }
-                        ),
-                        in: 2.0 ... 35.0,
-                        step: 0.2
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    let conf = ov.minOCRConfidence ?? config.settings.minOCRConfidence
-                    HStack {
-                        Text("Min OCR Clarity (%)")
-                        Spacer()
-                        Text(ov.minOCRConfidence == nil ? "Inherit (\(Int(round(conf * 100)))%)" : "\(Int(round(conf * 100)))%")
-                            .foregroundColor(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { current.minOCRConfidence ?? config.settings.minOCRConfidence },
-                            set: { val in updateOverride { $0.minOCRConfidence = val } }
-                        ),
-                        in: 0.0 ... 0.95,
-                        step: 0.05
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Ignored Phrases for This App (comma-separated)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    TextField(
-                        "e.g. MENU, BOSS, LV.99",
-                        text: Binding(
-                            get: { (current.ignorePhrases ?? []).joined(separator: ", ") },
-                            set: { raw in
-                                let items = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                                updateOverride { $0.ignorePhrases = items.isEmpty ? nil : items }
-                            }
+                    VStack(alignment: .leading, spacing: 4) {
+                        let minP = ov.minTextHeightPercent ?? config.settings.minTextHeightPercent
+                        HStack {
+                            Text("Min Text Height (%)")
+                            Spacer()
+                            Text(ov.minTextHeightPercent == nil ? String(format: "Inherit (%.1f%%)", minP) : String(format: "%.1f%%", minP))
+                                .foregroundColor(.secondary)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { current.minTextHeightPercent ?? config.settings.minTextHeightPercent },
+                                set: { val in updateOverride { $0.minTextHeightPercent = val } }
+                            ),
+                            in: 0.0 ... 8.0,
+                            step: 0.1
                         )
-                    )
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
-                    .textFieldStyle(.roundedBorder)
-                }
+                    }
 
-                if ov.minTextHeightPercent != nil || ov.maxTextHeightPercent != nil || ov.minOCRConfidence != nil {
-                    Button("Reset Thresholds to Global") {
-                        updateOverride {
-                            $0.minTextHeightPercent = nil
-                            $0.maxTextHeightPercent = nil
-                            $0.minOCRConfidence = nil
+                    VStack(alignment: .leading, spacing: 4) {
+                        let rawMax = ov.maxTextHeightPercent ?? config.settings.maxTextHeightPercent
+                        HStack {
+                            Text("Max Text Height (%)")
+                            Spacer()
+                            Text(rawMax >= 34.8 ? (ov.maxTextHeightPercent == nil ? "Inherit (Unlimited)" : "Unlimited") : String(format: "%.1f%%", rawMax))
+                                .foregroundColor(.secondary)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: {
+                                    let raw = current.maxTextHeightPercent ?? config.settings.maxTextHeightPercent
+                                    return raw >= 35.0 ? 35.0 : max(2.0, raw)
+                                },
+                                set: { val in updateOverride { $0.maxTextHeightPercent = val >= 34.8 ? 100.0 : val } }
+                            ),
+                            in: 2.0 ... 35.0,
+                            step: 0.2
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        let conf = ov.minOCRConfidence ?? config.settings.minOCRConfidence
+                        HStack {
+                            Text("Min OCR Clarity (%)")
+                            Spacer()
+                            Text(ov.minOCRConfidence == nil ? "Inherit (\(Int(round(conf * 100)))%)" : "\(Int(round(conf * 100)))%")
+                                .foregroundColor(.secondary)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { current.minOCRConfidence ?? config.settings.minOCRConfidence },
+                                set: { val in updateOverride { $0.minOCRConfidence = val } }
+                            ),
+                            in: 0.0 ... 0.95,
+                            step: 0.05
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Ignored Phrases for This App (comma-separated)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        TextField(
+                            "e.g. MENU, BOSS, LV.99",
+                            text: Binding(
+                                get: { (current.ignorePhrases ?? []).joined(separator: ", ") },
+                                set: { raw in
+                                    let items = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                                    updateOverride { $0.ignorePhrases = items.isEmpty ? nil : items }
+                                }
+                            )
+                        )
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                        .textFieldStyle(.roundedBorder)
+                    }
+
+                    if ov.minTextHeightPercent != nil || ov.maxTextHeightPercent != nil || ov.minOCRConfidence != nil {
+                        Button("Reset Thresholds to Global") {
+                            updateOverride {
+                                $0.minTextHeightPercent = nil
+                                $0.maxTextHeightPercent = nil
+                                $0.minOCRConfidence = nil
+                            }
                         }
                     }
+                } label: {
+                    overrideGroupHeader(title: "OCR Engine & Filters", count: ocrOverrideCount(ov), icon: "text.viewfinder", color: .orange)
+                }
+
+                DisclosureGroup(isExpanded: $expandAppearance) {
+                    Picker("Default Overlay Layout", selection: Binding<String?>(
+                        get: {
+                            guard let raw = current.layoutModeRaw else { return nil }
+                            return (raw == "subtitle" || raw == "subtitle_dock") ? "subtitle" : "tight"
+                        },
+                        set: { newVal in updateOverride { $0.layoutModeRaw = newVal } }
+                    )) {
+                        Text("Inherit Global").tag(Optional<String>.none)
+                        Text("On-Screen Floating").tag(Optional<String>.some("tight"))
+                        Text("Bottom Subtitle Box").tag(Optional<String>.some("subtitle"))
+                    }
+
+                    Picker("Overlay Style", selection: optionalBinding(\.overlayStyle)) {
+                        Text("Inherit Global").tag(Optional<OmniTranslateOverlayStyle>.none)
+                        ForEach(OmniTranslateOverlayStyle.allCases, id: \.self) { st in
+                            Text(st.displayName).tag(Optional<OmniTranslateOverlayStyle>.some(st))
+                        }
+                    }
+
+                    Picker("Text Color Mode", selection: optionalBinding(\.textColorMode)) {
+                        Text("Inherit Global").tag(Optional<OmniTranslateTextColorMode>.none)
+                        ForEach(OmniTranslateTextColorMode.allCases, id: \.self) { m in
+                            Text(m.displayName).tag(Optional<OmniTranslateTextColorMode>.some(m))
+                        }
+                    }
+
+                    if ov.textColorMode == .custom {
+                        ColorPicker("Custom Text Color", selection: appColorBinding(\.customTextColorHex, fallback: "#FFFFFF"), supportsOpacity: false)
+                    }
+
+                    if ov.overlayStyle == .customColor {
+                        ColorPicker("Custom Background Color", selection: appColorBinding(\.customBgColorHex, fallback: "#10141C"), supportsOpacity: false)
+                    }
+
+                    Picker("Font Family", selection: optionalBinding(\.fontFamily)) {
+                        Text("Inherit Global").tag(Optional<OmniTranslateFontFamily>.none)
+                        ForEach(OmniTranslateFontFamily.allCases, id: \.self) { f in
+                            Text(f.displayName).tag(Optional<OmniTranslateFontFamily>.some(f))
+                        }
+                    }
+
+                    Picker("Font Size Mode", selection: optionalBinding(\.fontSizeMode)) {
+                        Text("Inherit Global").tag(Optional<OmniTranslateFontSizeMode>.none)
+                        ForEach(OmniTranslateFontSizeMode.allCases, id: \.self) { m in
+                            Text(m.displayName).tag(Optional<OmniTranslateFontSizeMode>.some(m))
+                        }
+                    }
+
+                    if ov.fontSizeMode == .fixed {
+                        VStack(alignment: .leading, spacing: 4) {
+                            let sz = ov.fixedFontSize ?? config.settings.fixedFontSize
+                            HStack {
+                                Text("Fixed Font Size")
+                                Spacer()
+                                Text("\(Int(sz)) pt").foregroundColor(.secondary)
+                            }
+                            Slider(
+                                value: Binding(
+                                    get: { current.fixedFontSize ?? config.settings.fixedFontSize },
+                                    set: { val in updateOverride { $0.fixedFontSize = val } }
+                                ),
+                                in: 9 ... 48,
+                                step: 1
+                            )
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        let op = ov.bgOpacity ?? config.settings.bgOpacity
+                        HStack {
+                            Text("Background Opacity")
+                            Spacer()
+                            Text("\(Int(op * 100))%").foregroundColor(.secondary)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { current.bgOpacity ?? config.settings.bgOpacity },
+                                set: { val in updateOverride { $0.bgOpacity = val } }
+                            ),
+                            in: 0.0 ... 1.0,
+                            step: 0.05
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        let top = ov.textOpacity ?? config.settings.textOpacity
+                        HStack {
+                            Text("Text Opacity")
+                            Spacer()
+                            Text("\(Int(top * 100))%").foregroundColor(.secondary)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { current.textOpacity ?? config.settings.textOpacity },
+                                set: { val in updateOverride { $0.textOpacity = val } }
+                            ),
+                            in: 0.20 ... 1.0,
+                            step: 0.05
+                        )
+                    }
+
+                    Picker("Dual-Language Subtitle", selection: optionalBoolBinding(\.dualLanguageSubtitle)) {
+                        Text("Inherit Global").tag(Optional<Bool>.none)
+                        Text("On").tag(Optional<Bool>.some(true))
+                        Text("Off").tag(Optional<Bool>.some(false))
+                    }
+
+                    Picker("Blur Effect (High GPU)", selection: optionalBoolBinding(\.enableOverlayBlur)) {
+                        Text("Inherit Global").tag(Optional<Bool>.none)
+                        Text("On").tag(Optional<Bool>.some(true))
+                        Text("Off (Fast)").tag(Optional<Bool>.some(false))
+                    }
+                } label: {
+                    overrideGroupHeader(title: "Appearance & Layout", count: appearanceOverrideCount(ov), icon: "paintbrush.fill", color: .pink)
+                }
+
+                DisclosureGroup(isExpanded: $expandBehavior) {
+                    Picker("Instant Clear Old Text", selection: optionalBoolBinding(\.instantClearOnChange)) {
+                        Text("Inherit Global").tag(Optional<Bool>.none)
+                        Text("On").tag(Optional<Bool>.some(true))
+                        Text("Off").tag(Optional<Bool>.some(false))
+                    }
+
+                    Picker("Typewriter Dialogue Debounce", selection: optionalBoolBinding(\.typewriterDebounceEnabled)) {
+                        Text("Inherit Global").tag(Optional<Bool>.none)
+                        Text("On").tag(Optional<Bool>.some(true))
+                        Text("Off").tag(Optional<Bool>.some(false))
+                    }
+
+                    Picker("Pass-Through Touches", selection: optionalBoolBinding(\.passThroughTouches)) {
+                        Text("Inherit Global").tag(Optional<Bool>.none)
+                        Text("On").tag(Optional<Bool>.some(true))
+                        Text("Off").tag(Optional<Bool>.some(false))
+                    }
+
+                    Picker("Show Region Outlines", selection: optionalBoolBinding(\.showRegionGuides)) {
+                        Text("Inherit Global").tag(Optional<Bool>.none)
+                        Text("On").tag(Optional<Bool>.some(true))
+                        Text("Off").tag(Optional<Bool>.some(false))
+                    }
+
+                    Picker("Persistent Per-Game Cache", selection: optionalBoolBinding(\.persistentCacheEnabled)) {
+                        Text("Inherit Global").tag(Optional<Bool>.none)
+                        Text("On").tag(Optional<Bool>.some(true))
+                        Text("Off").tag(Optional<Bool>.some(false))
+                    }
+                } label: {
+                    overrideGroupHeader(title: "Realtime Behavior & Cache", count: behaviorOverrideCount(ov), icon: "speedometer", color: .teal)
                 }
             }
 
@@ -673,6 +741,12 @@ struct PerAppOverrideEditorView: View {
             }
         }
         .navigationTitle(ov.appName.isEmpty ? bundleID : ov.appName)
+        .onAppear {
+            if aiModelsCount(ov) > 0 { expandAIModels = true }
+            if ocrOverrideCount(ov) > 0 { expandOCR = true }
+            if appearanceOverrideCount(ov) > 0 { expandAppearance = true }
+            if behaviorOverrideCount(ov) > 0 { expandBehavior = true }
+        }
         .sheet(isPresented: $showModelPicker) {
             ModelPickerSheet(
                 title: "Model Override for \(ov.appName)",
@@ -727,6 +801,28 @@ struct PerAppOverrideEditorView: View {
                     saveFetchedModelsToEffectiveProfile(fetched)
                 }
             )
+        }
+    }
+
+    @ViewBuilder
+    private func overrideGroupHeader(title: String, count: Int, icon: String, color: Color) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(color)
+                .frame(width: 22)
+            Text(title)
+                .font(.subheadline.weight(.medium))
+            Spacer()
+            if count > 0 {
+                Text("\(count)")
+                    .font(.caption2.bold())
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(color)
+                    .cornerRadius(6)
+            }
         }
     }
 

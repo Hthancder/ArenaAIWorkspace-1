@@ -9,104 +9,16 @@ struct PrefsAIAndPromptView: View {
     var body: some View {
         let s = config.settings
         Form {
-            Section(header: Text("Translation Output Language")) {
+            Section(
+                header: Text("Language & Translation Style"),
+                footer: Text("Custom Template supports {targetLanguage} and {glossary}. Override per app in Per-App Profiles.")
+            ) {
                 Picker("Target Language", selection: binding(\.defaultTargetLanguage)) {
                     ForEach(OmniTranslateConfig.supportedLanguages, id: \.self) { lang in
                         Text(lang).tag(lang)
                     }
                 }
-            }
 
-            Section(header: Text("Core Sampling & Limits")) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Temperature")
-                        Spacer()
-                        Text(String(format: "%.2f", s.temperature))
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundColor(.secondary)
-                    }
-                    Slider(value: binding(\.temperature), in: 0.0 ... 2.0, step: 0.05)
-                    HStack(spacing: 8) {
-                        tempPresetButton("Exact 0.0", value: 0.0, current: s.temperature)
-                        tempPresetButton("Balanced 0.25", value: 0.25, current: s.temperature)
-                        tempPresetButton("Natural 0.55", value: 0.55, current: s.temperature)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Top-P (Nucleus Sampling)")
-                        Spacer()
-                        Text(String(format: "%.2f", s.topP))
-                            .foregroundColor(.secondary)
-                    }
-                    Slider(value: binding(\.topP), in: 0.05 ... 1.0, step: 0.05)
-                }
-
-                Stepper("Max Output Tokens: \(s.maxTokens)", value: binding(\.maxTokens), in: 64 ... 8192, step: 64)
-                Stepper("Request Timeout: \(s.timeoutSeconds)s", value: binding(\.timeoutSeconds), in: 5 ... 180, step: 5)
-                Stepper("Dialogue Context Memory: \(s.contextWindowLines) lines", value: binding(\.contextWindowLines), in: 0 ... 10)
-            }
-
-            Section(
-                header: Text("Reasoning / Thinking & Reproducibility"),
-                footer: Text("Thinking Effort sends reasoning_effort only on compatible models/endpoints; DashScope Qwen3 receives enable_thinking=false when Off. Seed requests deterministic output on supported providers.")
-            ) {
-                Toggle("Enable Thinking / Reasoning", isOn: binding(\.thinkingEnabled))
-
-                if s.thinkingEnabled {
-                    Picker("Thinking Effort", selection: binding(\.thinkingEffort)) {
-                        ForEach(OmniTranslateThinkingEffort.allCases, id: \.self) { effort in
-                            Text(effort.displayName).tag(effort)
-                        }
-                    }
-                }
-
-                Toggle("Strip <think> Reasoning Tags", isOn: binding(\.stripThinkingTags))
-
-                Toggle("Use Deterministic Seed", isOn: binding(\.useSeed))
-                if s.useSeed {
-                    HStack {
-                        Text("Seed Value")
-                        Spacer()
-                        TextField("42", text: $seedText)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 110)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit { persistTexts() }
-                            .onChange(of: seedText) { _ in persistTexts() }
-                    }
-                }
-            }
-
-            Section(header: Text("Repetition Penalties")) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Frequency Penalty")
-                        Spacer()
-                        Text(String(format: "%.2f", s.frequencyPenalty))
-                            .foregroundColor(.secondary)
-                    }
-                    Slider(value: binding(\.frequencyPenalty), in: -1.0 ... 2.0, step: 0.1)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Presence Penalty")
-                        Spacer()
-                        Text(String(format: "%.2f", s.presencePenalty))
-                            .foregroundColor(.secondary)
-                    }
-                    Slider(value: binding(\.presencePenalty), in: -1.0 ... 2.0, step: 0.1)
-                }
-            }
-
-            Section(
-                header: Text("Global Prompt & Tone"),
-                footer: Text("Custom Template supports {targetLanguage} and {glossary} placeholders. You can also override this per app in Per-App Profiles.")
-            ) {
                 Picker("Prompt Style", selection: binding(\.promptStyle)) {
                     ForEach(OmniTranslatePromptStyle.allCases, id: \.self) { style in
                         Text(style.displayName).tag(style)
@@ -134,11 +46,27 @@ struct PrefsAIAndPromptView: View {
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { persistTexts() }
                 }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Temperature")
+                        Spacer()
+                        Text(String(format: "%.2f", s.temperature))
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundColor(.secondary)
+                    }
+                    Slider(value: binding(\.temperature), in: 0.0 ... 2.0, step: 0.05)
+                    HStack(spacing: 8) {
+                        tempPresetButton("Exact 0.0", value: 0.0, current: s.temperature)
+                        tempPresetButton("Balanced 0.25", value: 0.25, current: s.temperature)
+                        tempPresetButton("Natural 0.55", value: 0.55, current: s.temperature)
+                    }
+                }
             }
 
             Section(
                 header: Text("AI Dictionary / Glossary"),
-                footer: Text("Terms in the global dictionary are enforced across all apps and combined with each app's own glossary.")
+                footer: Text("Terms in the global dictionary are enforced across all apps and merged with each app's own glossary.")
             ) {
                 NavigationLink {
                     GlossaryManagerView(
@@ -153,6 +81,80 @@ struct PrefsAIAndPromptView: View {
                         Label("Manage Global Dictionary", systemImage: "book.closed.fill")
                         Spacer()
                         Text("\(s.globalGlossary.count) terms")
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            Section(
+                header: Text("Advanced AI Tuning"),
+                footer: Text("Thinking Effort sends reasoning_effort only on compatible models; Seed requests deterministic output on supported providers.")
+            ) {
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Top-P (Nucleus Sampling)")
+                            Spacer()
+                            Text(String(format: "%.2f", s.topP))
+                                .foregroundColor(.secondary)
+                        }
+                        Slider(value: binding(\.topP), in: 0.05 ... 1.0, step: 0.05)
+                    }
+
+                    Stepper("Max Output Tokens: \(s.maxTokens)", value: binding(\.maxTokens), in: 64 ... 8192, step: 64)
+                    Stepper("Request Timeout: \(s.timeoutSeconds)s", value: binding(\.timeoutSeconds), in: 5 ... 180, step: 5)
+                    Stepper("Dialogue Context Memory: \(s.contextWindowLines) lines", value: binding(\.contextWindowLines), in: 0 ... 10)
+
+                    Toggle("Enable Thinking / Reasoning", isOn: binding(\.thinkingEnabled))
+                    if s.thinkingEnabled {
+                        Picker("Thinking Effort", selection: binding(\.thinkingEffort)) {
+                            ForEach(OmniTranslateThinkingEffort.allCases, id: \.self) { effort in
+                                Text(effort.displayName).tag(effort)
+                            }
+                        }
+                    }
+                    Toggle("Strip <think> Reasoning Tags", isOn: binding(\.stripThinkingTags))
+
+                    Toggle("Use Deterministic Seed", isOn: binding(\.useSeed))
+                    if s.useSeed {
+                        HStack {
+                            Text("Seed Value")
+                            Spacer()
+                            TextField("42", text: $seedText)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 110)
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit { persistTexts() }
+                                .onChange(of: seedText) { _ in persistTexts() }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Frequency Penalty")
+                            Spacer()
+                            Text(String(format: "%.2f", s.frequencyPenalty))
+                                .foregroundColor(.secondary)
+                        }
+                        Slider(value: binding(\.frequencyPenalty), in: -1.0 ... 2.0, step: 0.1)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Presence Penalty")
+                            Spacer()
+                            Text(String(format: "%.2f", s.presencePenalty))
+                                .foregroundColor(.secondary)
+                        }
+                        Slider(value: binding(\.presencePenalty), in: -1.0 ... 2.0, step: 0.1)
+                    }
+                } label: {
+                    HStack {
+                        Text("Sampling, Limits & Reasoning")
+                        Spacer()
+                        Text("\(s.maxTokens) tok · \(s.thinkingEnabled ? "Think ON" : "NoThink")")
+                            .font(.caption)
                             .foregroundColor(.secondary)
                     }
                 }

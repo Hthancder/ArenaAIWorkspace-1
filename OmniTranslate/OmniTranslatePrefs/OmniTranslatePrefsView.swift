@@ -41,16 +41,15 @@ struct OmniTranslatePrefsView: View {
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            statusChip(icon: "iphone", text: OmniTranslateSystemCapabilities.iosVersionString, color: .cyan)
-                            statusChip(icon: "cpu", text: s.engineKind.shortName, color: .blue)
                             if s.engineKind == .auto || s.engineKind == .customAIProfile {
-                                let fbCount = s.activeProfile?.fallbackModels.count ?? s.fallbackModels.count
-                                let modelTxt = s.model.isEmpty ? "No Model" : (fbCount > 0 ? "\(s.model) +\(fbCount)" : s.model)
-                                statusChip(icon: "sparkles", text: modelTxt, color: .purple)
+                                let profName = s.activeProfile?.name ?? s.engineKind.shortName
+                                let modelTxt = s.model.isEmpty ? "No Model" : s.model
+                                statusChip(icon: "sparkles", text: "\(profName) · \(modelTxt)", color: .blue)
+                            } else {
+                                statusChip(icon: "cpu", text: s.engineKind.shortName, color: .blue)
                             }
-                            statusChip(icon: "globe", text: s.defaultTargetLanguage, color: .teal)
+                            statusChip(icon: "globe", text: "→ \(s.defaultTargetLanguage)", color: .teal)
                             statusChip(icon: "viewfinder", text: effectiveOCR.shortName, color: .orange)
-                            statusChip(icon: "bubble.left.fill", text: s.floatingBubbleEnabled ? "Bubble ON" : "Bubble OFF", color: s.floatingBubbleEnabled ? .green : .gray)
                         }
                     }
                 }
@@ -60,8 +59,8 @@ struct OmniTranslatePrefsView: View {
             }
 
             Section(
-                header: Text("Settings Modules"),
-                footer: Text("Every setting lives in one logical place and syncs directly with the In-App Settings & OCR Menu. Customize individual games in Per-App Profiles.")
+                header: Text("Translation & Recognition"),
+                footer: Text("Changes sync automatically with the In-App Settings sheet and OCR Menu.")
             ) {
                 NavigationLink {
                     PrefsProvidersView()
@@ -69,7 +68,7 @@ struct OmniTranslatePrefsView: View {
                     moduleRow(
                         icon: "cpu",
                         color: .blue,
-                        title: "AI Providers & Translation Engines",
+                        title: "AI Providers & Engines",
                         subtitle: providerSummary(s)
                     )
                 }
@@ -78,9 +77,9 @@ struct OmniTranslatePrefsView: View {
                     PrefsAIAndPromptView()
                 } label: {
                     moduleRow(
-                        icon: "slider.horizontal.3",
+                        icon: "globe",
                         color: .purple,
-                        title: "Language, AI Params & Dictionary",
+                        title: "Language, Prompts & Dictionary",
                         subtitle: aiSummary(s)
                     )
                 }
@@ -91,8 +90,21 @@ struct OmniTranslatePrefsView: View {
                     moduleRow(
                         icon: "text.viewfinder",
                         color: .orange,
-                        title: "OCR Engine, Pipeline & Filters",
+                        title: "OCR Engine & Text Filters",
                         subtitle: ocrSummary(s, effectiveOCR: effectiveOCR)
+                    )
+                }
+            }
+
+            Section(header: Text("Display, Realtime & Controls")) {
+                NavigationLink {
+                    PrefsAppearanceView()
+                } label: {
+                    moduleRow(
+                        icon: "paintbrush.fill",
+                        color: .pink,
+                        title: "Appearance & Layout",
+                        subtitle: appearanceSummary(s)
                     )
                 }
 
@@ -102,30 +114,8 @@ struct OmniTranslatePrefsView: View {
                     moduleRow(
                         icon: "speedometer",
                         color: .teal,
-                        title: "Realtime Speed, Motion & Touch",
+                        title: "Realtime Speed & Cache",
                         subtitle: realtimeSummary(s)
-                    )
-                }
-
-                NavigationLink {
-                    PrefsAppearanceView()
-                } label: {
-                    moduleRow(
-                        icon: "paintbrush.fill",
-                        color: .pink,
-                        title: "Appearance, Layout & Typography",
-                        subtitle: appearanceSummary(s)
-                    )
-                }
-
-                NavigationLink {
-                    PrefsPerAppView()
-                } label: {
-                    moduleRow(
-                        icon: "square.stack.3d.up.fill",
-                        color: .indigo,
-                        title: "Per-App Profiles & Game Rules",
-                        subtitle: s.appOverrides.isEmpty ? "No app overrides yet" : "\(s.appOverrides.count) app profile(s) configured"
                     )
                 }
 
@@ -135,38 +125,57 @@ struct OmniTranslatePrefsView: View {
                     moduleRow(
                         icon: "hand.tap.fill",
                         color: .green,
-                        title: "Triggers, Auto-Pause & Disabled Apps",
+                        title: "Triggers & Disabled Apps",
                         subtitle: triggerSummary(s)
                     )
                 }
             }
 
             Section(
-                header: Text("System & iOS Compatibility"),
-                footer: Text(OmniTranslateSystemCapabilities.iosCompatibilityNote)
+                header: Text("Per-App Profiles"),
+                footer: Text("Override language, AI model, OCR, or layout for specific games without changing global defaults.")
             ) {
-                HStack {
-                    Text("Detected System")
-                    Spacer()
-                    Text(OmniTranslateSystemCapabilities.iosVersionString)
-                        .foregroundColor(.secondary)
-                }
-                HStack {
-                    Text("Apple Vision Engine")
-                    Spacer()
-                    Text(OmniTranslateSystemCapabilities.visionRevisionLabel)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                HStack {
-                    Text("Available OCR Engines")
-                    Spacer()
-                    Text("\(OmniTranslateOCREngine.availableForCurrentIOS.count) compatible")
-                        .foregroundColor(.green)
+                NavigationLink {
+                    PrefsPerAppView()
+                } label: {
+                    moduleRow(
+                        icon: "square.stack.3d.up.fill",
+                        color: .indigo,
+                        title: "Per-App Game Profiles",
+                        subtitle: s.appOverrides.isEmpty ? "No custom game profiles yet" : "\(s.appOverrides.count) app profile(s) configured"
+                    )
                 }
             }
 
-            Section(header: Text("Reset")) {
+            Section(header: Text("System & Reset")) {
+                DisclosureGroup {
+                    HStack {
+                        Text("System")
+                        Spacer()
+                        Text(OmniTranslateSystemCapabilities.iosVersionString)
+                            .foregroundColor(.secondary)
+                    }
+                    HStack {
+                        Text("Apple Vision")
+                        Spacer()
+                        Text(OmniTranslateSystemCapabilities.visionRevisionLabel)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    HStack {
+                        Text("OCR Engines")
+                        Spacer()
+                        Text("\(OmniTranslateOCREngine.availableForCurrentIOS.count) compatible")
+                            .foregroundColor(.green)
+                    }
+                    Text(OmniTranslateSystemCapabilities.iosCompatibilityNote)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } label: {
+                    Label("System Compatibility (\(OmniTranslateSystemCapabilities.iosVersionString))", systemImage: "info.circle")
+                        .font(.subheadline)
+                }
+
                 Button(role: .destructive) {
                     showResetConfirm = true
                 } label: {
