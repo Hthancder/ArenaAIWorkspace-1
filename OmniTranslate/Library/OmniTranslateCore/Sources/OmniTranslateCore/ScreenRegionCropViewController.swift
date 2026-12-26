@@ -247,7 +247,7 @@ final class ScreenRegionCropViewController: UIViewController {
             message: "\(eff.recognitionMode.displayName) · → \(eff.defaultTargetLanguage)",
             preferredStyle: .actionSheet
         )
-        let nextMode: OmniTranslateRecognitionMode = (eff.recognitionMode == .visionAIDirect) ? .ocrThenTranslate : .visionAIDirect
+        let nextMode: OmniTranslateRecognitionMode = (eff.recognitionMode == .visionAIDirect) ? .appleOCR : .visionAIDirect
         sheet.addAction(UIAlertAction(
             title: "Switch Pipeline to \(nextMode.displayName)",
             style: .default

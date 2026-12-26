@@ -5267,7 +5267,7 @@ private final class RealtimeGameSettingsController: UIViewController {
                 ov.maxTextHeightPercent = maxP
                 ov.minOCRConfidence = conf
                 ov.enableOverlayBlur = useBlur
-                ov.glossaryEntries = trimmedGlossary.isEmpty ? nil : OmniTranslateGlossaryEntry.parseLines(trimmedGlossary)
+                ov.glossaryEntries = trimmedGlossary.isEmpty ? [] : OmniTranslateGlossaryEntry.parseLines(trimmedGlossary)
             }
         } else {
             let bid = Bundle.main.bundleIdentifier ?? ""
