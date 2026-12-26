@@ -42,10 +42,25 @@ struct PrefsProvidersView: View {
                 }
 
                 if isUsingAI, let prof = activeProfile, let pIdx = activeProfileIndex {
+                    let isLocal = prof.baseURL.contains("127.0.0.1") || prof.baseURL.contains("localhost")
+                    let missingKey = prof.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isLocal
+
                     if config.settings.providerProfiles.count > 1 {
                         Picker("Active AI Profile", selection: activeProfileBinding) {
                             ForEach(config.settings.providerProfiles) { item in
                                 Text(item.name).tag(Optional<UUID>.some(item.id))
+                            }
+                        }
+                    }
+
+                    if missingKey {
+                        NavigationLink(destination: ProfileEditorView(profileID: prof.id)) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundColor(.orange)
+                                Text("API Key is empty for \(prof.name) — tap to add")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(.orange)
                             }
                         }
                     }
@@ -121,8 +136,18 @@ struct PrefsProvidersView: View {
                 footer: Text("Tap a profile to edit its API key, endpoint URL, or models. Profiles sync automatically with all apps.")
             ) {
                 ForEach(config.settings.providerProfiles) { profile in
+                    let badge = providerBadge(for: profile)
+                    let isLocal = profile.baseURL.contains("127.0.0.1") || profile.baseURL.contains("localhost")
+                    let missingKey = profile.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isLocal
                     NavigationLink(destination: ProfileEditorView(profileID: profile.id)) {
-                        HStack {
+                        HStack(spacing: 10) {
+                            Image(systemName: badge.icon)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundColor(badge.color)
+                                .frame(width: 28, height: 28)
+                                .background(badge.color.opacity(0.14))
+                                .cornerRadius(7)
+
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(profile.name)
@@ -143,6 +168,15 @@ struct PrefsProvidersView: View {
                                             .padding(.vertical, 2)
                                             .background(Color.orange.opacity(0.2))
                                             .foregroundColor(.orange)
+                                            .cornerRadius(4)
+                                    }
+                                    if missingKey {
+                                        Text("NO KEY")
+                                            .font(.caption2.bold())
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 2)
+                                            .background(Color.red.opacity(0.15))
+                                            .foregroundColor(.red)
                                             .cornerRadius(4)
                                     }
                                 }

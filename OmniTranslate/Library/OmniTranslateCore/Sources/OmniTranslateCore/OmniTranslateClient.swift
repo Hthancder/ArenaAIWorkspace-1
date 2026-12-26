@@ -39,10 +39,11 @@ public enum OmniTranslateClient {
         public let isAIGate: Bool
     }
 
-    // Cached Microsoft Edge free translator JWT & Baidu OCR token
+    // Cached Microsoft Edge free translator JWT, Baidu OCR token & AIGate availability probe
     private static var cachedEdgeToken: String?
     private static var cachedEdgeTokenExpiresAt: Date = .distantPast
     private static var cachedBaiduToken: (apiKey: String, token: String, expiresAt: Date)?
+    private static var cachedAIGateProbe: (ok: Bool, expiresAt: Date)?
     private static let tokenLock = NSLock()
 
     // Ephemeral HTTP session: avoids disk URLCache/cookie I/O while keeping HTTP/2 connection pooling active
@@ -1643,6 +1644,15 @@ public enum OmniTranslateClient {
     }
 
     private static func checkAIGateEndpoint(timeout: TimeInterval, completion: @escaping (Bool) -> Void) {
+        let now = Date()
+        tokenLock.lock()
+        let cached = cachedAIGateProbe
+        tokenLock.unlock()
+        if let cached, cached.expiresAt > now {
+            completion(cached.ok)
+            return
+        }
+
         guard let url = URL(string: "http://127.0.0.1:5540/metrics?query=status") else {
             completion(false)
             return
@@ -1651,6 +1661,9 @@ public enum OmniTranslateClient {
         req.httpMethod = "GET"
         apiSession.dataTask(with: req) { data, response, error in
             let ok = error == nil && ((response as? HTTPURLResponse)?.statusCode ?? 0) == 200 && (data?.isEmpty == false)
+            tokenLock.lock()
+            cachedAIGateProbe = (ok, Date().addingTimeInterval(ok ? 4.0 : 8.0))
+            tokenLock.unlock()
             completion(ok)
         }.resume()
     }

@@ -47,7 +47,15 @@ final class ScreenTextOverlayViewController: UIViewController {
 
     private let selectionBoxView = UIView()
     private var dragStartPoint: CGPoint?
-    private var isProcessingOCR = false
+    private var isProcessingOCR = false {
+        didSet {
+            let enabled = !isProcessingOCR
+            fullOCRButton.isEnabled = enabled
+            askImageButton.isEnabled = enabled
+            translateHereButton.isEnabled = enabled
+            askMultiButton.isEnabled = enabled
+        }
+    }
 
     init(sourceWindow: UIWindow, snapshot: UIImage?, initialBlocks: [DetectedScreenTextBlock]) {
         self.sourceWindow = sourceWindow
@@ -78,6 +86,12 @@ final class ScreenTextOverlayViewController: UIViewController {
             name: OmniTranslateConfig.settingsDidUpdateNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleOrientationDidChange),
+            name: UIDevice.orientationDidChangeNotification,
+            object: nil
+        )
 
         setupBackdrop()
         setupTopBar()
@@ -102,6 +116,17 @@ final class ScreenTextOverlayViewController: UIViewController {
     @objc private func handleConfigUpdated() {
         DispatchQueue.main.async { [weak self] in
             self?.refreshStatusConfigPill()
+        }
+    }
+
+    @objc private func handleOrientationDidChange() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            guard let self, let win = self.ownedOverlayWindow else { return }
+            if win.frame != self.sourceWindow.bounds {
+                win.frame = self.sourceWindow.bounds
+                self.view.setNeedsLayout()
+                self.view.layoutIfNeeded()
+            }
         }
     }
 
@@ -405,7 +430,7 @@ final class ScreenTextOverlayViewController: UIViewController {
         switch currentMode {
         case .tap:
             hintLabel.text = blocks.isEmpty
-                ? "Drag a box over any text to scan with OCR"
+                ? "Drag a box to OCR · or tap Vision above"
                 : "Tap box • Hold to copy • Drag for OCR"
             selectAllMultiButton.isHidden = true
             copyMultiButton.isHidden = true
@@ -540,9 +565,20 @@ final class ScreenTextOverlayViewController: UIViewController {
             let isLocal = prof.baseURL.contains("127.0.0.1") || prof.baseURL.contains("localhost")
             let badge = prof.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isLocal ? " (No Key)" : ""
             sheet.addAction(UIAlertAction(title: "\(mark)\(prof.name) · \(prof.model)\(badge)", style: .default) { [weak self] _ in
-                OmniTranslateConfig.shared.update { s in
-                    s.engineKind = .customAIProfile
-                    s.activeProfileID = prof.id
+                let bid = Bundle.main.bundleIdentifier ?? ""
+                let hasAppEngineOrProf = !bid.isEmpty && OmniTranslateConfig.shared.settings.appOverrides.contains {
+                    $0.bundleID.caseInsensitiveCompare(bid) == .orderedSame && ($0.engineKind != nil || $0.profileID != nil)
+                }
+                if hasAppEngineOrProf {
+                    OmniTranslateConfig.shared.updateCurrentAppOverride { ov in
+                        ov.engineKind = .customAIProfile
+                        ov.profileID = prof.id
+                    }
+                } else {
+                    OmniTranslateConfig.shared.update { s in
+                        s.engineKind = .customAIProfile
+                        s.activeProfileID = prof.id
+                    }
                 }
                 self?.refreshStatusConfigPill()
             })
@@ -564,8 +600,18 @@ final class ScreenTextOverlayViewController: UIViewController {
         for kind in OmniTranslateEngineKind.allCases {
             let mark = (eff.engineKind == kind) ? "✓ " : ""
             sheet.addAction(UIAlertAction(title: "\(mark)\(kind.displayName)", style: .default) { [weak self] _ in
-                OmniTranslateConfig.shared.update { s in
-                    s.engineKind = kind
+                let bid = Bundle.main.bundleIdentifier ?? ""
+                let hasAppEngine = !bid.isEmpty && OmniTranslateConfig.shared.settings.appOverrides.contains {
+                    $0.bundleID.caseInsensitiveCompare(bid) == .orderedSame && $0.engineKind != nil
+                }
+                if hasAppEngine {
+                    OmniTranslateConfig.shared.updateCurrentAppOverride { ov in
+                        ov.engineKind = kind
+                    }
+                } else {
+                    OmniTranslateConfig.shared.update { s in
+                        s.engineKind = kind
+                    }
                 }
                 self?.refreshStatusConfigPill()
             })
@@ -588,8 +634,18 @@ final class ScreenTextOverlayViewController: UIViewController {
         for engine in OmniTranslateOCREngine.availableForCurrentIOS {
             let mark = (eff.ocrEngine == engine) ? "✓ " : ""
             sheet.addAction(UIAlertAction(title: "\(mark)\(engine.displayName)", style: .default) { [weak self] _ in
-                OmniTranslateConfig.shared.update { s in
-                    s.ocrEngine = engine
+                let bid = Bundle.main.bundleIdentifier ?? ""
+                let hasAppOCR = !bid.isEmpty && OmniTranslateConfig.shared.settings.appOverrides.contains {
+                    $0.bundleID.caseInsensitiveCompare(bid) == .orderedSame && $0.ocrEngine != nil
+                }
+                if hasAppOCR {
+                    OmniTranslateConfig.shared.updateCurrentAppOverride { ov in
+                        ov.ocrEngine = engine
+                    }
+                } else {
+                    OmniTranslateConfig.shared.update { s in
+                        s.ocrEngine = engine
+                    }
                 }
                 self?.refreshStatusConfigPill()
                 self?.runFullScreenOCR()
@@ -609,8 +665,18 @@ final class ScreenTextOverlayViewController: UIViewController {
         for lang in OmniTranslateConfig.supportedLanguages {
             let mark = (eff.defaultTargetLanguage.caseInsensitiveCompare(lang) == .orderedSame) ? "✓ " : ""
             sheet.addAction(UIAlertAction(title: "\(mark)\(lang)", style: .default) { [weak self] _ in
-                OmniTranslateConfig.shared.update { s in
-                    s.defaultTargetLanguage = lang
+                let bid = Bundle.main.bundleIdentifier ?? ""
+                let hasAppLang = !bid.isEmpty && OmniTranslateConfig.shared.settings.appOverrides.contains {
+                    $0.bundleID.caseInsensitiveCompare(bid) == .orderedSame && !($0.targetLanguage ?? "").isEmpty
+                }
+                if hasAppLang {
+                    OmniTranslateConfig.shared.updateCurrentAppOverride { ov in
+                        ov.targetLanguage = lang
+                    }
+                } else {
+                    OmniTranslateConfig.shared.update { s in
+                        s.defaultTargetLanguage = lang
+                    }
                 }
                 self?.refreshStatusConfigPill()
             })
@@ -660,6 +726,7 @@ final class ScreenTextOverlayViewController: UIViewController {
 
                 switch result {
                 case let .success(text):
+                    self.updateModeUI()
                     let alert = UIAlertController(title: "Vision Screenshot Translation", message: text, preferredStyle: .alert)
                     alert.addAction(UIAlertAction(title: "Copy", style: .default) { _ in
                         UIPasteboard.general.string = text
@@ -767,6 +834,7 @@ final class ScreenTextOverlayViewController: UIViewController {
 
                 switch result {
                 case let .success(translated):
+                    self.updateModeUI()
                     let alert = UIAlertController(title: "OmniTranslate", message: translated, preferredStyle: .alert)
                     alert.addAction(UIAlertAction(title: "Copy", style: .default) { _ in
                         UIPasteboard.general.string = translated
@@ -879,9 +947,17 @@ final class ScreenTextOverlayViewController: UIViewController {
     }
 
     @objc private func handleDrag(_ gesture: UIPanGestureRecognizer) {
+        guard !isProcessingOCR else { return }
         let pt = gesture.location(in: view)
         switch gesture.state {
         case .began:
+            if topBar.frame.insetBy(dx: -6, dy: -6).contains(pt)
+                || bottomActionBar.frame.insetBy(dx: -6, dy: -6).contains(pt)
+                || statusConfigPill.convert(statusConfigPill.bounds, to: view).insetBy(dx: -4, dy: -4).contains(pt)
+            {
+                dragStartPoint = nil
+                return
+            }
             dragStartPoint = pt
             selectionBoxView.frame = CGRect(origin: pt, size: .zero)
             selectionBoxView.isHidden = false

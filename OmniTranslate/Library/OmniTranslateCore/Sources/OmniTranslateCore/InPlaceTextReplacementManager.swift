@@ -899,7 +899,9 @@ private final class InPlaceReplacementViewController: UIViewController {
     private let modeBadge = UILabel()
     private let toggleAllButton = UIButton(type: .system)
     private let copyAllButton = UIButton(type: .system)
+    private let minimizeToolbarButton = UIButton(type: .system)
     private let closeAllButton = UIButton(type: .system)
+    private let restoreToolbarButton = UIButton(type: .system)
 
     var onToggleNativeOriginal: ((Bool) -> Void)?
     var onCollectNativeTexts: ((Bool) -> [String])?
@@ -917,12 +919,34 @@ private final class InPlaceReplacementViewController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleOrientationDidChange),
+            name: UIDevice.orientationDidChangeNotification,
+            object: nil
+        )
         setupToolbar()
         rebuildCards()
         updateModeBadge()
+    }
+
+    @objc private func handleOrientationDidChange() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            guard let self, let win = self.view.window else { return }
+            if win.frame != self.sourceWindow.bounds {
+                win.frame = self.sourceWindow.bounds
+                self.view.setNeedsLayout()
+                self.view.layoutIfNeeded()
+                self.rebuildCards()
+            }
+        }
     }
 
     func appendOrUpdate(entries newEntries: [InPlaceReplacementEntry], hasNativeRecords: Bool) {
@@ -942,11 +966,14 @@ private final class InPlaceReplacementViewController: UIViewController {
     }
 
     private func setupToolbar() {
-        toolbar.backgroundColor = UIColor(red: 0.06, green: 0.08, blue: 0.12, alpha: 0.88)
+        toolbar.backgroundColor = UIColor(red: 0.06, green: 0.08, blue: 0.13, alpha: 0.90)
         toolbar.layer.cornerRadius = 18
-        toolbar.clipsToBounds = true
         toolbar.layer.borderWidth = 0.7
-        toolbar.layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.55).cgColor
+        toolbar.layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.50).cgColor
+        toolbar.layer.shadowColor = UIColor.black.cgColor
+        toolbar.layer.shadowOpacity = 0.28
+        toolbar.layer.shadowRadius = 8
+        toolbar.layer.shadowOffset = CGSize(width: 0, height: 3)
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(toolbar)
 
@@ -969,18 +996,34 @@ private final class InPlaceReplacementViewController: UIViewController {
         copyAllButton.tintColor = .white
         copyAllButton.addTarget(self, action: #selector(didTapCopyAll), for: .touchUpInside)
 
+        minimizeToolbarButton.setImage(UIImage(systemName: "minus"), for: .normal)
+        minimizeToolbarButton.tintColor = UIColor.white.withAlphaComponent(0.8)
+        minimizeToolbarButton.addTarget(self, action: #selector(didTapMinimizeToolbar), for: .touchUpInside)
+
         closeAllButton.setImage(UIImage(systemName: "arrow.uturn.backward.circle.fill"), for: .normal)
         closeAllButton.setTitle(" Revert", for: .normal)
         closeAllButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .bold)
         closeAllButton.tintColor = .systemOrange
         closeAllButton.addTarget(self, action: #selector(didTapCloseAll), for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [modeBadge, toggleAllButton, copyAllButton, closeAllButton])
+        let stack = UIStackView(arrangedSubviews: [modeBadge, toggleAllButton, copyAllButton, minimizeToolbarButton, closeAllButton])
         stack.axis = .horizontal
         stack.spacing = 10
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         toolbar.addSubview(stack)
+
+        restoreToolbarButton.isHidden = true
+        restoreToolbarButton.backgroundColor = UIColor(red: 0.06, green: 0.08, blue: 0.13, alpha: 0.78)
+        restoreToolbarButton.layer.cornerRadius = 15
+        restoreToolbarButton.layer.borderWidth = 0.7
+        restoreToolbarButton.layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.55).cgColor
+        restoreToolbarButton.setImage(UIImage(systemName: "arrow.uturn.backward.circle"), for: .normal)
+        restoreToolbarButton.tintColor = .systemCyan
+        restoreToolbarButton.alpha = 0.65
+        restoreToolbarButton.translatesAutoresizingMaskIntoConstraints = false
+        restoreToolbarButton.addTarget(self, action: #selector(didTapRestoreToolbar), for: .touchUpInside)
+        view.addSubview(restoreToolbarButton)
 
         NSLayoutConstraint.activate([
             toolbar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
@@ -990,10 +1033,25 @@ private final class InPlaceReplacementViewController: UIViewController {
             stack.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: -6),
             stack.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -12),
+
+            restoreToolbarButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            restoreToolbarButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -10),
+            restoreToolbarButton.widthAnchor.constraint(equalToConstant: 32),
+            restoreToolbarButton.heightAnchor.constraint(equalToConstant: 32),
         ])
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleToolbarPan(_:)))
         toolbar.addGestureRecognizer(pan)
+    }
+
+    @objc private func didTapMinimizeToolbar() {
+        toolbar.isHidden = true
+        restoreToolbarButton.isHidden = false
+    }
+
+    @objc private func didTapRestoreToolbar() {
+        restoreToolbarButton.isHidden = true
+        toolbar.isHidden = false
     }
 
     private func updateModeBadge() {

@@ -469,10 +469,18 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
             ? "\(profTag): \(eff.model.isEmpty ? "Unset" : eff.model)"
             : eff.engineKind.shortName
         let ocrTag = (eff.ocrEngine.isSupportedOnCurrentIOS ? eff.ocrEngine : .appleAccurate).shortName
-        let statusLine = "\(modelTag) · OCR: \(ocrTag) · → \(eff.defaultTargetLanguage) · \(hasAppOverride ? "App Override" : "Global")"
+        let hiddenTag = RealtimeScreenTranslator.shared.isUIHiddenTemporarily ? " · UI Hidden" : ""
+        let statusLine = "\(modelTag) · OCR: \(ocrTag) · → \(eff.defaultTargetLanguage) · \(hasAppOverride ? "App Override" : "Global")\(hiddenTag)"
 
         let sheet = UIAlertController(title: "OmniTranslate", message: statusLine, preferredStyle: .actionSheet)
         if RealtimeScreenTranslator.shared.isActive {
+            let isHiddenUI = RealtimeScreenTranslator.shared.isUIHiddenTemporarily
+            sheet.addAction(UIAlertAction(
+                title: isHiddenUI ? "Show Realtime UI" : "Hide Realtime UI Temporarily",
+                style: .default
+            ) { _ in
+                RealtimeScreenTranslator.shared.setTemporaryUIHidden(!isHiddenUI)
+            })
             sheet.addAction(UIAlertAction(title: "Stop Auto Translate", style: .destructive) { [weak self] _ in
                 RealtimeScreenTranslator.shared.stop()
                 self?.bubbleVC?.updateRealtimeAppearance(isActive: false)
@@ -771,10 +779,11 @@ private final class OmniTranslateBubbleControl: UIControl {
         bounds.insetBy(dx: -8, dy: -8).contains(point)
     }
 
-    func setRealtimeActive(_ active: Bool) {
+    func setRealtimeActive(_ active: Bool, isHiddenTemporarily: Bool = false) {
         liveDot.isHidden = !active
         liveDot.layer.removeAnimation(forKey: "otPulse")
-        if active {
+        if active && !isHiddenTemporarily {
+            liveDot.backgroundColor = .systemGreen
             let pulse = CABasicAnimation(keyPath: "transform.scale")
             pulse.fromValue = 0.88
             pulse.toValue = 1.22
@@ -786,15 +795,28 @@ private final class OmniTranslateBubbleControl: UIControl {
                 UIColor(red: 0.05, green: 0.18, blue: 0.16, alpha: 0.96).cgColor,
                 UIColor(red: 0.06, green: 0.28, blue: 0.24, alpha: 0.96).cgColor,
             ]
+            iconView.tintColor = .systemGreen
+            layer.borderColor = UIColor.systemGreen.withAlphaComponent(0.85).cgColor
+            alpha = 0.96
+        } else if active && isHiddenTemporarily {
+            liveDot.backgroundColor = .systemOrange
+            bgLayer.colors = [
+                UIColor(red: 0.08, green: 0.11, blue: 0.18, alpha: 0.88).cgColor,
+                UIColor(red: 0.10, green: 0.14, blue: 0.22, alpha: 0.88).cgColor,
+            ]
+            iconView.tintColor = UIColor.white.withAlphaComponent(0.75)
+            layer.borderColor = UIColor.systemOrange.withAlphaComponent(0.65).cgColor
+            alpha = 0.72
         } else {
+            liveDot.backgroundColor = .systemGreen
             bgLayer.colors = [
                 UIColor(red: 0.06, green: 0.13, blue: 0.22, alpha: 0.94).cgColor,
                 UIColor(red: 0.05, green: 0.22, blue: 0.32, alpha: 0.94).cgColor,
             ]
+            iconView.tintColor = .systemCyan
+            layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.85).cgColor
+            alpha = 0.90
         }
-        iconView.tintColor = active ? .systemGreen : .systemCyan
-        layer.borderColor = (active ? UIColor.systemGreen : UIColor.systemCyan).withAlphaComponent(0.85).cgColor
-        alpha = active ? 0.96 : 0.90
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -903,7 +925,10 @@ private final class OmniTranslateBubbleViewController: UIViewController {
     }
 
     func updateRealtimeAppearance(isActive: Bool) {
-        bubbleControl.setRealtimeActive(isActive)
+        bubbleControl.setRealtimeActive(
+            isActive,
+            isHiddenTemporarily: isActive && RealtimeScreenTranslator.shared.isUIHiddenTemporarily
+        )
     }
 
     func repositionBubbleIfNeeded() {

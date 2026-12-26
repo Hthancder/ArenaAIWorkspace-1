@@ -13,24 +13,25 @@ struct OmniTranslatePrefsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 12) {
                         ZStack {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
                                 .fill(LinearGradient(colors: [.cyan, .teal, .blue], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .frame(width: 46, height: 46)
+                                .frame(width: 48, height: 48)
+                                .shadow(color: .cyan.opacity(0.28), radius: 6, x: 0, y: 3)
                             Image(systemName: "character.bubble.fill")
-                                .font(.system(size: 21, weight: .bold))
+                                .font(.system(size: 22, weight: .bold))
                                 .foregroundColor(.white)
                         }
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text("OmniTranslate")
-                                    .font(.headline)
+                                    .font(.title3.weight(.bold))
                                 Text("v\(Bundle.ot_packageVersion())")
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.system(size: 11, weight: .bold))
                                     .foregroundColor(.cyan)
-                                    .padding(.horizontal, 6)
+                                    .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
                                     .background(Color.cyan.opacity(0.14))
-                                    .cornerRadius(6)
+                                    .clipShape(Capsule())
                             }
                             Text("Realtime Game & Screen Translator · \(OmniTranslateSystemCapabilities.iosVersionString)")
                                 .font(.caption)
@@ -44,7 +45,13 @@ struct OmniTranslatePrefsView: View {
                             if s.engineKind == .auto || s.engineKind == .customAIProfile {
                                 let profName = s.activeProfile?.name ?? s.engineKind.shortName
                                 let modelTxt = s.model.isEmpty ? "No Model" : s.model
+                                let profURL = s.activeProfile?.baseURL ?? ""
+                                let isLocal = profURL.contains("127.0.0.1") || profURL.contains("localhost")
+                                let missingKey = (s.activeProfile?.apiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isLocal
                                 statusChip(icon: "sparkles", text: "\(profName) · \(modelTxt)", color: .blue)
+                                if missingKey {
+                                    statusChip(icon: "key.slash.fill", text: "Missing API Key", color: .orange)
+                                }
                             } else {
                                 statusChip(icon: "cpu", text: s.engineKind.shortName, color: .blue)
                             }
@@ -220,10 +227,14 @@ struct OmniTranslatePrefsView: View {
                 .lineLimit(1)
         }
         .foregroundColor(color)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(color.opacity(0.13))
-        .cornerRadius(7)
+        .background(color.opacity(0.12))
+        .clipShape(Capsule())
+        .overlay(
+            Capsule()
+                .stroke(color.opacity(0.24), lineWidth: 0.6)
+        )
     }
 
     private func moduleRow(icon: String, color: Color, title: String, subtitle: String) -> some View {

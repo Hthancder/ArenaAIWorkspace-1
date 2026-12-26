@@ -14,8 +14,10 @@ final class ScreenRegionCropViewController: UIViewController {
 
     private let dimLayer = CAShapeLayer()
     private let selectionBorder = UIView()
+    private let cornerHandles: [UIView] = (0 ..< 4).map { _ in UIView() }
     private let topHintPill = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
     private let hintLabel = UILabel()
+    private let configButton = UIButton(type: .system)
     private let actionBar = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
     private let translateButton = UIButton(type: .system)
     private let liveWatchButton = UIButton(type: .system)
@@ -23,6 +25,7 @@ final class ScreenRegionCropViewController: UIViewController {
     private let spinner = UIActivityIndicatorView(style: .medium)
 
     private var dragStart: CGPoint = .zero
+    private var isDraggingSelection = false
     private var isBusy = false
     private var selectedRect: CGRect = .zero {
         didSet { updateSelectionMask() }
@@ -44,9 +47,19 @@ final class ScreenRegionCropViewController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleOrientationDidChange),
+            name: UIDevice.orientationDidChangeNotification,
+            object: nil
+        )
 
         dimLayer.fillRule = .evenOdd
         dimLayer.fillColor = UIColor.black.withAlphaComponent(0.32).cgColor
@@ -55,9 +68,17 @@ final class ScreenRegionCropViewController: UIViewController {
         selectionBorder.isHidden = true
         selectionBorder.isUserInteractionEnabled = false
         selectionBorder.backgroundColor = .clear
-        selectionBorder.layer.borderWidth = 2
+        selectionBorder.layer.borderWidth = 1.8
         selectionBorder.layer.borderColor = UIColor.systemCyan.cgColor
         selectionBorder.layer.cornerRadius = 6
+        for h in cornerHandles {
+            h.backgroundColor = .white
+            h.layer.cornerRadius = 4
+            h.layer.borderWidth = 1.5
+            h.layer.borderColor = UIColor.systemCyan.cgColor
+            h.isUserInteractionEnabled = false
+            selectionBorder.addSubview(h)
+        }
         view.addSubview(selectionBorder)
 
         setupBars()
@@ -73,17 +94,57 @@ final class ScreenRegionCropViewController: UIViewController {
         updateSelectionMask()
     }
 
+    @objc private func handleOrientationDidChange() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            guard let self, let win = self.ownedOverlayWindow else { return }
+            if win.frame != self.sourceWindow.bounds {
+                win.frame = self.sourceWindow.bounds
+                self.view.setNeedsLayout()
+                self.view.layoutIfNeeded()
+                self.updateSelectionMask()
+            }
+        }
+    }
+
     private func setupBars() {
         topHintPill.layer.cornerRadius = 15
         topHintPill.clipsToBounds = true
+        topHintPill.layer.borderWidth = 0.6
+        topHintPill.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
         topHintPill.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topHintPill)
 
         hintLabel.text = "Drag across any area to translate"
-        hintLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        hintLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         hintLabel.textColor = .white
-        hintLabel.translatesAutoresizingMaskIntoConstraints = false
-        topHintPill.contentView.addSubview(hintLabel)
+
+        let topDiv = UIView()
+        topDiv.backgroundColor = UIColor.white.withAlphaComponent(0.22)
+        topDiv.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            topDiv.widthAnchor.constraint(equalToConstant: 1),
+            topDiv.heightAnchor.constraint(equalToConstant: 14),
+        ])
+
+        var cfgBtnStyle = UIButton.Configuration.plain()
+        cfgBtnStyle.baseForegroundColor = .systemCyan
+        cfgBtnStyle.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 2)
+        cfgBtnStyle.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 11.5, weight: .bold)
+            out.foregroundColor = .systemCyan
+            return out
+        }
+        configButton.configuration = cfgBtnStyle
+        configButton.addTarget(self, action: #selector(didTapQuickConfig), for: .touchUpInside)
+        refreshConfigBadge()
+
+        let topStack = UIStackView(arrangedSubviews: [hintLabel, topDiv, configButton])
+        topStack.axis = .horizontal
+        topStack.spacing = 8
+        topStack.alignment = .center
+        topStack.translatesAutoresizingMaskIntoConstraints = false
+        topHintPill.contentView.addSubview(topStack)
 
         actionBar.layer.cornerRadius = 18
         actionBar.clipsToBounds = true
@@ -95,28 +156,57 @@ final class ScreenRegionCropViewController: UIViewController {
         spinner.color = .white
         spinner.hidesWhenStopped = true
 
-        translateButton.setImage(UIImage(systemName: "text.viewfinder"), for: .normal)
-        translateButton.setTitle(" Translate", for: .normal)
-        translateButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .bold)
-        translateButton.tintColor = .systemCyan
+        var trCfg = UIButton.Configuration.filled()
+        trCfg.title = "Translate"
+        trCfg.image = UIImage(systemName: "text.viewfinder")
+        trCfg.imagePadding = 5
+        trCfg.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11.5, weight: .bold)
+        trCfg.baseBackgroundColor = UIColor.systemCyan
+        trCfg.baseForegroundColor = .black
+        trCfg.cornerStyle = .capsule
+        trCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        trCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 12.5, weight: .bold)
+            return out
+        }
+        translateButton.configuration = trCfg
         translateButton.isEnabled = false
         translateButton.addTarget(self, action: #selector(didTapTranslateRegion), for: .touchUpInside)
 
-        liveWatchButton.setImage(UIImage(systemName: "play.circle.fill"), for: .normal)
-        liveWatchButton.setTitle(" Live Watch", for: .normal)
-        liveWatchButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        liveWatchButton.tintColor = .systemOrange
+        var lwCfg = UIButton.Configuration.filled()
+        lwCfg.title = "Live Watch"
+        lwCfg.image = UIImage(systemName: "play.circle.fill")
+        lwCfg.imagePadding = 5
+        lwCfg.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
+        lwCfg.baseBackgroundColor = UIColor.systemOrange.withAlphaComponent(0.92)
+        lwCfg.baseForegroundColor = .black
+        lwCfg.cornerStyle = .capsule
+        lwCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 11, bottom: 6, trailing: 11)
+        lwCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 12.5, weight: .bold)
+            return out
+        }
+        liveWatchButton.configuration = lwCfg
         liveWatchButton.isEnabled = false
         liveWatchButton.addTarget(self, action: #selector(didTapLiveWatch), for: .touchUpInside)
 
-        cancelButton.setTitle("Cancel", for: .normal)
-        cancelButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        cancelButton.tintColor = UIColor.white.withAlphaComponent(0.85)
+        var cancelCfg = UIButton.Configuration.plain()
+        cancelCfg.title = "Cancel"
+        cancelCfg.baseForegroundColor = UIColor.white.withAlphaComponent(0.85)
+        cancelCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
+        cancelCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 12.5, weight: .semibold)
+            return out
+        }
+        cancelButton.configuration = cancelCfg
         cancelButton.addTarget(self, action: #selector(didTapCancel), for: .touchUpInside)
 
         let stack = UIStackView(arrangedSubviews: [spinner, translateButton, liveWatchButton, cancelButton])
         stack.axis = .horizontal
-        stack.spacing = 12
+        stack.spacing = 10
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         actionBar.contentView.addSubview(stack)
@@ -124,18 +214,96 @@ final class ScreenRegionCropViewController: UIViewController {
         NSLayoutConstraint.activate([
             topHintPill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
             topHintPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            hintLabel.topAnchor.constraint(equalTo: topHintPill.contentView.topAnchor, constant: 7),
-            hintLabel.bottomAnchor.constraint(equalTo: topHintPill.contentView.bottomAnchor, constant: -7),
-            hintLabel.leadingAnchor.constraint(equalTo: topHintPill.contentView.leadingAnchor, constant: 14),
-            hintLabel.trailingAnchor.constraint(equalTo: topHintPill.contentView.trailingAnchor, constant: -14),
+            topHintPill.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 12),
+            topHintPill.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -12),
+            topStack.topAnchor.constraint(equalTo: topHintPill.contentView.topAnchor, constant: 6),
+            topStack.bottomAnchor.constraint(equalTo: topHintPill.contentView.bottomAnchor, constant: -6),
+            topStack.leadingAnchor.constraint(equalTo: topHintPill.contentView.leadingAnchor, constant: 12),
+            topStack.trailingAnchor.constraint(equalTo: topHintPill.contentView.trailingAnchor, constant: -10),
 
             actionBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
             actionBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            stack.topAnchor.constraint(equalTo: actionBar.contentView.topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: actionBar.contentView.bottomAnchor, constant: -8),
-            stack.leadingAnchor.constraint(equalTo: actionBar.contentView.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: actionBar.contentView.trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(equalTo: actionBar.contentView.topAnchor, constant: 7),
+            stack.bottomAnchor.constraint(equalTo: actionBar.contentView.bottomAnchor, constant: -7),
+            stack.leadingAnchor.constraint(equalTo: actionBar.contentView.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: actionBar.contentView.trailingAnchor, constant: -12),
         ])
+    }
+
+    private func refreshConfigBadge() {
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
+        let eff = OmniTranslateConfig.shared.effectiveSettings()
+        let lang = eff.defaultTargetLanguage.isEmpty ? "Vietnamese" : eff.defaultTargetLanguage
+        let modeTag = eff.recognitionMode == .visionAIDirect ? "Vision" : eff.ocrEngine.shortName
+        configButton.configuration?.title = "→ \(lang) · \(modeTag) ▾"
+    }
+
+    @objc private func didTapQuickConfig() {
+        guard !isBusy else { return }
+        OmniTranslateConfig.shared.reload()
+        let eff = OmniTranslateConfig.shared.effectiveSettings()
+        let sheet = UIAlertController(
+            title: "Crop Translation Options",
+            message: "\(eff.recognitionMode.displayName) · → \(eff.defaultTargetLanguage)",
+            preferredStyle: .actionSheet
+        )
+        let nextMode: OmniTranslateRecognitionMode = (eff.recognitionMode == .visionAIDirect) ? .ocrThenTranslate : .visionAIDirect
+        sheet.addAction(UIAlertAction(
+            title: "Switch Pipeline to \(nextMode.displayName)",
+            style: .default
+        ) { [weak self] _ in
+            let bid = Bundle.main.bundleIdentifier ?? ""
+            let hasOv = !bid.isEmpty && OmniTranslateConfig.shared.settings.appOverrides.contains {
+                $0.bundleID.caseInsensitiveCompare(bid) == .orderedSame && $0.recognitionMode != nil
+            }
+            if hasOv {
+                OmniTranslateConfig.shared.updateCurrentAppOverride { $0.recognitionMode = nextMode }
+            } else {
+                OmniTranslateConfig.shared.update { $0.recognitionMode = nextMode }
+            }
+            self?.refreshConfigBadge()
+        })
+        sheet.addAction(UIAlertAction(title: "Change Target Language (\(eff.defaultTargetLanguage))", style: .default) { [weak self] _ in
+            self?.presentLanguagePicker()
+        })
+        sheet.addAction(UIAlertAction(title: "Open Full Settings...", style: .default) { [weak self] _ in
+            guard let self else { return }
+            RealtimeScreenTranslator.shared.openSettings(in: self.sourceWindow, presenterOverride: self) {
+                self.refreshConfigBadge()
+            }
+        })
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = configButton
+            pop.sourceRect = configButton.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func presentLanguagePicker() {
+        let eff = OmniTranslateConfig.shared.effectiveSettings()
+        let sheet = UIAlertController(title: "Target Language", message: nil, preferredStyle: .actionSheet)
+        for lang in OmniTranslateConfig.supportedLanguages {
+            let mark = (eff.defaultTargetLanguage.caseInsensitiveCompare(lang) == .orderedSame) ? "✓ " : ""
+            sheet.addAction(UIAlertAction(title: "\(mark)\(lang)", style: .default) { [weak self] _ in
+                let bid = Bundle.main.bundleIdentifier ?? ""
+                let hasOv = !bid.isEmpty && OmniTranslateConfig.shared.settings.appOverrides.contains {
+                    $0.bundleID.caseInsensitiveCompare(bid) == .orderedSame && !($0.targetLanguage ?? "").isEmpty
+                }
+                if hasOv {
+                    OmniTranslateConfig.shared.updateCurrentAppOverride { $0.targetLanguage = lang }
+                } else {
+                    OmniTranslateConfig.shared.update { $0.defaultTargetLanguage = lang }
+                }
+                self?.refreshConfigBadge()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = configButton
+            pop.sourceRect = configButton.bounds
+        }
+        present(sheet, animated: true)
     }
 
     private func updateSelectionMask() {
@@ -144,6 +312,15 @@ final class ScreenRegionCropViewController: UIViewController {
             outer.append(UIBezierPath(roundedRect: selectedRect, cornerRadius: 6))
             selectionBorder.isHidden = false
             selectionBorder.frame = selectedRect
+            let w = selectedRect.width
+            let h = selectedRect.height
+            let hs: CGFloat = 8
+            if cornerHandles.count == 4 {
+                cornerHandles[0].frame = CGRect(x: -hs / 2, y: -hs / 2, width: hs, height: hs)
+                cornerHandles[1].frame = CGRect(x: w - hs / 2, y: -hs / 2, width: hs, height: hs)
+                cornerHandles[2].frame = CGRect(x: -hs / 2, y: h - hs / 2, width: hs, height: hs)
+                cornerHandles[3].frame = CGRect(x: w - hs / 2, y: h - hs / 2, width: hs, height: hs)
+            }
             translateButton.isEnabled = !isBusy
             liveWatchButton.isEnabled = !isBusy
             hintLabel.text = "\(Int(selectedRect.width)) × \(Int(selectedRect.height))"
@@ -161,9 +338,26 @@ final class ScreenRegionCropViewController: UIViewController {
         let pt = gesture.location(in: view)
         switch gesture.state {
         case .began:
+            if topHintPill.frame.insetBy(dx: -6, dy: -6).contains(pt)
+                || actionBar.frame.insetBy(dx: -6, dy: -6).contains(pt)
+            {
+                isDraggingSelection = false
+                return
+            }
+            isDraggingSelection = true
             dragStart = pt
             selectedRect = CGRect(origin: pt, size: .zero)
-        case .changed, .ended:
+        case .changed:
+            guard isDraggingSelection else { return }
+            selectedRect = CGRect(
+                x: min(dragStart.x, pt.x),
+                y: min(dragStart.y, pt.y),
+                width: abs(pt.x - dragStart.x),
+                height: abs(pt.y - dragStart.y)
+            ).intersection(view.bounds)
+        case .ended, .cancelled, .failed:
+            guard isDraggingSelection else { return }
+            isDraggingSelection = false
             selectedRect = CGRect(
                 x: min(dragStart.x, pt.x),
                 y: min(dragStart.y, pt.y),
@@ -171,7 +365,7 @@ final class ScreenRegionCropViewController: UIViewController {
                 height: abs(pt.y - dragStart.y)
             ).intersection(view.bounds)
         default:
-            break
+            isDraggingSelection = false
         }
     }
 

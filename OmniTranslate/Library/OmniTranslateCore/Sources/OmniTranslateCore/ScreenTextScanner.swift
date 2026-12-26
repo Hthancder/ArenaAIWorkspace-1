@@ -186,12 +186,13 @@ enum ScreenTextScanner {
         }
 
         func trySnapshotView() -> UIImage? {
-            guard !avoidMainThreadStall, let snapView = window.snapshotView(afterScreenUpdates: false) else { return nil }
+            guard let snapView = window.snapshotView(afterScreenUpdates: false) else { return nil }
             snapView.frame = window.bounds
             let snapImg = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
                 snapView.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
             }
             if imageHasVisibleContent(snapImg) { return snapImg }
+            guard !avoidMainThreadStall else { return nil }
             let syncImg = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
                 snapView.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }
@@ -224,7 +225,7 @@ enum ScreenTextScanner {
 
     private static func imageHasVisibleContent(_ image: UIImage) -> Bool {
         guard let cg = image.cgImage, cg.width >= 8, cg.height >= 8 else { return false }
-        let sampleSize = 8
+        let sampleSize = 4
         var pixels = [UInt8](repeating: 0, count: sampleSize * sampleSize * 4)
         guard let ctx = CGContext(
             data: &pixels,
@@ -235,12 +236,11 @@ enum ScreenTextScanner {
             space: sharedRGBSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return true }
+        ctx.interpolationQuality = .none
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize))
-        var maxBrightness: Int = 0
         for idx in stride(from: 0, to: pixels.count, by: 4) {
             let sum = Int(pixels[idx]) + Int(pixels[idx + 1]) + Int(pixels[idx + 2])
-            if sum > maxBrightness { maxBrightness = sum }
-            if maxBrightness > 18 { return true }
+            if sum > 18 { return true }
         }
         return false
     }
