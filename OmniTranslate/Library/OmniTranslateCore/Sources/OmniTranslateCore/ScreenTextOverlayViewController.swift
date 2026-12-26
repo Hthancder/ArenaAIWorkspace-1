@@ -170,14 +170,21 @@ final class ScreenTextOverlayViewController: UIViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         topBar.contentView.addSubview(stack)
 
+        var pillCfg = UIButton.Configuration.plain()
+        pillCfg.baseForegroundColor = .systemCyan
+        pillCfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
+        pillCfg.titleLineBreakMode = .byTruncatingMiddle
+        pillCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 11, weight: .semibold)
+            out.foregroundColor = .systemCyan
+            return out
+        }
+        statusConfigPill.configuration = pillCfg
         statusConfigPill.backgroundColor = UIColor(red: 0.06, green: 0.09, blue: 0.14, alpha: 0.86)
         statusConfigPill.layer.cornerRadius = 11
         statusConfigPill.layer.borderWidth = 0.6
         statusConfigPill.layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.45).cgColor
-        statusConfigPill.titleLabel?.font = .systemFont(ofSize: 11, weight: .semibold)
-        statusConfigPill.titleLabel?.lineBreakMode = .byTruncatingMiddle
-        statusConfigPill.tintColor = .systemCyan
-        statusConfigPill.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
         statusConfigPill.translatesAutoresizingMaskIntoConstraints = false
         statusConfigPill.addTarget(self, action: #selector(didTapQuickConfigPill), for: .touchUpInside)
         view.addSubview(statusConfigPill)
@@ -437,7 +444,7 @@ final class ScreenTextOverlayViewController: UIViewController {
         let cfg = OmniTranslateConfig.shared.effectiveSettings()
         let aiName: String
         if cfg.engineKind == .customAIProfile,
-           let prof = OmniTranslateConfig.shared.activeProfile(in: cfg)
+           let prof = cfg.activeProfile
         {
             aiName = prof.name
         } else {
@@ -445,14 +452,14 @@ final class ScreenTextOverlayViewController: UIViewController {
         }
         let ocrName = cfg.ocrEngine.displayName
         let lang = cfg.defaultTargetLanguage.isEmpty ? "Vietnamese" : cfg.defaultTargetLanguage
-        statusConfigPill.setTitle("AI: \(aiName)  ·  OCR: \(ocrName)  ·  → \(lang) ▾", for: .normal)
+        statusConfigPill.configuration?.title = "AI: \(aiName)  ·  OCR: \(ocrName)  ·  → \(lang) ▾"
     }
 
     @objc private func didTapQuickConfigPill() {
         OmniTranslateConfig.shared.reload()
         refreshStatusConfigPill()
         let cfg = OmniTranslateConfig.shared.effectiveSettings()
-        let activeProfName = OmniTranslateConfig.shared.activeProfile(in: cfg)?.name ?? cfg.engineKind.displayName
+        let activeProfName = cfg.activeProfile?.name ?? cfg.engineKind.displayName
 
         let sheet = UIAlertController(
             title: "Quick Switch (OCR & Translation)",
