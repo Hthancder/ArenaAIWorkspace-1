@@ -4273,7 +4273,6 @@ private final class RealtimeGameSettingsController: UIViewController {
         prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         present(prompt, animated: true)
     }
-    }
 
     @objc private func didTapModelPicker() {
         let profiles = OmniTranslateConfig.shared.settings.providerProfiles
