@@ -822,7 +822,7 @@ final class RealtimeScreenTranslator: NSObject {
             self.hudController?.updateState(
                 isPaused: self.isPaused,
                 isTranslating: false,
-                isComparingOriginal: self.isComparingOriginal,
+                isComparingOriginal: self.isCompareOriginal,
                 options: self.options,
                 glossary: self.gameGlossary
             )
@@ -2777,10 +2777,9 @@ private final class RealtimeGameOverlayViewController: UIViewController {
         langPillBtn.menu = buildLanguageMenu()
         langPillBtn.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            langPillBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: 26),
+            langPillBtn.widthAnchor.constraint(equalToConstant: 28),
             langPillBtn.heightAnchor.constraint(equalToConstant: 22),
         ])
-        langPillBtn.contentEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
 
         settingsBtn.setImage(UIImage(systemName: "slider.horizontal.3"), for: .normal)
         settingsBtn.tintColor = .white
