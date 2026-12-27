@@ -104,7 +104,7 @@ struct OmniTranslatePrefsView: View {
                             $0.defaultScanIntervalSeconds = 1.0
                             $0.typewriterDebounceEnabled = true
                             $0.dualLanguageSubtitle = true
-                            $0.promptStyle = .naturalVN
+                            $0.promptStyle = .naturalRPG
                             $0.defaultLayoutModeRaw = "subtitle"
                         }
                         statusBanner = "Applied Visual Novel preset (Subtitle Box, Typewriter Debounce)."
