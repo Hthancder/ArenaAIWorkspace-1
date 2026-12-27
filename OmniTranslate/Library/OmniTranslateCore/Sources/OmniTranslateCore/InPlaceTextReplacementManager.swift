@@ -903,6 +903,8 @@ private final class InPlaceReplacementViewController: UIViewController {
     private var globalShowingOriginal = false
 
     private let toolbar = UIView()
+    private var toolbarCenterXConstraint: NSLayoutConstraint?
+    private var toolbarTopConstraint: NSLayoutConstraint?
     private let modeBadge = UILabel()
     private let toggleAllButton = UIButton(type: .system)
     private let copyAllButton = UIButton(type: .system)
@@ -1032,9 +1034,14 @@ private final class InPlaceReplacementViewController: UIViewController {
         restoreToolbarButton.addTarget(self, action: #selector(didTapRestoreToolbar), for: .touchUpInside)
         view.addSubview(restoreToolbarButton)
 
+        let tTop = toolbar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6)
+        let tCx = toolbar.centerXAnchor.constraint(equalTo: view.centerXAnchor)
+        toolbarTopConstraint = tTop
+        toolbarCenterXConstraint = tCx
+
         NSLayoutConstraint.activate([
-            toolbar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-            toolbar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            tTop,
+            tCx,
             modeBadge.heightAnchor.constraint(equalToConstant: 18),
             stack.topAnchor.constraint(equalTo: toolbar.topAnchor, constant: 6),
             stack.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: -6),
@@ -1083,6 +1090,23 @@ private final class InPlaceReplacementViewController: UIViewController {
         toggleAllButton.tintColor = globalShowingOriginal ? .systemGreen : .systemCyan
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        clampToolbarConstraints()
+    }
+
+    private func clampToolbarConstraints() {
+        guard let tTop = toolbarTopConstraint, let tCx = toolbarCenterXConstraint else { return }
+        let safe = view.safeAreaInsets
+        let tbW = max(120, toolbar.bounds.width)
+        let tbH = max(32, toolbar.bounds.height)
+        let maxOffsetX = max(0, (view.bounds.width - safe.left - safe.right - tbW) * 0.5 - 6)
+        tCx.constant = max(-maxOffsetX, min(maxOffsetX, tCx.constant))
+
+        let maxTopOffset = max(6, view.bounds.height - safe.top - safe.bottom - tbH - 8)
+        tTop.constant = max(4, min(maxTopOffset, tTop.constant))
+    }
+
     private func rebuildCards() {
         let bounds = view.bounds
         let safeInsets = view.safeAreaInsets
@@ -1104,7 +1128,7 @@ private final class InPlaceReplacementViewController: UIViewController {
 
         for entry in sortedEntries {
             let card: InPlaceCardView
-            if let existing = cardViews.removeValue(forKey: entry.id), existing.matchesLayoutKey(entry) {
+            if let existing = cardViews.removeValue(forKey: entry.id), existing.matchesLayoutKey(entry, boundsSize: bounds.size) {
                 existing.update(entry: entry)
                 card = existing
             } else {
@@ -1212,17 +1236,19 @@ private final class InPlaceReplacementViewController: UIViewController {
 
     @objc private func handleToolbarPan(_ gesture: UIPanGestureRecognizer) {
         let delta = gesture.translation(in: view)
-        toolbar.center = CGPoint(
-            x: max(110, min(view.bounds.width - 110, toolbar.center.x + delta.x)),
-            y: max(view.safeAreaInsets.top + 24, min(view.bounds.height - view.safeAreaInsets.bottom - 24, toolbar.center.y + delta.y))
-        )
         gesture.setTranslation(.zero, in: view)
+        guard let tTop = toolbarTopConstraint, let tCx = toolbarCenterXConstraint else { return }
+        tCx.constant += delta.x
+        tTop.constant += delta.y
+        clampToolbarConstraints()
+        view.layoutIfNeeded()
     }
 }
 
 private final class InPlaceCardView: UIView {
     private var entry: InPlaceReplacementEntry
     private var baseFrame: CGRect = .zero
+    private let layoutBoundsSize: CGSize
     private let patchImageView = UIImageView()
     private let textView = UITextView()
     private let badgeLabel = UILabel()
@@ -1232,6 +1258,7 @@ private final class InPlaceCardView: UIView {
 
     init(entry: InPlaceReplacementEntry, maxBounds: CGRect, safeInsets: UIEdgeInsets) {
         self.entry = entry
+        self.layoutBoundsSize = maxBounds.size
         super.init(frame: .zero)
 
         let cfg = OmniTranslateConfig.shared.effectiveSettings()
@@ -1331,8 +1358,11 @@ private final class InPlaceCardView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func matchesLayoutKey(_ candidate: InPlaceReplacementEntry) -> Bool {
-        entry.replacedText == candidate.replacedText && entry.frameInWindow == candidate.frameInWindow
+    func matchesLayoutKey(_ candidate: InPlaceReplacementEntry, boundsSize: CGSize) -> Bool {
+        entry.replacedText == candidate.replacedText
+            && entry.frameInWindow == candidate.frameInWindow
+            && abs(layoutBoundsSize.width - boundsSize.width) < 1.0
+            && abs(layoutBoundsSize.height - boundsSize.height) < 1.0
     }
 
     func preferredUnplacedFrame(maxBounds: CGRect, safeInsets: UIEdgeInsets) -> CGRect? {

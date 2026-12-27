@@ -66,6 +66,71 @@ struct OmniTranslatePrefsView: View {
             }
 
             Section(
+                header: Text("Quick Setup & Presets"),
+                footer: Text("Apply a curated preset tuned for fast action games, story/visual novels, or seamless background blending.")
+            ) {
+                Picker("Target Language", selection: binding(\.defaultTargetLanguage)) {
+                    ForEach(OmniTranslateConfig.supportedLanguages, id: \.self) { lang in
+                        Text(lang).tag(lang)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    presetCard(
+                        icon: "bolt.fill",
+                        title: "Action Fast",
+                        subtitle: "0.55s · Dark",
+                        color: .orange,
+                        isSelected: s.defaultScanIntervalSeconds <= 0.6 && s.defaultOverlayStyle == .darkGlass
+                    ) {
+                        config.update {
+                            $0.defaultScanIntervalSeconds = 0.55
+                            $0.instantClearOnChange = true
+                            $0.typewriterDebounceEnabled = false
+                            $0.defaultOverlayStyle = .darkGlass
+                            $0.defaultLayoutModeRaw = "tight"
+                        }
+                        statusBanner = "Applied Action Fast preset (0.55s scan, Dark Glass)."
+                    }
+
+                    presetCard(
+                        icon: "book.fill",
+                        title: "Visual Novel",
+                        subtitle: "1.0s · Sub Box",
+                        color: .purple,
+                        isSelected: s.defaultLayoutModeRaw == "subtitle" && s.typewriterDebounceEnabled
+                    ) {
+                        config.update {
+                            $0.defaultScanIntervalSeconds = 1.0
+                            $0.typewriterDebounceEnabled = true
+                            $0.dualLanguageSubtitle = true
+                            $0.promptStyle = .naturalVN
+                            $0.defaultLayoutModeRaw = "subtitle"
+                        }
+                        statusBanner = "Applied Visual Novel preset (Subtitle Box, Typewriter Debounce)."
+                    }
+
+                    presetCard(
+                        icon: "wand.and.stars",
+                        title: "Seamless AI",
+                        subtitle: "Inpaint · Blend",
+                        color: .cyan,
+                        isSelected: s.defaultOverlayStyle == .seamlessInpaint && s.textColorMode == .autoOriginalInk
+                    ) {
+                        config.update {
+                            $0.defaultOverlayStyle = .seamlessInpaint
+                            $0.textColorMode = .autoOriginalInk
+                            $0.matchOriginalInkColor = true
+                            $0.persistentCacheEnabled = true
+                            $0.defaultLayoutModeRaw = "tight"
+                        }
+                        statusBanner = "Applied Seamless AI preset (Inpaint blend + Auto Original Ink)."
+                    }
+                }
+                .padding(.vertical, 3)
+            }
+
+            Section(
                 header: Text("Translation & Recognition"),
                 footer: Text("Changes sync automatically with the In-App Settings sheet and OCR Menu.")
             ) {
@@ -183,6 +248,13 @@ struct OmniTranslatePrefsView: View {
                         .font(.subheadline)
                 }
 
+                Button {
+                    config.bumpCacheClearEpoch()
+                    statusBanner = "Cleared all cached translations across active apps."
+                } label: {
+                    Label("Clear All Cached Translations", systemImage: "trash")
+                }
+
                 Button(role: .destructive) {
                     showResetConfirm = true
                 } label: {
@@ -190,9 +262,13 @@ struct OmniTranslatePrefsView: View {
                 }
 
                 if let statusBanner {
-                    Text(statusBanner)
-                        .font(.caption)
-                        .foregroundColor(.green)
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(.green)
+                        Text(statusBanner)
+                            .font(.caption)
+                            .foregroundColor(.green)
+                    }
                 }
             }
         }
@@ -216,6 +292,50 @@ struct OmniTranslatePrefsView: View {
         } message: {
             Text("Choose whether to keep your saved API provider profiles or reset everything to factory defaults.")
         }
+    }
+
+    private func presetCard(
+        icon: String,
+        title: String,
+        subtitle: String,
+        color: Color,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(isSelected ? .white : color)
+                    Spacer()
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(.white)
+                    }
+                }
+                Text(title)
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundColor(isSelected ? .white : .primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundColor(isSelected ? .white.opacity(0.86) : .secondary)
+                    .lineLimit(1)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isSelected ? color : color.opacity(0.11))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(color.opacity(isSelected ? 0.9 : 0.25), lineWidth: 0.8)
+            )
+        }
+        .buttonStyle(.borderless)
     }
 
     private func statusChip(icon: String, text: String, color: Color) -> some View {
@@ -436,9 +556,12 @@ struct PrefsOCRSettingsView: View {
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
                         .textFieldStyle(.roundedBorder)
-                        .onSubmit { saveTextFields() }
-                }
-            }
+            .onSubmit { saveTextFields() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            saveTextFields()
+        }
+    }
 
             Section(
                 header: Text("OCR Size & Clarity Thresholds (%)"),
@@ -728,6 +851,9 @@ struct PrefsTriggersView: View {
             disabledBundlesText = config.settings.disabledBundleIDs.joined(separator: ", ")
         }
         .onDisappear { saveDisabledBundles() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            saveDisabledBundles()
+        }
         .sheet(isPresented: $showAppPicker) {
             AddAppOverrideSheet { bundleID, _ in
                 addDisabledApp(bundleID)

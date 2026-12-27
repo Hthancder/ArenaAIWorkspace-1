@@ -7,7 +7,7 @@ import UIKit
 
 final class ScreenRegionCropViewController: UIViewController {
     private let sourceWindow: UIWindow
-    private let snapshot: UIImage?
+    private var snapshot: UIImage?
     private let onDismiss: () -> Void
 
     var ownedOverlayWindow: UIWindow?
@@ -95,10 +95,15 @@ final class ScreenRegionCropViewController: UIViewController {
     }
 
     @objc private func handleOrientationDidChange() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
             guard let self, let win = self.ownedOverlayWindow else { return }
             if win.frame != self.sourceWindow.bounds {
                 win.frame = self.sourceWindow.bounds
+                self.selectedRect = .zero
+                let wasHidden = win.isHidden
+                win.isHidden = true
+                self.snapshot = ScreenTextScanner.captureSnapshot(of: self.sourceWindow)
+                win.isHidden = wasHidden
                 self.view.setNeedsLayout()
                 self.view.layoutIfNeeded()
                 self.updateSelectionMask()
@@ -465,7 +470,7 @@ final class ScreenRegionCropViewController: UIViewController {
 
             let limited = Array(blocks.prefix(16))
             let numbered = limited.enumerated().map { idx, b in
-                "[\(idx + 1)] \(b.text.replacingOccurrences(of: "\n", with: " "))"
+                "[\(idx + 1)] \(OmniTranslateClient.joinLinesForTranslation(b.text))"
             }.joined(separator: "\n")
             let sysPrompt = OmniTranslateClient.buildGameSystemPrompt(
                 targetLanguage: targetLang,
@@ -489,7 +494,7 @@ final class ScreenRegionCropViewController: UIViewController {
                     switch result {
                     case let .success(raw):
                         let parsed = OmniTranslateClient.parseNumberedLines(raw, expectedCount: limited.count)
-                        let requests: [InPlaceReplacementRequest] = limited.enumerated().compactMap { idx, blk in
+                        var requests: [InPlaceReplacementRequest] = limited.enumerated().compactMap { idx, blk in
                             guard let tr = parsed[idx], !tr.isEmpty else { return nil }
                             return InPlaceReplacementRequest(
                                 frameInWindow: blk.rectInWindow,
@@ -499,11 +504,29 @@ final class ScreenRegionCropViewController: UIViewController {
                                 selectedNSRange: nil
                             )
                         }
+                        if requests.isEmpty {
+                            let fallback = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !fallback.isEmpty, let first = limited.first {
+                                let union = limited.map(\.rectInWindow).reduce(first.rectInWindow) { $0.union($1) }
+                                requests.append(
+                                    InPlaceReplacementRequest(
+                                        frameInWindow: union,
+                                        originalText: limited.map(\.text).joined(separator: "\n"),
+                                        replacedText: fallback,
+                                        targetView: limited.count == 1 ? first.sourceView : nil,
+                                        selectedNSRange: nil
+                                    )
+                                )
+                            }
+                        }
+                        guard !requests.isEmpty else {
+                            self.updateSelectionMask()
+                            self.hintLabel.text = "Translation returned empty."
+                            return
+                        }
                         let win = self.sourceWindow
                         self.closeWindow()
-                        if !requests.isEmpty {
-                            InPlaceTextReplacementManager.shared.applyReplacements(requests: requests, in: win, snapshot: snap)
-                        }
+                        InPlaceTextReplacementManager.shared.applyReplacements(requests: requests, in: win, snapshot: snap)
 
                     case let .failure(err):
                         self.updateSelectionMask()

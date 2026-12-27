@@ -877,6 +877,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
     public var autoPauseOnBackground: Bool
     public var disabledBundleIDs: [String]
     public var appOverrides: [OmniTranslateAppOverride]
+    public var cacheClearEpoch: Int
     public var updatedAt: TimeInterval
 
     public var activeProfile: OmniTranslateProviderProfile? {
@@ -1002,6 +1003,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
             autoPauseOnBackground: true,
             disabledBundleIDs: [],
             appOverrides: [],
+            cacheClearEpoch: 0,
             updatedAt: 0
         )
     }
@@ -1152,6 +1154,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
         autoPauseOnBackground = (try? c.decode(Bool.self, forKey: .autoPauseOnBackground)) ?? d.autoPauseOnBackground
         disabledBundleIDs = (try? c.decode([String].self, forKey: .disabledBundleIDs)) ?? d.disabledBundleIDs
         appOverrides = (try? c.decode([OmniTranslateAppOverride].self, forKey: .appOverrides)) ?? d.appOverrides
+        cacheClearEpoch = (try? c.decode(Int.self, forKey: .cacheClearEpoch)) ?? d.cacheClearEpoch
         updatedAt = (try? c.decode(TimeInterval.self, forKey: .updatedAt)) ?? d.updatedAt
     }
 
@@ -1249,6 +1252,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
         autoPauseOnBackground: Bool,
         disabledBundleIDs: [String],
         appOverrides: [OmniTranslateAppOverride],
+        cacheClearEpoch: Int = 0,
         updatedAt: TimeInterval = 0
     ) {
         self.enabled = enabled
@@ -1344,6 +1348,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
         self.autoPauseOnBackground = autoPauseOnBackground
         self.disabledBundleIDs = disabledBundleIDs
         self.appOverrides = appOverrides
+        self.cacheClearEpoch = cacheClearEpoch
         self.updatedAt = updatedAt
     }
 
@@ -1375,7 +1380,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
         case floatingBubbleEnabled, tapBubbleAction
         case twoFingerLongPressEnabled, threeFingerTapEnabled, statusBarDoubleTapEnabled
         case shakeEnabled, autoPauseOnKeyboard, autoPauseOnBackground
-        case disabledBundleIDs, appOverrides, updatedAt
+        case disabledBundleIDs, appOverrides, cacheClearEpoch, updatedAt
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1473,6 +1478,7 @@ public struct OmniTranslateSettings: Codable, Equatable {
         try c.encode(autoPauseOnBackground, forKey: .autoPauseOnBackground)
         try c.encode(disabledBundleIDs, forKey: .disabledBundleIDs)
         try c.encode(appOverrides, forKey: .appOverrides)
+        try c.encode(cacheClearEpoch, forKey: .cacheClearEpoch)
         try c.encode(updatedAt, forKey: .updatedAt)
     }
 
@@ -1591,8 +1597,9 @@ public final class OmniTranslateConfig: ObservableObject {
 
     private init() {
         Self.sanitizeSandboxedSuiteContainerIfNeeded()
-        settings = Self.loadFromStore()
-        cachedEpoch = Self.readGlobalCacheEpoch()
+        let initial = Self.loadFromStore()
+        settings = initial
+        cachedEpoch = max(Self.readGlobalCacheEpoch(), initial.cacheClearEpoch)
         registerDarwinObserver()
     }
 
@@ -1690,11 +1697,13 @@ public final class OmniTranslateConfig: ObservableObject {
             let savedProfiles = s.providerProfiles
             let savedActiveID = s.activeProfileID
             let savedFallbackID = s.fallbackProfileID
+            let savedEpoch = s.cacheClearEpoch
             var fresh = OmniTranslateSettings.default
+            fresh.cacheClearEpoch = savedEpoch
             if keepProfiles && !savedProfiles.isEmpty {
                 fresh.providerProfiles = savedProfiles
-                fresh.activeProfileID = savedActiveID ?? savedProfiles.first?.id
-                fresh.fallbackProfileID = savedFallbackID
+                fresh.activeProfileID = savedProfiles.contains(where: { $0.id == savedActiveID }) ? savedActiveID : savedProfiles.first?.id
+                fresh.fallbackProfileID = savedProfiles.contains(where: { $0.id == savedFallbackID }) ? savedFallbackID : nil
             }
             s = fresh
         }
@@ -1716,7 +1725,12 @@ public final class OmniTranslateConfig: ObservableObject {
     }
 
     public func bumpCacheClearEpoch() {
-        let next = Self.readGlobalCacheEpoch() + 1
+        stateLock.lock()
+        let currentSettingsEpoch = settings.cacheClearEpoch
+        let currentCachedEpoch = cachedEpoch
+        stateLock.unlock()
+
+        let next = max(Self.readGlobalCacheEpoch(), max(currentSettingsEpoch, currentCachedEpoch)) + 1
         stateLock.lock()
         cachedEpoch = next
         stateLock.unlock()
@@ -1726,12 +1740,10 @@ public final class OmniTranslateConfig: ObservableObject {
             suite.set(next, forKey: Self.cacheEpochKey)
             suite.synchronize()
         }
-        CFNotificationCenterPostNotification(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            CFNotificationName(Self.darwinSettingsChangedName as CFString),
-            nil, nil, true
-        )
-        NotificationCenter.default.post(name: Self.settingsDidUpdateNotification, object: nil)
+        // Persist inside OmniTranslateSettings as well so sharedJSONPath propagates across sandboxed RootHide apps
+        update { s in
+            s.cacheClearEpoch = next
+        }
     }
 
     public func update(_ transform: (inout OmniTranslateSettings) -> Void) {
@@ -1794,7 +1806,7 @@ public final class OmniTranslateConfig: ObservableObject {
 
     public func reload() {
         let loaded = Self.loadFromStore()
-        let latestEpoch = Self.readGlobalCacheEpoch()
+        let latestEpoch = max(Self.readGlobalCacheEpoch(), loaded.cacheClearEpoch)
 
         func applyReloadOnMain() {
             stateLock.lock()

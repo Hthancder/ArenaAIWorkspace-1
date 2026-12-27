@@ -205,6 +205,7 @@ struct AddAppOverrideSheet: View {
 struct PerAppOverrideEditorView: View {
     let bundleID: String
     @ObservedObject private var config = OmniTranslateConfig.shared
+    @Environment(\.dismiss) private var dismiss
 
     @State private var showModelPicker = false
     @State private var showVisionPicker = false
@@ -735,6 +736,7 @@ struct PerAppOverrideEditorView: View {
                     config.update { s in
                         s.appOverrides.removeAll { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
                     }
+                    dismiss()
                 } label: {
                     Text("Delete This App Profile")
                 }

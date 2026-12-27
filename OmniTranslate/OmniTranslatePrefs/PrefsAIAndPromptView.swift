@@ -166,6 +166,9 @@ struct PrefsAIAndPromptView: View {
             extraHint = config.settings.customSystemPrompt
             seedText = String(config.settings.seedValue)
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            persistTexts()
+        }
         .onDisappear { persistTexts() }
     }
 

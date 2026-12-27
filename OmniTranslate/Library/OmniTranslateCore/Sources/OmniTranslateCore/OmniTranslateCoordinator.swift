@@ -422,10 +422,13 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         scheduleBubbleDim()
 
+        let tapAction = OmniTranslateConfig.shared.effectiveSettings().tapBubbleAction
         if RealtimeScreenTranslator.shared.isActive {
             if RealtimeScreenTranslator.shared.isUIHiddenTemporarily {
                 RealtimeScreenTranslator.shared.setTemporaryUIHidden(false)
                 bubbleVC?.updateRealtimeAppearance(isActive: true)
+            } else if tapAction == .menu {
+                presentQuickMenu(in: window)
             } else {
                 RealtimeScreenTranslator.shared.stop()
                 bubbleVC?.updateRealtimeAppearance(isActive: false)
@@ -433,7 +436,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
             return
         }
 
-        switch OmniTranslateConfig.shared.effectiveSettings().tapBubbleAction {
+        switch tapAction {
         case .realtime:
             RealtimeScreenTranslator.shared.start(in: window)
             bubbleVC?.updateRealtimeAppearance(isActive: true)

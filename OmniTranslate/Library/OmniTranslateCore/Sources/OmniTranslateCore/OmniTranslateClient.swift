@@ -448,25 +448,25 @@ public enum OmniTranslateClient {
             imageJPEGData: imageJPEGData,
             targetLanguageForFreeFallback: lang,
             settings: settings,
-            allowFallback: false
+            allowFallback: true
         ) { result in
             switch result {
             case let .failure(err):
                 completion(.failure(err))
             case let .success(raw):
-                let parsed = parseVisionDetectionsJSON(raw)
+                let stripped = Self.stripVisionJSONWrappers(raw)
+                let parsed = parseVisionDetectionsJSON(stripped)
                 if !parsed.isEmpty {
                     completion(.success(parsed))
                 } else {
-                    let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if clean == "[]" || clean.isEmpty {
+                    if stripped == "[]" || stripped.isEmpty {
                         completion(.success([]))
                     } else {
                         // Graceful fallback if the vision model replied plain text instead of JSON boxes
                         let fallback = VisionScreenDetection(
                             normalizedRect: CGRect(x: 0.08, y: 0.72, width: 0.84, height: 0.18),
                             originalText: "(Vision AI)",
-                            translatedText: clean
+                            translatedText: stripped
                         )
                         completion(.success([fallback]))
                     }
@@ -475,8 +475,21 @@ public enum OmniTranslateClient {
         }
     }
 
+    private static func stripVisionJSONWrappers(_ raw: String) -> String {
+        var text = OmniTranslateConfig.stripThinkingTags(from: raw)
+        if text.hasPrefix("```") {
+            if let nl = text.firstIndex(of: "\n") {
+                text = String(text[text.index(after: nl)...])
+            }
+            if text.hasSuffix("```") {
+                text = String(text.dropLast(3))
+            }
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private static func parseVisionDetectionsJSON(_ raw: String) -> [VisionScreenDetection] {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = stripVisionJSONWrappers(raw)
         if let start = text.firstIndex(of: "["), let end = text.lastIndex(of: "]"), start <= end {
             text = String(text[start ... end])
         }
@@ -701,6 +714,26 @@ public enum OmniTranslateClient {
 
         apiSession.dataTask(with: req) { data, response, error in
             if let error {
+                let nsErr = error as NSError
+                if retryCount == 0 && nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorNetworkConnectionLost {
+                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.35) {
+                        executeOpenAICompatChat(
+                            ep: ep,
+                            chatURL: chatURL,
+                            modelName: activeModel,
+                            systemPrompt: systemPrompt,
+                            userPrompt: userPrompt,
+                            imageJPEGData: imageJPEGData,
+                            temperature: temperature,
+                            settings: settings,
+                            useMinimalPayload: useMinimalPayload,
+                            mergeSystemIntoUser: mergeSystemIntoUser,
+                            retryCount: 1,
+                            completion: completion
+                        )
+                    }
+                    return
+                }
                 completion(.failure(error))
                 return
             }
@@ -1271,9 +1304,16 @@ public enum OmniTranslateClient {
                 if let error { completion(.failure(error)); return }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard let data, (200 ..< 300).contains(status),
-                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let trans = obj["translation"] as? [String]
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
                 else {
+                    completion(.failure(makeError("Youdao OpenAPI HTTP \(status)")))
+                    return
+                }
+                if let errCode = obj["errorCode"] as? String, errCode != "0" {
+                    completion(.failure(makeError("Youdao OpenAPI errorCode \(errCode)")))
+                    return
+                }
+                guard let trans = obj["translation"] as? [String] else {
                     completion(.failure(makeError("Youdao OpenAPI HTTP \(status)")))
                     return
                 }
@@ -1374,12 +1414,12 @@ public enum OmniTranslateClient {
     public static func parseNumberedLines(_ raw: String, expectedCount: Int) -> [Int: String] {
         var result: [Int: String] = [:]
         var currentIdx: Int?
-        let pattern = #"^\s*(?:\[(\d+)\]|(\d+)[\.\)])\s*:?\s*(.*)$"#
+        let pattern = #"^\s*\**\s*(?:\[(\d+)\]|(\d+)[\.\)])\s*\**\s*:?\s*(.*)$"#
         let regex = try? NSRegularExpression(pattern: pattern, options: [])
 
         for line in raw.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty else { continue }
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("```") else { continue }
             let nsLine = trimmed as NSString
             if let regex,
                let match = regex.firstMatch(in: trimmed, range: NSRange(location: 0, length: nsLine.length))
@@ -1408,6 +1448,29 @@ public enum OmniTranslateClient {
             if !fallback.isEmpty { result[0] = fallback }
         }
         return result
+    }
+
+    public static func joinLinesForTranslation(_ raw: String) -> String {
+        let lines = raw
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard lines.count > 1 else { return lines.first ?? "" }
+        @inline(__always)
+        func isCJK(_ s: UnicodeScalar?) -> Bool {
+            guard let v = s?.value else { return false }
+            return (0x4E00 ... 0x9FFF).contains(v)
+                || (0x3040 ... 0x30FF).contains(v)
+                || (0xAC00 ... 0xD7AF).contains(v)
+                || (0x3000 ... 0x303F).contains(v)
+                || (0xFF00 ... 0xFFEF).contains(v)
+        }
+        var out = lines[0]
+        for next in lines.dropFirst() {
+            let joinNoSpace = isCJK(out.unicodeScalars.last) && isCJK(next.unicodeScalars.first)
+            out += (joinNoSpace ? "" : " ") + next
+        }
+        return out
     }
 
     private static func splitSeparatedResult(_ combined: String, expectedCount: Int) -> [String] {
@@ -1881,7 +1944,7 @@ public enum OmniTranslateClient {
 
                                 func flushLine() {
                                     guard !currentWords.isEmpty else { return }
-                                    let joined = currentWords.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                                    let joined = joinTokensForOCR(currentWords.map(\.text)).trimmingCharacters(in: .whitespacesAndNewlines)
                                     var union = currentWords[0].rect
                                     for w in currentWords.dropFirst() { union = union.union(w.rect) }
                                     if !joined.isEmpty {
@@ -2261,6 +2324,25 @@ public enum OmniTranslateClient {
         }
         guard let data = uiImg.jpegData(compressionQuality: quality) else { return nil }
         return (data, targetW, targetH)
+    }
+
+    private static func joinTokensForOCR(_ tokens: [String]) -> String {
+        guard let first = tokens.first else { return "" }
+        @inline(__always)
+        func isCJK(_ s: UnicodeScalar?) -> Bool {
+            guard let v = s?.value else { return false }
+            return (0x4E00 ... 0x9FFF).contains(v)
+                || (0x3040 ... 0x30FF).contains(v)
+                || (0xAC00 ... 0xD7AF).contains(v)
+                || (0x3000 ... 0x303F).contains(v)
+                || (0xFF00 ... 0xFFEF).contains(v)
+        }
+        var out = first
+        for tok in tokens.dropFirst() where !tok.isEmpty {
+            let noSpace = isCJK(out.unicodeScalars.last) && isCJK(tok.unicodeScalars.first)
+            out += (noSpace ? "" : " ") + tok
+        }
+        return out
     }
 
     private static func rectFromGoogleVertices(_ poly: [String: Any]?, converter: (CGFloat, CGFloat, CGFloat, CGFloat) -> CGRect) -> CGRect? {

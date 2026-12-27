@@ -13,7 +13,7 @@ final class ScreenTextOverlayViewController: UIViewController {
     }
 
     private let sourceWindow: UIWindow
-    private let snapshot: UIImage?
+    private var snapshot: UIImage?
     private var blocks: [DetectedScreenTextBlock]
     private var selectedIndices: [Int] = []
     private var currentMode: Mode = .tap {
@@ -120,12 +120,26 @@ final class ScreenTextOverlayViewController: UIViewController {
     }
 
     @objc private func handleOrientationDidChange() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
             guard let self, let win = self.ownedOverlayWindow else { return }
-            if win.frame != self.sourceWindow.bounds {
-                win.frame = self.sourceWindow.bounds
+            let targetBounds = self.sourceWindow.bounds
+            if win.frame != targetBounds {
+                win.frame = targetBounds
                 self.view.setNeedsLayout()
                 self.view.layoutIfNeeded()
+
+                let wasHidden = win.isHidden
+                win.isHidden = true
+                self.snapshot = ScreenTextScanner.captureSnapshot(of: self.sourceWindow)
+                win.isHidden = wasHidden
+
+                self.blocks = []
+                self.selectedIndices.removeAll()
+                self.rebuildBlockButtons()
+                self.updateModeUI()
+                if !self.isProcessingOCR {
+                    self.runFullScreenOCR()
+                }
             }
         }
     }
@@ -867,7 +881,7 @@ final class ScreenTextOverlayViewController: UIViewController {
 
         let limited = Array(targetBlocks.prefix(24))
         let numberedInput = limited.enumerated().map { idx, blk in
-            "[\(idx + 1)] \(blk.text.replacingOccurrences(of: "\n", with: " "))"
+            "[\(idx + 1)] \(OmniTranslateClient.joinLinesForTranslation(blk.text))"
         }.joined(separator: "\n")
 
         OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.2)
