@@ -338,11 +338,28 @@ final class InPlaceTextReplacementManager: NSObject {
             return
         }
 
-        // Try WKWebView DOM replacement for any items originating from or matching a visible WKWebView
-        let candidateWebViews = findWebViews(in: sourceWindow, preferring: remainingForWebOrOverlay.compactMap(\.targetView))
-        if !candidateWebViews.isEmpty {
+        // First try matching visible UILabels / UITextViews by text+frame synchronously
+        var stillUnresolved: [InPlaceReplacementRequest] = []
+        for req in remainingForWebOrOverlay {
+            let trimmedNew = req.replacedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let matchedLabel = findLabelInWindow(sourceWindow, matchingText: req.originalText, near: req.frameInWindow),
+               let rec = NativeLabelRecord(label: matchedLabel, originalText: req.originalText, replacedText: trimmedNew)
+            {
+                newNativeRecords.append(rec)
+            } else if let matchedTV = findReadOnlyTextViewInWindow(sourceWindow, matchingText: req.originalText, near: req.frameInWindow),
+                      let rec = NativeTextViewRecord(textView: matchedTV, selectedNSRange: nil, originalText: req.originalText, replacedText: trimmedNew)
+            {
+                newNativeRecords.append(rec)
+            } else {
+                stillUnresolved.append(req)
+            }
+        }
+
+        // Try WKWebView DOM replacement for any remaining items across visible WKWebViews
+        let candidateWebViews = Array(findWebViews(in: sourceWindow, preferring: stillUnresolved.compactMap(\.targetView)).prefix(4))
+        if !stillUnresolved.isEmpty && !candidateWebViews.isEmpty {
             attemptWebViewNativeReplacements(
-                requests: remainingForWebOrOverlay,
+                requests: stillUnresolved,
                 webViews: candidateWebViews
             ) { [weak self] webRecords, fallbackOverlayRequests in
                 guard let self else { return }
@@ -361,23 +378,6 @@ final class InPlaceTextReplacementManager: NSObject {
                 )
             }
             return
-        }
-
-        // Try matching visible UILabels / UITextViews by text+frame even when request came from OCR/ReadOnly without direct UILabel targetView
-        var stillUnresolved: [InPlaceReplacementRequest] = []
-        for req in remainingForWebOrOverlay {
-            let trimmedNew = req.replacedText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let matchedLabel = findLabelInWindow(sourceWindow, matchingText: req.originalText, near: req.frameInWindow),
-               let rec = NativeLabelRecord(label: matchedLabel, originalText: req.originalText, replacedText: trimmedNew)
-            {
-                newNativeRecords.append(rec)
-            } else if let matchedTV = findReadOnlyTextViewInWindow(sourceWindow, matchingText: req.originalText, near: req.frameInWindow),
-                      let rec = NativeTextViewRecord(textView: matchedTV, selectedNSRange: nil, originalText: req.originalText, replacedText: trimmedNew)
-            {
-                newNativeRecords.append(rec)
-            } else {
-                stillUnresolved.append(req)
-            }
         }
 
         nativeRecords.append(contentsOf: newNativeRecords)
@@ -765,7 +765,7 @@ final class InPlaceTextReplacementManager: NSObject {
         })();
         """
 
-        primaryWebView.evaluateJavaScript(js) { res, _ in
+        primaryWebView.evaluateJavaScript(js) { [weak self] res, _ in
             let matchedSet = Set((res as? [String]) ?? [])
             var webRecords: [NativeReplacedRecord] = []
             var fallback: [InPlaceReplacementRequest] = []
@@ -783,7 +783,14 @@ final class InPlaceTextReplacementManager: NSObject {
                     fallback.append(requests[item.idx])
                 }
             }
-            completion(webRecords, fallback)
+            let remainingViews = Array(webViews.dropFirst())
+            if !fallback.isEmpty && !remainingViews.isEmpty, let self {
+                self.attemptWebViewNativeReplacements(requests: fallback, webViews: remainingViews) { moreRecords, finalFallback in
+                    completion(webRecords + moreRecords, finalFallback)
+                }
+            } else {
+                completion(webRecords, fallback)
+            }
         }
     }
 

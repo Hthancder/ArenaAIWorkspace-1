@@ -710,22 +710,29 @@ enum ScreenTextScanner {
         return false
     }
 
-    private static func looksLikeStandaloneUILine(_ text: String) -> Bool {
+    private static func looksLikeStandaloneUILine(_ text: String, nextLine: String, verticalGap: CGFloat, lineHeight: CGFloat, tight: Bool) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return true }
-        if looksLikeControlValueOrBadge(t) { return true }
+        if looksLikeControlValueOrBadge(t) || looksLikeControlValueOrBadge(nextLine) { return true }
 
         // Key: Value / Stat line (e.g. "BGM Volume: 80%", "Attack +15", "Lv. 24")
         if (t.contains(":") || t.contains("：")) && t.count <= 32 {
             return true
         }
         if let last = t.unicodeScalars.last {
-            // Ends with sentence terminator or metric suffix -> likely complete label/setting item
+            // Metric suffix / closing bracket -> likely complete label/setting item
             if CharacterSet.decimalDigits.contains(last) || last == "%" || last == "]" || last == ")" || last == "°" {
                 return true
             }
+            // Sentence terminator inside tight RPG/VN/Manga dialogue should stay together if closely spaced prose,
+            // only splitting short UI items or wide vertical gaps.
             if last == "." || last == "!" || last == "?" || last == "。" || last == "！" || last == "？" {
-                return true
+                let nextTrim = nextLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                let bothShort = t.count <= 22 && nextTrim.count <= 22
+                let wideGap = verticalGap > lineHeight * (tight ? 0.44 : 0.62)
+                if bothShort || wideGap {
+                    return true
+                }
             }
         }
         return false
@@ -787,15 +794,22 @@ enum ScreenTextScanner {
             return count > 0 ? Double(sum) / Double(count) : 0
         }
 
-        let topEdge = avgRowLuma(pxY0)
-        let bottomEdge = avgRowLuma(pxY1)
-        if abs(topEdge - bottomEdge) >= 22.0 {
+        // Check strictly interior gap rows so glyph ascenders/descenders near pxY0/pxY1 don't cause false splits
+        let innerStart = pxY0 + 1
+        let innerEnd = pxY1 - 1
+        guard innerEnd >= innerStart else { return false }
+
+        let topInner = avgRowLuma(innerStart)
+        let bottomInner = avgRowLuma(innerEnd)
+        if abs(topInner - bottomInner) >= 28.0 {
             return true
         }
-        let edgeAvg = (topEdge + bottomEdge) * 0.5
-        for y in (pxY0 + 1) ..< pxY1 {
-            if abs(avgRowLuma(y) - edgeAvg) >= 24.0 {
-                return true
+        if innerEnd - innerStart >= 2 {
+            let baseline = (topInner + bottomInner) * 0.5
+            for y in (innerStart + 1) ..< innerEnd {
+                if abs(avgRowLuma(y) - baseline) >= 26.0 {
+                    return true
+                }
             }
         }
         return false
@@ -889,8 +903,8 @@ enum ScreenTextScanner {
                         continue
                     }
 
-                    // Do not merge independent UI labels, key-value settings rows, or finished sentences
-                    if looksLikeStandaloneUILine(c.lastLineText) {
+                    // Do not merge independent UI labels, key-value settings rows, or short distinct items
+                    if looksLikeStandaloneUILine(c.lastLineText, nextLine: line.text, verticalGap: verticalGap, lineHeight: lineHeight, tight: tight) {
                         continue
                     }
 
@@ -1012,8 +1026,16 @@ enum ScreenTextScanner {
             traverse(view: sub, in: window, blocks: &blocks, webViews: &webViews)
         }
 
-        // Only capture accessibility text / accessibilityElements if no child already produced a text block inside this container
+        // Only capture UIButton title / accessibility text if no child already produced a text block inside this container
         if blocks.count == beforeCount {
+            if let btn = view as? UIButton {
+                let btnTitle = (btn.configuration?.title ?? btn.currentTitle ?? btn.currentAttributedTitle?.string ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if isMeaningfulText(btnTitle) {
+                    blocks.append(DetectedScreenTextBlock(text: btnTitle, rectInWindow: clipped, sourceView: view, sourceKind: .uiKit))
+                    return
+                }
+            }
             let axCount = view.accessibilityElementCount()
             if axCount != NSNotFound && axCount > 0 {
                 let cap = min(axCount, 40)

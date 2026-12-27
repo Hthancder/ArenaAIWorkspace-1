@@ -423,8 +423,13 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
         scheduleBubbleDim()
 
         if RealtimeScreenTranslator.shared.isActive {
-            RealtimeScreenTranslator.shared.stop()
-            bubbleVC?.updateRealtimeAppearance(isActive: false)
+            if RealtimeScreenTranslator.shared.isUIHiddenTemporarily {
+                RealtimeScreenTranslator.shared.setTemporaryUIHidden(false)
+                bubbleVC?.updateRealtimeAppearance(isActive: true)
+            } else {
+                RealtimeScreenTranslator.shared.stop()
+                bubbleVC?.updateRealtimeAppearance(isActive: false)
+            }
             return
         }
 
@@ -713,6 +718,7 @@ private final class OmniTranslateBubbleControl: UIControl {
     private var touchStartInSuperview: CGPoint = .zero
     private var startCenter: CGPoint = .zero
     private var isDragging = false
+    var isActivelyDragging: Bool { isDragging }
     private var didTriggerLongPress = false
     private var holdTimer: Timer?
 
@@ -932,19 +938,20 @@ private final class OmniTranslateBubbleViewController: UIViewController {
     }
 
     func repositionBubbleIfNeeded() {
-        guard view.bounds.width > 0, view.bounds.height > 0 else { return }
+        guard view.bounds.width > 0, view.bounds.height > 0, !bubbleControl.isActivelyDragging else { return }
         if bubbleControl.frame.width < 10 {
             bubbleControl.frame = initialBubbleFrame()
             return
         }
         let safe = view.safeAreaInsets
         let isLeft = UserDefaults.standard.bool(forKey: Self.bubbleIsLeftKey)
+        let savedRatio = UserDefaults.standard.object(forKey: Self.bubbleYRatioKey) as? Double ?? 0.54
         let size = bubbleControl.bounds.width
         let x = isLeft ? max(8, safe.left + 8) : (view.bounds.width - max(8, safe.right + 8) - size)
         let minY = max(56, safe.top + 14)
         let maxY = max(minY + 40, view.bounds.height - safe.bottom - size - 24)
-        let clampedY = max(minY, min(maxY, bubbleControl.frame.origin.y))
-        bubbleControl.frame.origin = CGPoint(x: x, y: clampedY)
+        let y = minY + CGFloat(max(0.0, min(1.0, savedRatio))) * (maxY - minY)
+        bubbleControl.frame.origin = CGPoint(x: x, y: max(minY, min(maxY, y)))
     }
 
     private func initialBubbleFrame() -> CGRect {

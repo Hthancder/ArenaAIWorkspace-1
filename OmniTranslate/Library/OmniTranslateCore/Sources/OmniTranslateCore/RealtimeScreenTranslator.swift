@@ -1202,9 +1202,9 @@ final class RealtimeScreenTranslator: NSObject {
     }
 
     private func runFastMotionWatchdog() {
-        guard isActive, !isPaused, !isSelectingRegion, !autoPausedBySystem, !isUIHiddenTemporarily, !isCycleInFlight,
+        guard isActive, !isPaused, !isSelectingRegion, !autoPausedBySystem, !isUIHiddenTemporarily,
               hudController?.presentedViewController == nil,
-              options.instantClearOnChange, !currentItems.isEmpty,
+              options.instantClearOnChange, (!currentItems.isEmpty || isCycleInFlight),
               UIApplication.shared.applicationState == .active,
               let win = sourceWindow,
               let snapshot = ScreenTextScanner.captureFastSnapshot(of: win, scale: 0.65, avoidMainThreadStall: true),
@@ -1221,6 +1221,11 @@ final class RealtimeScreenTranslator: NSObject {
             let mad = Self.meanAbsoluteDiff(ref, sig)
             if mad >= clearThreshold {
                 clearDisplayedItemsImmediately()
+                if isCycleInFlight {
+                    // Supersede stale in-flight translation immediately so old dialogue never flashes on new scene
+                    activeSessionToken = UUID()
+                    isCycleInFlight = false
+                }
                 lastFrameSignature = nil
                 triggerScanCycle(force: true)
             }
@@ -1351,7 +1356,10 @@ final class RealtimeScreenTranslator: NSObject {
             settings: settings
         ) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self, self.isActive, self.activeSessionToken == token else { return }
+                guard let self, self.isActive else { return }
+                let curLang = self.options.targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+                let sameLanguage = (curLang.isEmpty ? "Vietnamese" : curLang) == effectiveLang
+                let isCurrentCycle = (self.activeSessionToken == token)
 
                 switch result {
                 case let .success(detections):
@@ -1385,16 +1393,20 @@ final class RealtimeScreenTranslator: NSObject {
                             guard Self.shouldKeepBlock(blk, windowBounds: windowBounds, ignorePureNumbers: self.options.ignorePureNumbers, settings: settings) else {
                                 continue
                             }
+                            if sameLanguage {
+                                let key = Self.normalizeCacheKey(det.originalText)
+                                self.storeCache(key: key, value: det.translatedText)
+                            }
                         }
-
-                        let key = Self.normalizeCacheKey(det.originalText)
-                        self.storeCache(key: key, value: det.translatedText)
-                        self.recordHistory(original: det.originalText, translated: det.translatedText)
-                        matchedBlocks.append((blk, det.translatedText))
+                        if isCurrentCycle {
+                            self.recordHistory(original: det.originalText, translated: det.translatedText)
+                            matchedBlocks.append((blk, det.translatedText))
+                        }
                     }
 
+                    guard isCurrentCycle else { return }
                     self.buildDisplayItemsAsync(
-                        from: matchedBlocks.map(\.block),
+                        fromPairs: matchedBlocks,
                         snapshot: snapshot,
                         windowBounds: windowBounds,
                         settings: settings
@@ -1407,6 +1419,7 @@ final class RealtimeScreenTranslator: NSObject {
                     }
 
                 case let .failure(err):
+                    guard isCurrentCycle else { return }
                     self.isCycleInFlight = false
                     self.hudController?.showErrorBanner(err.localizedDescription)
                     self.hudController?.updateState(isPaused: self.isPaused, isTranslating: false, isComparingOriginal: self.isCompareOriginal, options: self.options, glossary: self.gameGlossary)
@@ -1537,7 +1550,7 @@ final class RealtimeScreenTranslator: NSObject {
 
         let uncachedBlocks = uncachedIndices.map { limited[$0] }
         let numberedInput = uncachedBlocks.enumerated().map { idx, blk in
-            "[\(idx + 1)] \(blk.text.replacingOccurrences(of: "\n", with: " "))"
+            "[\(idx + 1)] \(Self.joinOCRBlockLinesForTranslation(blk.text))"
         }.joined(separator: "\n")
 
         let targetLang = options.targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1557,18 +1570,26 @@ final class RealtimeScreenTranslator: NSObject {
             settings: cfg
         ) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self, self.isActive, self.activeSessionToken == token else { return }
+                guard let self, self.isActive else { return }
+                let curLang = self.options.targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+                let sameLanguage = (curLang.isEmpty ? "Vietnamese" : curLang) == effectiveLang
+                let isCurrentCycle = (self.activeSessionToken == token)
 
                 switch result {
                 case let .success(raw):
                     let parsed = Self.parseNumberedTranslations(raw, expectedCount: uncachedBlocks.count)
-                    for (localIdx, blk) in uncachedBlocks.enumerated() {
-                        if let translated = parsed[localIdx], !translated.isEmpty {
-                            let key = Self.normalizeCacheKey(blk.text)
-                            self.storeCache(key: key, value: translated)
-                            self.recordHistory(original: blk.text, translated: translated)
+                    if sameLanguage {
+                        for (localIdx, blk) in uncachedBlocks.enumerated() {
+                            if let translated = parsed[localIdx], !translated.isEmpty {
+                                let key = Self.normalizeCacheKey(blk.text)
+                                self.storeCache(key: key, value: translated)
+                                if isCurrentCycle {
+                                    self.recordHistory(original: blk.text, translated: translated)
+                                }
+                            }
                         }
                     }
+                    guard isCurrentCycle else { return }
                     self.buildDisplayItemsAsync(from: limited, snapshot: snapshot, windowBounds: windowBounds, settings: cfg) { [weak self] finalItems in
                         guard let self, self.isActive, self.activeSessionToken == token else { return }
                         self.isCycleInFlight = false
@@ -1578,6 +1599,7 @@ final class RealtimeScreenTranslator: NSObject {
                     }
 
                 case let .failure(err):
+                    guard isCurrentCycle else { return }
                     self.isCycleInFlight = false
                     self.hudController?.showErrorBanner(err.localizedDescription)
                     self.hudController?.updateState(isPaused: self.isPaused, isTranslating: false, isComparingOriginal: self.isCompareOriginal, options: self.options, glossary: self.gameGlossary)
@@ -1629,12 +1651,29 @@ final class RealtimeScreenTranslator: NSObject {
         settings: OmniTranslateSettings,
         completion: @escaping ([LiveTranslatedItem]) -> Void
     ) {
-        var resolvedPairs: [(block: DetectedScreenTextBlock, key: String, translated: String, cachedStyle: CachedRegionStyle?)] = []
+        var pairs: [(block: DetectedScreenTextBlock, translated: String)] = []
+        pairs.reserveCapacity(blocks.count)
         for blk in blocks {
             let key = Self.normalizeCacheKey(blk.text)
             guard let translated = lookupCache(key), !translated.isEmpty else { continue }
-            let sKey = styleCacheKey(key: key, rect: blk.rectInWindow, settings: settings)
-            resolvedPairs.append((blk, key, translated, styleCache[sKey]))
+            pairs.append((blk, translated))
+        }
+        buildDisplayItemsAsync(fromPairs: pairs, snapshot: snapshot, windowBounds: windowBounds, settings: settings, completion: completion)
+    }
+
+    private func buildDisplayItemsAsync(
+        fromPairs pairs: [(block: DetectedScreenTextBlock, translated: String)],
+        snapshot: UIImage,
+        windowBounds: CGRect,
+        settings: OmniTranslateSettings,
+        completion: @escaping ([LiveTranslatedItem]) -> Void
+    ) {
+        var resolvedPairs: [(block: DetectedScreenTextBlock, key: String, translated: String, cachedStyle: CachedRegionStyle?)] = []
+        resolvedPairs.reserveCapacity(pairs.count)
+        for pair in pairs {
+            let key = Self.normalizeCacheKey(pair.block.text)
+            let sKey = styleCacheKey(key: key, rect: pair.block.rectInWindow, settings: settings)
+            resolvedPairs.append((pair.block, key, pair.translated, styleCache[sKey]))
         }
 
         let safeInsets = sourceWindow?.safeAreaInsets ?? .zero
@@ -2163,6 +2202,29 @@ final class RealtimeScreenTranslator: NSObject {
             if !isCJK { return false }
         }
         return true
+    }
+
+    private static func joinOCRBlockLinesForTranslation(_ raw: String) -> String {
+        let lines = raw
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard lines.count > 1 else { return lines.first ?? "" }
+        @inline(__always)
+        func isCJK(_ s: UnicodeScalar?) -> Bool {
+            guard let v = s?.value else { return false }
+            return (0x4E00 ... 0x9FFF).contains(v)
+                || (0x3040 ... 0x30FF).contains(v)
+                || (0xAC00 ... 0xD7AF).contains(v)
+                || (0x3000 ... 0x303F).contains(v)
+                || (0xFF00 ... 0xFFEF).contains(v)
+        }
+        var out = lines[0]
+        for next in lines.dropFirst() {
+            let joinNoSpace = isCJK(out.unicodeScalars.last) && isCJK(next.unicodeScalars.first)
+            out += (joinNoSpace ? "" : " ") + next
+        }
+        return out
     }
 
     private static func normalizeCacheKey(_ raw: String) -> String {

@@ -594,6 +594,7 @@ public enum OmniTranslateClient {
         settings: OmniTranslateSettings,
         useMinimalPayload: Bool = false,
         mergeSystemIntoUser: Bool = false,
+        retryCount: Int = 0,
         completion: @escaping (Result<String, Error>) -> Void
     ) {
         let activeModel = (modelName ?? (imageJPEGData != nil ? ep.visionModel : ep.model))
@@ -710,6 +711,28 @@ public enum OmniTranslateClient {
             }
             guard (200 ..< 300).contains(status) else {
                 let snippet = String(data: data, encoding: .utf8) ?? "HTTP \(status)"
+                // Brief single retry for transient rate limits / gateway blips (429 / 502 / 503 / 504)
+                if retryCount == 0 && (status == 429 || status == 502 || status == 503 || status == 504) {
+                    let retryAfterHeader = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
+                    let delay = min(2.2, max(0.5, Double(retryAfterHeader ?? "") ?? 0.65))
+                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + delay) {
+                        executeOpenAICompatChat(
+                            ep: ep,
+                            chatURL: chatURL,
+                            modelName: activeModel,
+                            systemPrompt: systemPrompt,
+                            userPrompt: userPrompt,
+                            imageJPEGData: imageJPEGData,
+                            temperature: temperature,
+                            settings: settings,
+                            useMinimalPayload: useMinimalPayload,
+                            mergeSystemIntoUser: mergeSystemIntoUser,
+                            retryCount: 1,
+                            completion: completion
+                        )
+                    }
+                    return
+                }
                 // Automatic recovery from HTTP 400 / 422 syntax or unsupported parameter errors
                 if status == 400 || status == 422 {
                     if !useMinimalPayload {
@@ -724,6 +747,7 @@ public enum OmniTranslateClient {
                             settings: settings,
                             useMinimalPayload: true,
                             mergeSystemIntoUser: false,
+                            retryCount: retryCount,
                             completion: completion
                         )
                         return
@@ -741,6 +765,7 @@ public enum OmniTranslateClient {
                             settings: settings,
                             useMinimalPayload: true,
                             mergeSystemIntoUser: true,
+                            retryCount: retryCount,
                             completion: completion
                         )
                         return
@@ -860,14 +885,16 @@ public enum OmniTranslateClient {
             URLQueryItem(name: "sl", value: "auto"),
             URLQueryItem(name: "tl", value: tl),
             URLQueryItem(name: "dt", value: "t"),
-            URLQueryItem(name: "q", value: joined),
         ]
         guard let url = comps?.url else {
             completion(.failure(makeError("Invalid Google GTX URL")))
             return
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        req.httpBody = formURLEncodedBody([("q", joined)])
 
         apiSession.dataTask(with: req) { data, response, error in
             if let error {
@@ -896,21 +923,21 @@ public enum OmniTranslateClient {
     ) {
         let tl = languageCode(for: targetLang, provider: .google)
         var comps = URLComponents(string: "https://clients5.google.com/translate_a/t")
-        var qItems = [
+        comps?.queryItems = [
             URLQueryItem(name: "client", value: "dict-chrome-ex"),
             URLQueryItem(name: "sl", value: "auto"),
             URLQueryItem(name: "tl", value: tl),
         ]
-        for item in items {
-            qItems.append(URLQueryItem(name: "q", value: item))
-        }
-        comps?.queryItems = qItems
         guard let url = comps?.url else {
             completion(.failure(makeError("Invalid Google Web URL")))
             return
         }
+        let pairs = items.map { ("q", $0) }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.httpBody = formURLEncodedBody(pairs)
 
         apiSession.dataTask(with: req) { data, response, error in
             if let error {
@@ -1255,19 +1282,26 @@ public enum OmniTranslateClient {
             return
         }
 
-        // Free Youdao Web JSON endpoint
-        var comps = URLComponents(string: "https://fanyi.youdao.com/translate")
-        comps?.queryItems = [
-            URLQueryItem(name: "doctype", value: "json"),
-            URLQueryItem(name: "type", value: "AUTO"),
-            URLQueryItem(name: "i", value: joined),
-        ]
-        guard let url = comps?.url else {
+        // Free Youdao Web JSON endpoint (only supports Chinese <-> English/Japanese/Korean)
+        let toCodeNorm = toCode.lowercased()
+        guard toCodeNorm == "en" || toCodeNorm.hasPrefix("zh") else {
+            completion(.failure(makeError("Youdao Free Web only supports Chinese/English without AppKey. Configure AppKey or use Google/Bing.")))
+            return
+        }
+        let webType = (toCodeNorm == "en") ? "ZH_CN2EN" : "AUTO"
+        guard let url = URL(string: "https://fanyi.youdao.com/translate") else {
             completion(.failure(makeError("Invalid Youdao Web URL")))
             return
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.httpBody = formURLEncodedBody([
+            ("doctype", "json"),
+            ("type", webType),
+            ("i", joined),
+        ])
 
         apiSession.dataTask(with: req) { data, response, error in
             if let error { completion(.failure(error)); return }
@@ -1380,7 +1414,7 @@ public enum OmniTranslateClient {
         guard expectedCount > 1 else {
             return [combined.trimmingCharacters(in: .whitespacesAndNewlines)]
         }
-        if let regex = try? NSRegularExpression(pattern: "={2,}\\s*OTSEP\\s*={2,}", options: [.caseInsensitive]) {
+        if let regex = try? NSRegularExpression(pattern: #"={2,}\s*O\s*T\s*S\s*E\s*P\s*={2,}"#, options: [.caseInsensitive]) {
             let normalized = regex.stringByReplacingMatches(
                 in: combined,
                 range: NSRange(location: 0, length: combined.utf16.count),
@@ -1392,12 +1426,18 @@ public enum OmniTranslateClient {
             if parts.count == expectedCount {
                 return parts
             }
+            if parts.count > 1 {
+                return Array(parts.prefix(expectedCount))
+            }
         }
         let lines = combined.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && !$0.uppercased().contains("OTSEP") }
         if lines.count == expectedCount {
             return lines
+        }
+        if lines.count > 1 {
+            return Array(lines.prefix(expectedCount))
         }
         return [combined.trimmingCharacters(in: .whitespacesAndNewlines)]
     }
