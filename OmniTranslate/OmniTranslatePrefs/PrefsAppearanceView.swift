@@ -268,8 +268,16 @@ struct SystemFontPickerSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var allFontNames: [String] = []
 
+    /// Enumerated once (on appear), then filtered per keystroke — avoids re-walking
+    /// every system font family on each SwiftUI body evaluation.
     private var fontNames: [String] {
+        if query.isEmpty { return allFontNames }
+        return allFontNames.filter { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    private static func enumerateSystemFonts() -> [String] {
         var all: [String] = []
         for fam in UIFont.familyNames.sorted() {
             let names = UIFont.fontNames(forFamilyName: fam)
@@ -279,8 +287,7 @@ struct SystemFontPickerSheet: View {
                 all.append(contentsOf: names)
             }
         }
-        if query.isEmpty { return all }
-        return all.filter { $0.localizedCaseInsensitiveContains(query) }
+        return all
     }
 
     var body: some View {
@@ -307,6 +314,9 @@ struct SystemFontPickerSheet: View {
                 }
             }
             .searchable(text: $query, prompt: "Filter system fonts...")
+            .onAppear {
+                if allFontNames.isEmpty { allFontNames = Self.enumerateSystemFonts() }
+            }
             .navigationTitle("System Fonts")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
