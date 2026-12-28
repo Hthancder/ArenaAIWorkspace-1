@@ -1250,7 +1250,7 @@ public final class OfflineTranslationManager: ObservableObject {
 
         let direct = enabled.filter { $0.targetCode == tc }
         let reverse = enabled
-            .filter { $0.sourceCode == tc && !direct.contains(where: { d in d.sourceCode == $0.targetCode }) }
+            .filter { pack in pack.sourceCode == tc && !direct.contains(where: { d in d.sourceCode == pack.targetCode }) }
             .map { buildReversePack(from: $0) }
         return (direct, reverse, enabled)
     }
