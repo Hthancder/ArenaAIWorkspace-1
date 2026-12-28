@@ -58,7 +58,8 @@ enum ScreenTextScanner {
     private static let floatingBubbleTags: Set<Int> = [0x4F544255, 0x574E4255]
     private static let sharedRGBSpace = CGColorSpaceCreateDeviceRGB()
     private static let sharedGraySpace = CGColorSpaceCreateDeviceGray()
-    private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
+    private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false, .priorityRequestLow: true])
+    private static let ocrWorkQueue = DispatchQueue(label: "wiki.qaq.omnitranslate.ocr", qos: .utility)
     private static let supportedAccurateVisionLanguages: Set<String> = {
         let req = VNRecognizeTextRequest()
         req.recognitionLevel = .accurate
@@ -177,11 +178,13 @@ enum ScreenTextScanner {
 
         let winKey = ObjectIdentifier(window)
         let preferred = fastMethodByWindow[winKey] ?? .drawHierarchy
+        let skipContentProbe = (avoidMainThreadStall && fastMethodByWindow[winKey] != nil)
 
         func tryDrawHierarchy() -> UIImage? {
             let img = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
                 window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
             }
+            if skipContentProbe { return img.cgImage != nil ? img : nil }
             return imageHasVisibleContent(img) ? img : nil
         }
 
@@ -191,6 +194,7 @@ enum ScreenTextScanner {
             let snapImg = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
                 snapView.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
             }
+            if skipContentProbe, snapImg.cgImage != nil { return snapImg }
             if imageHasVisibleContent(snapImg) { return snapImg }
             guard !avoidMainThreadStall else { return nil }
             let syncImg = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
@@ -203,6 +207,7 @@ enum ScreenTextScanner {
             let img = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { ctx in
                 window.layer.render(in: ctx.cgContext)
             }
+            if skipContentProbe, img.cgImage != nil { return img }
             return imageHasVisibleContent(img) ? img : nil
         }
 
@@ -351,6 +356,7 @@ enum ScreenTextScanner {
         let rawSelected = ocrEngine ?? effectiveSettings.ocrEngine
         let selectedEngine: OmniTranslateOCREngine = rawSelected.isSupportedOnCurrentIOS ? rawSelected : .appleAccurate
         let useAutoDetect = effectiveSettings.ocrAutoDetectLanguage && OmniTranslateSystemCapabilities.isIOS16OrLater
+        let minVisionHeight = Float(max(0.008, min(0.06, effectiveSettings.minTextHeightPercent / 100.0)))
 
         let validRegions = regionsInWindow
             .map { $0.standardized.intersection(windowBounds) }
@@ -412,7 +418,8 @@ enum ScreenTextScanner {
                             sliceWindowRect: slice.targetWindowRect,
                             preferredLanguages: preferredLanguages,
                             fast: false,
-                            autoDetectLanguage: useAutoDetect
+                            autoDetectLanguage: useAutoDetect,
+                            minTextHeight: minVisionHeight
                         )
                     }
                     let lumaMap = SliceLumaMap(cgImage: slice.cropCGImage)
@@ -446,7 +453,7 @@ enum ScreenTextScanner {
                         validRegions.contains { $0.intersects(blk.rectInWindow) }
                     }
                 }
-                DispatchQueue.global(qos: .userInitiated).async {
+                ocrWorkQueue.async {
                     var ocrGrouped: [DetectedScreenTextBlock] = []
                     for slice in targetSlices {
                         let raw = runRawAppleVisionOCR(
@@ -454,7 +461,8 @@ enum ScreenTextScanner {
                             sliceWindowRect: slice.targetWindowRect,
                             preferredLanguages: preferredLanguages,
                             fast: false,
-                            autoDetectLanguage: useAutoDetect
+                            autoDetectLanguage: useAutoDetect,
+                            minTextHeight: minVisionHeight
                         )
                         let lumaMap = SliceLumaMap(cgImage: slice.cropCGImage)
                         ocrGrouped.append(contentsOf: mergeAdjacentOCRBlocks(
@@ -482,7 +490,7 @@ enum ScreenTextScanner {
         }
 
         // On-Device Apple Vision Engines (Accurate, Fast, Game/Manga CoreImage Enhancer)
-        DispatchQueue.global(qos: .userInitiated).async {
+        ocrWorkQueue.async {
             var allGrouped: [DetectedScreenTextBlock] = []
             for slice in targetSlices {
                 let lumaMap = SliceLumaMap(cgImage: slice.cropCGImage)
@@ -493,7 +501,8 @@ enum ScreenTextScanner {
                         sliceWindowRect: slice.targetWindowRect,
                         preferredLanguages: preferredLanguages,
                         fast: true,
-                        autoDetectLanguage: false
+                        autoDetectLanguage: false,
+                        minTextHeight: minVisionHeight
                     )
                     allGrouped.append(contentsOf: mergeAdjacentOCRBlocks(
                         raw,
@@ -508,7 +517,8 @@ enum ScreenTextScanner {
                         sliceWindowRect: slice.targetWindowRect,
                         preferredLanguages: preferredLanguages,
                         fast: false,
-                        autoDetectLanguage: true
+                        autoDetectLanguage: true,
+                        minTextHeight: minVisionHeight
                     )
                     allGrouped.append(contentsOf: mergeAdjacentOCRBlocks(
                         raw,
@@ -518,27 +528,28 @@ enum ScreenTextScanner {
                     ))
 
                 case .appleGameEnhanced:
-                    // Pass 1: Enhanced contrast + Lanczos upscale + unsharp mask
+                    // Pass 1: Enhanced contrast + moderate upscale + unsharp mask
                     let enhancedCG = enhanceGameImageForOCR(slice.cropCGImage, invert: false) ?? slice.cropCGImage
                     var raw = runRawAppleVisionOCR(
                         cgImage: enhancedCG,
                         sliceWindowRect: slice.targetWindowRect,
                         preferredLanguages: preferredLanguages,
                         fast: false,
-                        autoDetectLanguage: useAutoDetect
+                        autoDetectLanguage: useAutoDetect,
+                        minTextHeight: minVisionHeight
                     )
-                    // Pass 2: Inverted contrast pass when dark game backgrounds hide white/neon outlined glyphs
-                    if raw.count < 3 || isMostlyDarkSlice(lumaMap) {
+                    // Pass 2: Only run inverted contrast pass if Pass 1 found nothing on a dark scene
+                    if raw.isEmpty && isMostlyDarkSlice(lumaMap) {
                         if let invertedCG = enhanceGameImageForOCR(slice.cropCGImage, invert: true) {
                             let invRaw = runRawAppleVisionOCR(
                                 cgImage: invertedCG,
                                 sliceWindowRect: slice.targetWindowRect,
                                 preferredLanguages: preferredLanguages,
                                 fast: false,
-                                autoDetectLanguage: useAutoDetect
+                                autoDetectLanguage: useAutoDetect,
+                                minTextHeight: minVisionHeight
                             )
-                            let mergedPasses = mergeDistinctOCRPasses(primary: raw, secondary: invRaw)
-                            raw = mergedPasses
+                            raw = invRaw
                         }
                     }
                     allGrouped.append(contentsOf: mergeAdjacentOCRBlocks(
@@ -554,7 +565,8 @@ enum ScreenTextScanner {
                         sliceWindowRect: slice.targetWindowRect,
                         preferredLanguages: preferredLanguages,
                         fast: false,
-                        autoDetectLanguage: useAutoDetect
+                        autoDetectLanguage: useAutoDetect,
+                        minTextHeight: minVisionHeight
                     )
                     allGrouped.append(contentsOf: mergeAdjacentOCRBlocks(
                         raw,
@@ -577,11 +589,13 @@ enum ScreenTextScanner {
         sliceWindowRect: CGRect,
         preferredLanguages: [String],
         fast: Bool,
-        autoDetectLanguage: Bool = false
+        autoDetectLanguage: Bool = false,
+        minTextHeight: Float = 0.01
     ) -> [DetectedScreenTextBlock] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = fast ? .fast : .accurate
         request.usesLanguageCorrection = !fast
+        request.minimumTextHeight = minTextHeight
 
         if #available(iOS 16.0, *) {
             request.revision = VNRecognizeTextRequestRevision3
@@ -630,10 +644,10 @@ enum ScreenTextScanner {
     private static func enhanceGameImageForOCR(_ cgImage: CGImage, invert: Bool) -> CGImage? {
         var ci = CIImage(cgImage: cgImage)
         let maxDim = max(cgImage.width, cgImage.height)
-        if maxDim < 1200 {
+        if maxDim < 1000 {
             let scaleFilter = CIFilter(name: "CILanczosScaleTransform")
             scaleFilter?.setValue(ci, forKey: kCIInputImageKey)
-            scaleFilter?.setValue(1.75, forKey: kCIInputScaleKey)
+            scaleFilter?.setValue(1.35, forKey: kCIInputScaleKey)
             scaleFilter?.setValue(1.0, forKey: kCIInputAspectRatioKey)
             if let out = scaleFilter?.outputImage { ci = out }
         }

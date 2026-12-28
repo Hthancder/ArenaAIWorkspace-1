@@ -72,11 +72,23 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
             name: UIApplication.didBecomeActiveNotification,
             object: nil
         )
+        nc.addObserver(
+            self,
+            selector: #selector(handleAppWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleAppWillEnterForeground() {
+        guard isPrimaryOwner, isNormalAppProcess else { return }
+        OmniTranslateConfig.shared.reload()
+        handleSettingsUpdate()
     }
 
     @objc private func handleAppDidBecomeActive() {
         guard isPrimaryOwner, isNormalAppProcess else { return }
-        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.35)
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.25)
         handleSettingsUpdate()
     }
 
@@ -111,6 +123,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
             attachedWindows.add(window)
             syncGestures(on: window)
         }
+        OmniTranslateConfig.shared.reloadIfNeeded(maxAge: 0.25)
         if sourceWindow == nil || window.isKeyWindow {
             sourceWindow = window
         }
@@ -144,10 +157,11 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
                 InPlaceTextReplacementManager.shared.clearAll()
                 return
             }
+            if !settings.floatingBubbleEnabled {
+                self.removeBubble()
+            }
             if let keyWin = self.resolveActiveSourceWindow() {
                 self.syncFloatingBubble(in: keyWin)
-            } else if !settings.floatingBubbleEnabled {
-                self.removeBubble()
             }
         }
     }
@@ -230,6 +244,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
             g.allowableMovement = 12
             g.cancelsTouchesInView = false
             g.delaysTouchesBegan = false
+            g.delaysTouchesEnded = false
             g.name = "OTTwoFingerHold"
             g.delegate = self
             window.addGestureRecognizer(g)
@@ -243,6 +258,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
             g.numberOfTapsRequired = 2
             g.cancelsTouchesInView = false
             g.delaysTouchesBegan = false
+            g.delaysTouchesEnded = false
             g.name = "OTThreeFingerTap"
             g.delegate = self
             window.addGestureRecognizer(g)
@@ -255,6 +271,7 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
             g.numberOfTapsRequired = 2
             g.cancelsTouchesInView = false
             g.delaysTouchesBegan = false
+            g.delaysTouchesEnded = false
             g.name = "OTStatusBarTap"
             g.delegate = self
             window.addGestureRecognizer(g)
@@ -513,6 +530,10 @@ final class OmniTranslateCoordinator: NSObject, UIGestureRecognizerDelegate {
         sheet.addAction(UIAlertAction(title: "Settings & AI Providers...", style: .default) { _ in
             RealtimeScreenTranslator.shared.openSettings(in: window)
         })
+        let packCount = OfflineTranslationManager.shared.downloadedPacks.count
+        sheet.addAction(UIAlertAction(title: "Offline Language Packs (\(packCount))...", style: .default) { _ in
+            RealtimeScreenTranslator.shared.openOfflinePacks(in: window)
+        })
         sheet.addAction(UIAlertAction(title: "Screen Tools (Regions / OCR Filter)...", style: .default) { [weak self] _ in
             self?.presentScreenToolsMenu(in: window, presenter: presenter)
         })
@@ -696,10 +717,10 @@ private final class OmniTranslateBubbleWindow: UIWindow {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard let hit = super.hitTest(point, with: event) else { return nil }
         if let vc = rootViewController as? OmniTranslateBubbleViewController {
-            if vc.presentedViewController != nil {
+            if let presented = vc.presentedViewController, !presented.isBeingDismissed {
                 return hit
             }
-            if hit === self || hit === vc.view {
+            if hit === self || hit === vc.view || hit.isHidden || hit.alpha < 0.02 {
                 return nil
             }
         }
@@ -779,13 +800,18 @@ private final class OmniTranslateBubbleControl: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         bgLayer.frame = bounds
-        bgLayer.cornerRadius = bounds.height * 0.5
-        layer.cornerRadius = bounds.height * 0.5
+        let r = bounds.height * 0.5
+        bgLayer.cornerRadius = r
+        layer.cornerRadius = r
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: r).cgPath
+        CATransaction.commit()
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -8, dy: -8).contains(point)
+        bounds.insetBy(dx: -2, dy: -2).contains(point)
     }
 
     func setRealtimeActive(_ active: Bool, isHiddenTemporarily: Bool = false) {

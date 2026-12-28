@@ -147,8 +147,10 @@ final class ScreenTextOverlayViewController: UIViewController {
     private func cleanupOverlayIfNeeded() {
         if let win = ownedOverlayWindow {
             win.isHidden = true
+            win.rootViewController = nil
             ownedOverlayWindow = nil
         }
+        sourceWindow.makeKey()
         let cb = onOverlayDismissed
         onOverlayDismissed = nil
         cb?()

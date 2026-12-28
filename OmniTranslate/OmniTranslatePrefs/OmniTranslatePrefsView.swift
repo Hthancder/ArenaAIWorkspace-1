@@ -2,8 +2,12 @@ import SwiftUI
 
 struct OmniTranslatePrefsView: View {
     @ObservedObject private var config = OmniTranslateConfig.shared
+    @ObservedObject private var offline = OfflineTranslationManager.shared
     @State private var showResetConfirm = false
+    @State private var showRespringConfirm = false
+    @State private var isRespringing = false
     @State private var statusBanner: String?
+    @State private var respringError: String?
 
     var body: some View {
         let s = config.settings
@@ -57,6 +61,20 @@ struct OmniTranslatePrefsView: View {
                             }
                             statusChip(icon: "globe", text: "→ \(s.defaultTargetLanguage)", color: .teal)
                             statusChip(icon: "viewfinder", text: effectiveOCR.shortName, color: .orange)
+                            statusChip(
+                                icon: "speedometer",
+                                text: "\((s.defaultLayoutModeRaw == "subtitle" || s.defaultLayoutModeRaw == "subtitle_dock") ? "Sub" : "Tight") · \(String(format: "%.2gs", s.defaultScanIntervalSeconds))",
+                                color: .purple
+                            )
+                            statusChip(
+                                icon: offline.isNetworkAvailable ? "internaldrive.fill" : "wifi.slash",
+                                text: offline.downloadedPacks.isEmpty
+                                    ? (offline.isNetworkAvailable ? "Online" : "Offline")
+                                    : "\(offline.downloadedPacks.count) Offline",
+                                color: offline.downloadedPacks.isEmpty
+                                    ? (offline.isNetworkAvailable ? .green : .orange)
+                                    : .mint
+                            )
                         }
                     }
                 }
@@ -157,6 +175,17 @@ struct OmniTranslatePrefsView: View {
                 }
 
                 NavigationLink {
+                    PrefsOfflinePacksView()
+                } label: {
+                    moduleRow(
+                        icon: "arrow.down.circle.fill",
+                        color: .mint,
+                        title: "Offline Language Packs",
+                        subtitle: offlineSummary()
+                    )
+                }
+
+                NavigationLink {
                     PrefsOCRSettingsView()
                 } label: {
                     moduleRow(
@@ -219,7 +248,32 @@ struct OmniTranslatePrefsView: View {
                 }
             }
 
-            Section(header: Text("System & Reset")) {
+            Section(
+                header: Text("System, Sync & Respring"),
+                footer: Text("Most settings (AI engines, OCR, Appearance, Floating Bubble, Triggers) apply live when switching back to apps. Use Respring after changing Disabled Apps or if an active app retains a stale overlay.")
+            ) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bolt.horizontal.circle.fill")
+                            .foregroundColor(.green)
+                        Text("Live Sync:")
+                            .font(.caption.weight(.semibold))
+                        Text("Engines, Language, OCR, Appearance, Bubble & Gestures")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .foregroundColor(.orange)
+                        Text("App Restart / Respring:")
+                            .font(.caption.weight(.semibold))
+                        Text("Disabled Apps on open apps, or stuck overlays")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .padding(.vertical, 2)
+
                 DisclosureGroup {
                     HStack {
                         Text("System")
@@ -250,9 +304,34 @@ struct OmniTranslatePrefsView: View {
 
                 Button {
                     config.bumpCacheClearEpoch()
+                    offline.clearMemoryCache()
                     statusBanner = "Cleared all cached translations across active apps."
                 } label: {
                     Label("Clear All Cached Translations", systemImage: "trash")
+                }
+
+                Button {
+                    showRespringConfirm = true
+                } label: {
+                    HStack {
+                        Label(isRespringing ? "Respringing..." : "Respring Device", systemImage: "arrow.triangle.2.circlepath")
+                            .foregroundColor(.orange)
+                        Spacer()
+                        if isRespringing {
+                            ProgressView()
+                        } else {
+                            Text("Reload SpringBoard")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                .disabled(isRespringing)
+
+                if let respringError {
+                    Text(respringError)
+                        .font(.caption)
+                        .foregroundColor(.red)
                 }
 
                 Button(role: .destructive) {
@@ -273,24 +352,65 @@ struct OmniTranslatePrefsView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    showRespringConfirm = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                        Text("Respring")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                }
+                .disabled(isRespringing)
+            }
+        }
         .onAppear {
             config.reload()
+            offline.reloadAll()
+            offline.resumeWaitingDownloadsIfOnline()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             config.reload()
+            offline.reloadAll()
+            offline.resumeWaitingDownloadsIfOnline()
+        }
+        .confirmationDialog("Respring Device?", isPresented: $showRespringConfirm, titleVisibility: .visible) {
+            Button("Respring Now", role: .destructive) {
+                triggerRespring()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Restarts SpringBoard so all running apps and preferences reload cleanly.")
         }
         .confirmationDialog("Reset OmniTranslate Settings?", isPresented: $showResetConfirm, titleVisibility: .visible) {
             Button("Reset Options (Keep AI Profiles)") {
                 config.resetAllToDefaults(keepProfiles: true)
-                statusBanner = "Reset options to defaults while keeping your AI provider profiles."
+                statusBanner = "Reset options to defaults. Reopen active apps or Respring if overlays stay open."
             }
             Button("Factory Reset Everything", role: .destructive) {
                 config.resetAllToDefaults(keepProfiles: false)
-                statusBanner = "All settings and provider profiles restored to factory defaults."
+                statusBanner = "All settings restored to defaults. Respring recommended if active apps remain open."
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Choose whether to keep your saved API provider profiles or reset everything to factory defaults.")
+        }
+    }
+
+    private func triggerRespring() {
+        isRespringing = true
+        respringError = nil
+        config.flushGlobalSync()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let err = Bundle.ot_performRespring()
+            DispatchQueue.main.async {
+                isRespringing = false
+                if let err, !err.isEmpty {
+                    respringError = err
+                }
+            }
         }
     }
 
@@ -391,6 +511,15 @@ struct OmniTranslatePrefsView: View {
         return "\(engine) · Fallback: \(s.fallbackEngine.displayName)"
     }
 
+    private func offlineSummary() -> String {
+        let packCount = offline.downloadedPacks.count
+        let memCount = offline.cachedMemoryCount
+        if packCount == 0 && memCount == 0 {
+            return "Download English/Vietnamese & game packs"
+        }
+        return "\(packCount) pack(s) · \(memCount) cached phrases"
+    }
+
     private func aiSummary(_ s: OmniTranslateSettings) -> String {
         let temp = String(format: "%.2f", s.temperature)
         let think = s.thinkingEnabled ? "Think:\(s.thinkingEffort.displayName)" : "NoThink"
@@ -472,20 +601,25 @@ struct PrefsOCRSettingsView: View {
                 }
 
                 if effectiveOCR == .googleCloudVision {
-                    SecureField("Google Cloud Vision API Key", text: $googleVisKey)
+                    SecureField("Google Cloud Vision API Key (AIza...)", text: $googleVisKey)
                         .autocapitalization(.none).disableAutocorrection(true)
                         .onSubmit { saveTextFields() }
+                        .onChange(of: googleVisKey) { _ in saveTextFields() }
                 } else if effectiveOCR == .azureVision {
-                    TextField("Azure Endpoint (https://xxx.cognitiveservices.azure.com)", text: $azureEndpoint)
+                    TextField("Azure Endpoint (e.g. https://xxx.cognitiveservices.azure.com)", text: $azureEndpoint)
                         .autocapitalization(.none).disableAutocorrection(true)
+                        .keyboardType(.URL)
                         .onSubmit { saveTextFields() }
+                        .onChange(of: azureEndpoint) { _ in saveTextFields() }
                     SecureField("Azure Vision Subscription Key", text: $azureKey)
                         .autocapitalization(.none).disableAutocorrection(true)
                         .onSubmit { saveTextFields() }
+                        .onChange(of: azureKey) { _ in saveTextFields() }
                 } else if effectiveOCR == .ocrSpace {
-                    TextField("OCR.space API Key (default: helloworld)", text: $ocrSpaceKey)
+                    TextField("API Key (leave blank for default: helloworld)", text: $ocrSpaceKey)
                         .autocapitalization(.none).disableAutocorrection(true)
                         .onSubmit { saveTextFields() }
+                        .onChange(of: ocrSpaceKey) { _ in saveTextFields() }
                     Picker("OCR.space Engine", selection: binding(\.ocrSpaceEngine)) {
                         Text("Engine 2 (Best for Games / Scene Text)").tag(2)
                         Text("Engine 1 (Fast Standard)").tag(1)
@@ -496,16 +630,20 @@ struct PrefsOCRSettingsView: View {
                     TextField("Baidu OCR API Key", text: $baiduKey)
                         .autocapitalization(.none).disableAutocorrection(true)
                         .onSubmit { saveTextFields() }
+                        .onChange(of: baiduKey) { _ in saveTextFields() }
                     SecureField("Baidu OCR Secret Key", text: $baiduSecret)
                         .autocapitalization(.none).disableAutocorrection(true)
                         .onSubmit { saveTextFields() }
+                        .onChange(of: baiduSecret) { _ in saveTextFields() }
                 } else if effectiveOCR == .youdaoOCR {
-                    TextField("Youdao OCR AppKey (blank uses Translate AppKey)", text: $youdaoKey)
+                    TextField("Youdao OCR AppKey (optional if Translate AppKey set)", text: $youdaoKey)
                         .autocapitalization(.none).disableAutocorrection(true)
                         .onSubmit { saveTextFields() }
+                        .onChange(of: youdaoKey) { _ in saveTextFields() }
                     SecureField("Youdao OCR AppSecret", text: $youdaoSecret)
                         .autocapitalization(.none).disableAutocorrection(true)
                         .onSubmit { saveTextFields() }
+                        .onChange(of: youdaoSecret) { _ in saveTextFields() }
                 }
 
                 Button {
@@ -539,11 +677,12 @@ struct PrefsOCRSettingsView: View {
                     Text("OCR Preferred Languages (BCP-47)")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    TextField("ja-JP, zh-Hans, ko-KR, en-US", text: $ocrLangsText)
+                    TextField("e.g. ja-JP, zh-Hans, ko-KR, en-US", text: $ocrLangsText)
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { saveTextFields() }
+                        .onChange(of: ocrLangsText) { _ in saveTextFields() }
                 }
 
                 Toggle("Ignore Pure Numbers / FPS / HP", isOn: binding(\.ignorePureNumbers))
@@ -552,16 +691,14 @@ struct PrefsOCRSettingsView: View {
                     Text("Ignore Phrases (comma-separated)")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    TextField("FPS, Ping, Loading..., Skip", text: $ignorePhrasesText)
+                    TextField("e.g. FPS, Ping, ms, Loading...", text: $ignorePhrasesText)
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
                         .textFieldStyle(.roundedBorder)
-            .onSubmit { saveTextFields() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            saveTextFields()
-        }
-    }
+                        .onSubmit { saveTextFields() }
+                        .onChange(of: ignorePhrasesText) { _ in saveTextFields() }
+                }
+            }
 
             Section(
                 header: Text("OCR Size & Clarity Thresholds (%)"),
@@ -621,6 +758,9 @@ struct PrefsOCRSettingsView: View {
             youdaoKey = config.settings.youdaoOCRAppKey
             youdaoSecret = config.settings.youdaoOCRAppSecret
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            saveTextFields()
+        }
         .onDisappear { saveTextFields() }
     }
 
@@ -654,20 +794,43 @@ struct PrefsOCRSettingsView: View {
     }
 
     private func saveTextFields() {
-        let langs = ocrLangsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let langsRaw = ocrLangsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let finalLangs = langsRaw.isEmpty ? ["ja-JP", "zh-Hans", "ko-KR", "en-US"] : langsRaw
         let ignores = ignorePhrasesText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let gKey = googleVisKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let azEnd = azureEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let azKey = azureKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let spaceK = ocrSpaceKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalSpaceK = spaceK.isEmpty ? "helloworld" : spaceK
+        let bKey = baiduKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bSec = baiduSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        let yKey = youdaoKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ySec = youdaoSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let cur = config.settings
+        guard cur.ocrPreferredLanguages != finalLangs
+            || cur.ignorePhrases != ignores
+            || cur.googleVisionAPIKey != gKey
+            || cur.azureVisionEndpoint != azEnd
+            || cur.azureVisionAPIKey != azKey
+            || cur.ocrSpaceAPIKey != finalSpaceK
+            || cur.baiduOCRAPIKey != bKey
+            || cur.baiduOCRSecretKey != bSec
+            || cur.youdaoOCRAppKey != yKey
+            || cur.youdaoOCRAppSecret != ySec
+        else { return }
+
         config.update { s in
-            s.ocrPreferredLanguages = langs.isEmpty ? ["ja-JP", "zh-Hans", "ko-KR", "en-US"] : langs
+            s.ocrPreferredLanguages = finalLangs
             s.ignorePhrases = ignores
-            s.googleVisionAPIKey = googleVisKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            s.azureVisionEndpoint = azureEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-            s.azureVisionAPIKey = azureKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            let spaceK = ocrSpaceKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            s.ocrSpaceAPIKey = spaceK.isEmpty ? "helloworld" : spaceK
-            s.baiduOCRAPIKey = baiduKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            s.baiduOCRSecretKey = baiduSecret.trimmingCharacters(in: .whitespacesAndNewlines)
-            s.youdaoOCRAppKey = youdaoKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            s.youdaoOCRAppSecret = youdaoSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+            s.googleVisionAPIKey = gKey
+            s.azureVisionEndpoint = azEnd
+            s.azureVisionAPIKey = azKey
+            s.ocrSpaceAPIKey = finalSpaceK
+            s.baiduOCRAPIKey = bKey
+            s.baiduOCRSecretKey = bSec
+            s.youdaoOCRAppKey = yKey
+            s.youdaoOCRAppSecret = ySec
         }
     }
 
@@ -787,14 +950,15 @@ struct PrefsRealtimePerfView: View {
 
 struct PrefsTriggersView: View {
     @ObservedObject private var config = OmniTranslateConfig.shared
-    @State private var disabledBundlesText: String = ""
+    @State private var newBundleIDInput: String = ""
     @State private var showAppPicker = false
+    @State private var exclusionNotice: String?
 
     var body: some View {
         Form {
             Section(
                 header: Text("Activation Triggers"),
-                footer: Text("Tap the floating bubble to run the selected action (default: toggle Auto/Realtime Translate), or press & hold the bubble for the quick menu. Screen gestures are off by default to avoid accidental triggers during gameplay.")
+                footer: Text("Changes apply live when switching back to apps. Tap the floating bubble to run the selected action (default: toggle Auto/Realtime Translate), or press & hold for the quick menu. Screen gestures are off by default to avoid accidental triggers.")
             ) {
                 Picker("Tap Floating Bubble", selection: binding(\.tapBubbleAction)) {
                     ForEach(OmniTranslateBubbleTapAction.allCases, id: \.self) { act in
@@ -815,7 +979,7 @@ struct PrefsTriggersView: View {
 
             Section(
                 header: Text("Disabled Apps (Never Inject Bubble/Gestures)"),
-                footer: Text("Pick apps from your device or enter bundle IDs separated by commas.")
+                footer: Text("Changes take effect on next app launch. If a disabled/re-enabled app is already running, reopen it or Respring.")
             ) {
                 Button {
                     showAppPicker = true
@@ -839,20 +1003,30 @@ struct PrefsTriggersView: View {
                     }
                 }
 
-                TextField("Or type bundle IDs: com.apple.mobilesafari, ...", text: $disabledBundlesText)
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { saveDisabledBundles() }
+                HStack(spacing: 8) {
+                    TextField("e.g. com.apple.mobilesafari, com.miHoYo.GenshinImpact", text: $newBundleIDInput)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { addBundleIDsFromInput() }
+
+                    Button("Add") {
+                        addBundleIDsFromInput()
+                    }
+                    .disabled(newBundleIDInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                if let exclusionNotice {
+                    Text(exclusionNotice)
+                        .font(.caption)
+                        .foregroundColor(.orange)
+                }
             }
         }
         .navigationTitle("Triggers & Exclusions")
-        .onAppear {
-            disabledBundlesText = config.settings.disabledBundleIDs.joined(separator: ", ")
-        }
-        .onDisappear { saveDisabledBundles() }
+        .onDisappear { addBundleIDsFromInput() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            saveDisabledBundles()
+            addBundleIDsFromInput()
         }
         .sheet(isPresented: $showAppPicker) {
             AddAppOverrideSheet { bundleID, _ in
@@ -869,24 +1043,31 @@ struct PrefsTriggersView: View {
                 s.disabledBundleIDs.append(bid)
             }
         }
-        disabledBundlesText = config.settings.disabledBundleIDs.joined(separator: ", ")
+        exclusionNotice = "Added \(bid). Reopen the app or Respring if it is already running."
     }
 
     private func removeDisabledApp(_ bundleID: String) {
         config.update { s in
             s.disabledBundleIDs.removeAll { $0.caseInsensitiveCompare(bundleID) == .orderedSame }
         }
-        disabledBundlesText = config.settings.disabledBundleIDs.joined(separator: ", ")
+        exclusionNotice = "Removed \(bundleID). Reopen the app or Respring if it is already running."
     }
 
-    private func saveDisabledBundles() {
-        let items = disabledBundlesText
+    private func addBundleIDsFromInput() {
+        let items = newBundleIDInput
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+        guard !items.isEmpty else { return }
         config.update { s in
-            s.disabledBundleIDs = items
+            for bid in items {
+                if !s.disabledBundleIDs.contains(where: { $0.caseInsensitiveCompare(bid) == .orderedSame }) {
+                    s.disabledBundleIDs.append(bid)
+                }
+            }
         }
+        newBundleIDInput = ""
+        exclusionNotice = "Updated Disabled Apps. Reopen target apps or Respring if already running."
     }
 
     private func binding<T>(_ keyPath: WritableKeyPath<OmniTranslateSettings, T>) -> Binding<T> {

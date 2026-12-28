@@ -29,13 +29,24 @@ struct PrefsAIAndPromptView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Custom Prompt Template")
                             .font(.caption).foregroundColor(.secondary)
-                        TextEditor(text: $customTemplate)
-                            .font(.system(.caption, design: .monospaced))
-                            .frame(minHeight: 96)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
-                            )
+                        ZStack(alignment: .topLeading) {
+                            TextEditor(text: $customTemplate)
+                                .font(.system(.caption, design: .monospaced))
+                                .frame(minHeight: 96)
+                                .onChange(of: customTemplate) { _ in persistTexts() }
+                            if customTemplate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text("Enter custom prompt template.\nSupports {targetLanguage} and {glossary}.")
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundColor(.secondary.opacity(0.65))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 8)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
+                        )
                     }
                 }
 
@@ -44,6 +55,7 @@ struct PrefsAIAndPromptView: View {
                         .font(.caption).foregroundColor(.secondary)
                     TextField("e.g. Keep RPG skill & item names in English", text: $extraHint)
                         .textFieldStyle(.roundedBorder)
+                        .onChange(of: extraHint) { _ in persistTexts() }
                         .onSubmit { persistTexts() }
                 }
 
@@ -173,10 +185,18 @@ struct PrefsAIAndPromptView: View {
     }
 
     private func persistTexts() {
+        let tpl = customTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hint = extraHint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedSeed = Int(seedText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let cur = config.settings
+        guard cur.customPromptTemplate != tpl
+            || cur.customSystemPrompt != hint
+            || (parsedSeed != nil && cur.seedValue != parsedSeed)
+        else { return }
         config.update { s in
-            s.customPromptTemplate = customTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
-            s.customSystemPrompt = extraHint.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let parsedSeed = Int(seedText.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            s.customPromptTemplate = tpl
+            s.customSystemPrompt = hint
+            if let parsedSeed {
                 s.seedValue = parsedSeed
             }
         }

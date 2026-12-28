@@ -210,6 +210,7 @@ struct PerAppOverrideEditorView: View {
     @State private var showModelPicker = false
     @State private var showVisionPicker = false
     @State private var showFallbackAddPicker = false
+    @State private var ignorePhrasesText = ""
     @State private var expandAIModels = false
     @State private var expandOCR = false
     @State private var expandAppearance = false
@@ -411,10 +412,20 @@ struct PerAppOverrideEditorView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Custom Prompt Template ({targetLanguage}, {glossary})")
                                 .font(.caption).foregroundColor(.secondary)
-                            TextEditor(text: optionalStringBinding(\.customPromptTemplate))
-                                .font(.system(.caption, design: .monospaced))
-                                .frame(minHeight: 88)
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25), lineWidth: 1))
+                            ZStack(alignment: .topLeading) {
+                                TextEditor(text: optionalStringBinding(\.customPromptTemplate))
+                                    .font(.system(.caption, design: .monospaced))
+                                    .frame(minHeight: 88)
+                                if (ov.customPromptTemplate ?? "").isEmpty {
+                                    Text("Leave blank to inherit global template.\nSupports {targetLanguage} and {glossary}.")
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundColor(.secondary.opacity(0.65))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 8)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25), lineWidth: 1))
                         }
                     }
 
@@ -543,19 +554,12 @@ struct PerAppOverrideEditorView: View {
                         Text("Ignored Phrases for This App (comma-separated)")
                             .font(.caption)
                             .foregroundColor(.secondary)
-                        TextField(
-                            "e.g. MENU, BOSS, LV.99",
-                            text: Binding(
-                                get: { (current.ignorePhrases ?? []).joined(separator: ", ") },
-                                set: { raw in
-                                    let items = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                                    updateOverride { $0.ignorePhrases = items.isEmpty ? nil : items }
-                                }
-                            )
-                        )
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                        .textFieldStyle(.roundedBorder)
+                        TextField("e.g. MENU, BOSS, LV.99", text: $ignorePhrasesText)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                            .textFieldStyle(.roundedBorder)
+                            .onChange(of: ignorePhrasesText) { _ in saveIgnorePhrasesText() }
+                            .onSubmit { saveIgnorePhrasesText() }
                     }
 
                     if ov.minTextHeightPercent != nil || ov.maxTextHeightPercent != nil || ov.minOCRConfidence != nil {
@@ -744,10 +748,17 @@ struct PerAppOverrideEditorView: View {
         }
         .navigationTitle(ov.appName.isEmpty ? bundleID : ov.appName)
         .onAppear {
+            ignorePhrasesText = (current.ignorePhrases ?? []).joined(separator: ", ")
             if aiModelsCount(ov) > 0 { expandAIModels = true }
             if ocrOverrideCount(ov) > 0 { expandOCR = true }
             if appearanceOverrideCount(ov) > 0 { expandAppearance = true }
             if behaviorOverrideCount(ov) > 0 { expandBehavior = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            saveIgnorePhrasesText()
+        }
+        .onDisappear {
+            saveIgnorePhrasesText()
         }
         .sheet(isPresented: $showModelPicker) {
             ModelPickerSheet(
@@ -825,6 +836,17 @@ struct PerAppOverrideEditorView: View {
                     .background(color)
                     .cornerRadius(6)
             }
+        }
+    }
+
+    private func saveIgnorePhrasesText() {
+        let items = ignorePhrasesText
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let target: [String]? = items.isEmpty ? nil : items
+        if current.ignorePhrases != target {
+            updateOverride { $0.ignorePhrases = target }
         }
     }
 

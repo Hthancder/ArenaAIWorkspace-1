@@ -6,6 +6,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (NSBundle *)ot_supportBundle;
 + (NSString *)ot_packageVersion;
++ (NSString *)ot_jbrootSharedJSONPath;
++ (nullable NSString *)ot_performRespring;
 
 @end
 

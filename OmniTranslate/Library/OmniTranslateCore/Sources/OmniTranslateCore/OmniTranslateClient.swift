@@ -89,7 +89,7 @@ public enum OmniTranslateClient {
         let timeout = TimeInterval(max(5, min(180, settings.timeoutSeconds)))
 
         switch engine {
-        case .googleFree, .googleWeb, .microsoftBing, .deepl, .yandex, .youdao, .tencent:
+        case .googleFree, .googleWeb, .microsoftBing, .deepl, .yandex, .youdao, .tencent, .offlinePack:
             completion(.success(ResolvedEndpoint(
                 engine: engine,
                 chatURL: nil,
@@ -147,6 +147,21 @@ public enum OmniTranslateClient {
 
         case .auto:
             let isLocalNoKey = customBase.contains("127.0.0.1") || customBase.contains("localhost") || customBase.contains(":11434") || customBase.contains(":1234")
+            if !OfflineTranslationManager.shared.isNetworkAvailable && !isLocalNoKey {
+                completion(.success(ResolvedEndpoint(
+                    engine: .offlinePack,
+                    chatURL: nil,
+                    modelsURL: nil,
+                    apiKey: "",
+                    model: "offline-pack",
+                    visionModel: "offline-pack",
+                    fallbackModels: [],
+                    extraHeader: "",
+                    timeoutSeconds: timeout,
+                    isAIGate: false
+                )))
+                return
+            }
             if (!customKey.isEmpty || isLocalNoKey),
                !customBase.isEmpty,
                let chatURL = buildEndpointURL(base: customBase, suffix: "chat/completions", mode: pathMode)
@@ -313,18 +328,34 @@ public enum OmniTranslateClient {
 
             case let .success(ep):
                 switch ep.engine {
-                case .googleFree, .googleWeb, .microsoftBing, .deepl, .yandex, .youdao, .tencent:
+                case .googleFree, .googleWeb, .microsoftBing, .deepl, .yandex, .youdao, .tencent, .offlinePack:
                     if imageJPEGData != nil {
                         completion(.failure(makeError("\(ep.engine.shortName) does not support Vision image input. Switch to an AI Profile with Vision support.")))
                         return
                     }
                     let lang = targetLanguageForFreeFallback ?? settings.defaultTargetLanguage
                     executeNonAIEngine(ep.engine, userPrompt: userPrompt, targetLanguage: lang, settings: settings) { res in
-                        if case .failure = res, allowFallback, let fb = settings.fallbackEngine.asEngineKind, fb != ep.engine {
-                            executeNonAIEngine(fb, userPrompt: userPrompt, targetLanguage: lang, settings: settings, completion: completion)
-                        } else {
-                            completion(res)
+                        if case .failure = res, allowFallback {
+                            if let fb = settings.fallbackEngine.asEngineKind, fb != ep.engine {
+                                executeNonAIEngine(fb, userPrompt: userPrompt, targetLanguage: lang, settings: settings) { fbRes in
+                                    if case .failure = fbRes,
+                                       ep.engine != .offlinePack,
+                                       fb != .offlinePack,
+                                       OfflineTranslationManager.shared.hasPack(forTargetLanguage: lang)
+                                    {
+                                        executeNonAIEngine(.offlinePack, userPrompt: userPrompt, targetLanguage: lang, settings: settings, completion: completion)
+                                    } else {
+                                        completion(fbRes)
+                                    }
+                                }
+                                return
+                            }
+                            if ep.engine != .offlinePack && OfflineTranslationManager.shared.hasPack(forTargetLanguage: lang) {
+                                executeNonAIEngine(.offlinePack, userPrompt: userPrompt, targetLanguage: lang, settings: settings, completion: completion)
+                                return
+                            }
                         }
+                        completion(res)
                     }
 
                 case .customAIProfile, .aigate, .auto:
@@ -354,7 +385,10 @@ public enum OmniTranslateClient {
                         settings: settings
                     ) { res in
                         switch res {
-                        case .success:
+                        case .success(let output):
+                            if imageJPEGData == nil, let lang = targetLanguageForFreeFallback, !lang.isEmpty {
+                                Self.harvestOfflineMemory(userPrompt: userPrompt, translatedOutput: output, targetLanguage: lang)
+                            }
                             completion(res)
                         case let .failure(primaryErr):
                             // Try secondary AI Profile if configured
@@ -398,12 +432,27 @@ public enum OmniTranslateClient {
                                 return
                             }
 
-                            if allowFallback, imageJPEGData == nil, let fb = settings.fallbackEngine.asEngineKind {
+                            if allowFallback, imageJPEGData == nil {
                                 let lang = targetLanguageForFreeFallback ?? settings.defaultTargetLanguage
-                                executeNonAIEngine(fb, userPrompt: userPrompt, targetLanguage: lang, settings: settings, completion: completion)
-                            } else {
-                                completion(.failure(primaryErr))
+                                if let fb = settings.fallbackEngine.asEngineKind {
+                                    executeNonAIEngine(fb, userPrompt: userPrompt, targetLanguage: lang, settings: settings) { fbRes in
+                                        if case .failure = fbRes,
+                                           fb != .offlinePack,
+                                           OfflineTranslationManager.shared.hasPack(forTargetLanguage: lang)
+                                        {
+                                            executeNonAIEngine(.offlinePack, userPrompt: userPrompt, targetLanguage: lang, settings: settings, completion: completion)
+                                        } else {
+                                            completion(fbRes)
+                                        }
+                                    }
+                                    return
+                                }
+                                if OfflineTranslationManager.shared.hasPack(forTargetLanguage: lang) {
+                                    executeNonAIEngine(.offlinePack, userPrompt: userPrompt, targetLanguage: lang, settings: settings, completion: completion)
+                                    return
+                                }
                             }
+                            completion(.failure(primaryErr))
                         }
                     }
                 }
@@ -848,6 +897,12 @@ public enum OmniTranslateClient {
             case let .failure(err):
                 completion(.failure(err))
             case let .success(translatedItems):
+                if engine != .offlinePack {
+                    let pairs = zip(items, translatedItems).filter { $0.0 != "Hello" }.map { ($0, $1) }
+                    if !pairs.isEmpty {
+                        OfflineTranslationManager.shared.recordTranslations(pairs, targetLanguage: targetLanguage)
+                    }
+                }
                 if isNumbered {
                     let formatted = translatedItems.enumerated().map { "[\($0.offset + 1)] \($0.element)" }.joined(separator: "\n")
                     completion(.success(formatted))
@@ -858,6 +913,8 @@ public enum OmniTranslateClient {
         }
 
         switch engine {
+        case .offlinePack:
+            finish(OfflineTranslationManager.shared.translateBatch(items: items, targetLanguage: targetLanguage))
         case .googleFree:
             translateGoogleGTXBatch(items: items, targetLang: targetLanguage, timeout: timeout, completion: finish)
         case .googleWeb:
@@ -874,6 +931,26 @@ public enum OmniTranslateClient {
             translateTencentBatch(items: items, targetLang: targetLanguage, timeout: timeout, completion: finish)
         default:
             translateGoogleGTXBatch(items: items, targetLang: targetLanguage, timeout: timeout, completion: finish)
+        }
+    }
+
+    private static func harvestOfflineMemory(userPrompt: String, translatedOutput: String, targetLanguage: String) {
+        let (items, isNumbered) = unpackNumberedBatch(userPrompt)
+        guard !items.isEmpty, items != ["Hello"] else { return }
+        if isNumbered {
+            let parsed = parseNumberedLines(translatedOutput, expectedCount: items.count)
+            let pairs: [(String, String)] = items.enumerated().compactMap { idx, src in
+                guard let tr = parsed[idx], !tr.isEmpty else { return nil }
+                return (src, tr)
+            }
+            if !pairs.isEmpty {
+                OfflineTranslationManager.shared.recordTranslations(pairs, targetLanguage: targetLanguage)
+            }
+        } else if items.count == 1 {
+            let tr = translatedOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tr.isEmpty {
+                OfflineTranslationManager.shared.recordTranslations([(items[0], tr)], targetLanguage: targetLanguage)
+            }
         }
     }
 
@@ -1411,11 +1488,15 @@ public enum OmniTranslateClient {
         }.resume()
     }
 
+    private static let numberedLineRegex = try? NSRegularExpression(
+        pattern: #"^\s*\**\s*(?:\[(\d+)\]|(\d+)[\.\)])\s*\**\s*:?\s*(.*)$"#,
+        options: []
+    )
+
     public static func parseNumberedLines(_ raw: String, expectedCount: Int) -> [Int: String] {
         var result: [Int: String] = [:]
         var currentIdx: Int?
-        let pattern = #"^\s*\**\s*(?:\[(\d+)\]|(\d+)[\.\)])\s*\**\s*:?\s*(.*)$"#
-        let regex = try? NSRegularExpression(pattern: pattern, options: [])
+        let regex = Self.numberedLineRegex
 
         for line in raw.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)

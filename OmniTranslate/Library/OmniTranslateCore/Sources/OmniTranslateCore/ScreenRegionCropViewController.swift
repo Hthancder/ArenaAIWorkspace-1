@@ -560,6 +560,7 @@ final class ScreenRegionCropViewController: UIViewController {
         ownedOverlayWindow?.isHidden = true
         ownedOverlayWindow?.rootViewController = nil
         ownedOverlayWindow = nil
+        sourceWindow.makeKey()
         onDismiss()
     }
 }

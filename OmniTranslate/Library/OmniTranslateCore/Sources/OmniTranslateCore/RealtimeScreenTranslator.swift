@@ -4,6 +4,7 @@
 //
 
 import AVFoundation
+import SwiftUI
 import UIKit
 
 enum RealtimeLayoutMode: String, CaseIterable {
@@ -266,6 +267,7 @@ final class RealtimeScreenTranslator: NSObject {
     private var fuzzyCache: [String: String] = [:]
     private var cacheOrder: [String] = []
     private var loadedCacheSignature: String = ""
+    private var loadingCacheSignature: String = ""
     private var pendingDiskSaveWork: DispatchWorkItem?
     private var hasPendingDiskSave: Bool = false
     private let maxCacheEntries = 2000
@@ -376,25 +378,64 @@ final class RealtimeScreenTranslator: NSObject {
 
     private func ensureDiskCacheLoaded() {
         let globalEpoch = OmniTranslateConfig.shared.cacheClearEpoch
-        let sig = "\(Self.currentGameID)||\(options.targetLanguage)||\(globalEpoch)"
-        guard loadedCacheSignature != sig else { return }
-        loadedCacheSignature = sig
+        let targetLang = options.targetLanguage
+        let gameID = Self.currentGameID
+        let sig = "\(gameID)||\(targetLang)||\(globalEpoch)"
+        guard loadedCacheSignature != sig, loadingCacheSignature != sig else { return }
+        loadingCacheSignature = sig
         translationCache.removeAll()
         fuzzyCache.removeAll()
         cacheOrder.removeAll()
 
         guard OmniTranslateConfig.shared.effectiveSettings().persistentCacheEnabled,
-              let url = Self.cacheFileURL(for: Self.currentGameID, language: options.targetLanguage),
-              let data = try? Data(contentsOf: url),
-              let payload = try? JSONDecoder().decode(DiskCachePayload.self, from: data),
-              payload.epoch == globalEpoch
-        else { return }
+              let url = Self.cacheFileURL(for: gameID, language: targetLang)
+        else {
+            loadedCacheSignature = sig
+            loadingCacheSignature = ""
+            return
+        }
 
-        translationCache = payload.entries
-        cacheOrder = payload.order.filter { payload.entries[$0] != nil }
-        for k in cacheOrder {
-            if let v = translationCache[k], let fk = Self.fuzzyPunctuationKey(k) {
-                fuzzyCache[fk] = v
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let data = try? Data(contentsOf: url),
+                  let payload = try? JSONDecoder().decode(DiskCachePayload.self, from: data),
+                  payload.epoch == globalEpoch
+            else {
+                DispatchQueue.main.async {
+                    guard let self, self.loadingCacheSignature == sig else { return }
+                    self.loadedCacheSignature = sig
+                    self.loadingCacheSignature = ""
+                }
+                return
+            }
+
+            var prebuiltFuzzy: [String: String] = [:]
+            let filteredOrder = payload.order.filter { payload.entries[$0] != nil }
+            prebuiltFuzzy.reserveCapacity(filteredOrder.count)
+            for k in filteredOrder {
+                if let v = payload.entries[k], let fk = Self.fuzzyPunctuationKey(k) {
+                    prebuiltFuzzy[fk] = v
+                }
+            }
+
+            DispatchQueue.main.async {
+                guard let self, self.loadingCacheSignature == sig else { return }
+                self.loadedCacheSignature = sig
+                self.loadingCacheSignature = ""
+                if self.translationCache.isEmpty {
+                    self.translationCache = payload.entries
+                    self.cacheOrder = filteredOrder
+                    self.fuzzyCache = prebuiltFuzzy
+                } else {
+                    for k in filteredOrder where self.translationCache[k] == nil {
+                        if let v = payload.entries[k] {
+                            self.translationCache[k] = v
+                            self.cacheOrder.append(k)
+                            if let fk = Self.fuzzyPunctuationKey(k), self.fuzzyCache[fk] == nil {
+                                self.fuzzyCache[fk] = v
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -405,31 +446,19 @@ final class RealtimeScreenTranslator: NSObject {
         else { return }
         hasPendingDiskSave = true
         pendingDiskSaveWork?.cancel()
-        let payload = DiskCachePayload(
-            epoch: OmniTranslateConfig.shared.cacheClearEpoch,
-            order: cacheOrder,
-            entries: translationCache
-        )
+        // Snapshot is taken when the debounce fires (not on every store), so a burst of
+        // N stores costs one dictionary copy instead of N full copy-on-write duplications.
         let work = DispatchWorkItem { [weak self] in
-            self?.hasPendingDiskSave = false
-            DispatchQueue.global(qos: .utility).async {
-                if let data = try? JSONEncoder().encode(payload) {
-                    try? data.write(to: url, options: .atomic)
-                }
-            }
+            guard let self else { return }
+            self.hasPendingDiskSave = false
+            self.writeDiskCacheSnapshot(to: url)
         }
         pendingDiskSaveWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
-    private func flushDiskCacheSaveIfNeeded() {
-        guard hasPendingDiskSave,
-              OmniTranslateConfig.shared.effectiveSettings().persistentCacheEnabled,
-              let url = Self.cacheFileURL(for: Self.currentGameID, language: options.targetLanguage)
-        else { return }
-        hasPendingDiskSave = false
-        pendingDiskSaveWork?.cancel()
-        pendingDiskSaveWork = nil
+    /// Must be called on the main thread (reads live cache state).
+    private func writeDiskCacheSnapshot(to url: URL) {
         let payload = DiskCachePayload(
             epoch: OmniTranslateConfig.shared.cacheClearEpoch,
             order: cacheOrder,
@@ -440,6 +469,17 @@ final class RealtimeScreenTranslator: NSObject {
                 try? data.write(to: url, options: .atomic)
             }
         }
+    }
+
+    private func flushDiskCacheSaveIfNeeded() {
+        guard hasPendingDiskSave,
+              OmniTranslateConfig.shared.effectiveSettings().persistentCacheEnabled,
+              let url = Self.cacheFileURL(for: Self.currentGameID, language: options.targetLanguage)
+        else { return }
+        hasPendingDiskSave = false
+        pendingDiskSaveWork?.cancel()
+        pendingDiskSaveWork = nil
+        writeDiskCacheSnapshot(to: url)
     }
 
     private func lookupCache(_ key: String) -> String? {
@@ -456,13 +496,17 @@ final class RealtimeScreenTranslator: NSObject {
     private func storeCache(key: String, value: String) {
         ensureDiskCacheLoaded()
         if translationCache[key] != nil {
-            cacheOrder.removeAll { $0 == key }
+            if cacheOrder.last != key {
+                cacheOrder.removeAll { $0 == key }
+                cacheOrder.append(key)
+            }
+        } else {
+            cacheOrder.append(key)
         }
         translationCache[key] = value
         if let fk = Self.fuzzyPunctuationKey(key) {
             fuzzyCache[fk] = value
         }
-        cacheOrder.append(key)
         while cacheOrder.count > maxCacheEntries {
             let evicted = cacheOrder.removeFirst()
             translationCache.removeValue(forKey: evicted)
@@ -571,6 +615,21 @@ final class RealtimeScreenTranslator: NSObject {
         }
         sheet.modalPresentationStyle = .pageSheet
         presenter.present(sheet, animated: true)
+    }
+
+    func openOfflinePacks(in window: UIWindow, presenterOverride: UIViewController? = nil) {
+        sourceWindow = sourceWindow ?? window
+        let presenter = presenterOverride ?? hudController ?? Self.findTopViewController(in: window)
+        guard let presenter else { return }
+        let host = UIHostingController(rootView: OmniTranslateOfflinePacksView())
+        let nav = OfflinePacksNavController(rootViewController: host)
+        host.navigationItem.rightBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .done,
+            target: nav,
+            action: #selector(OfflinePacksNavController.dismissSelf)
+        )
+        nav.modalPresentationStyle = .pageSheet
+        presenter.present(nav, animated: true)
     }
 
     private static func findTopViewController(in window: UIWindow) -> UIViewController? {
@@ -1331,12 +1390,12 @@ final class RealtimeScreenTranslator: NSObject {
         timer.tolerance = min(0.15, interval * 0.15)
         scanTimer = timer
 
-        // Lightweight 0.55s watchdog at 0.65x scale without main-thread GPU stalls
-        if options.instantClearOnChange {
-            let wd = Timer.scheduledTimer(withTimeInterval: 0.55, repeats: true) { [weak self] _ in
+        // Lightweight 0.68s watchdog at 0.45x scale (only needed when scan interval > 0.75s)
+        if options.instantClearOnChange && interval > 0.75 {
+            let wd = Timer.scheduledTimer(withTimeInterval: 0.68, repeats: true) { [weak self] _ in
                 self?.runFastMotionWatchdog()
             }
-            wd.tolerance = 0.12
+            wd.tolerance = 0.14
             motionWatchdogTimer = wd
         }
     }
@@ -1345,9 +1404,10 @@ final class RealtimeScreenTranslator: NSObject {
         guard isActive, !isPaused, !isSelectingRegion, !autoPausedBySystem, !isUIHiddenTemporarily,
               hudController?.presentedViewController == nil,
               options.instantClearOnChange, (!currentItems.isEmpty || isCycleInFlight),
+              Date().timeIntervalSince(lastOCRExecutedAt) >= 0.35,
               UIApplication.shared.applicationState == .active,
               let win = sourceWindow,
-              let snapshot = ScreenTextScanner.captureFastSnapshot(of: win, scale: 0.65, avoidMainThreadStall: true),
+              let snapshot = ScreenTextScanner.captureFastSnapshot(of: win, scale: 0.45, avoidMainThreadStall: true),
               let cgImage = snapshot.cgImage
         else { return }
 
@@ -1395,7 +1455,7 @@ final class RealtimeScreenTranslator: NSObject {
             hudWin.frame = win.bounds
         }
 
-        guard let snapshot = ScreenTextScanner.captureFastSnapshot(of: win, scale: 1.0),
+        guard let snapshot = ScreenTextScanner.captureFastSnapshot(of: win, scale: force ? 1.0 : 0.78, avoidMainThreadStall: !force),
               let cgImage = snapshot.cgImage
         else { return }
 
@@ -1857,31 +1917,55 @@ final class RealtimeScreenTranslator: NSObject {
         }
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var computedStyles: [(sKey: String, style: CachedRegionStyle)] = []
-            computedStyles.reserveCapacity(resolvedPairs.count)
+            var computedStyles = [(sKey: String, style: CachedRegionStyle)?](repeating: nil, count: resolvedPairs.count)
+            let writeLock = NSLock()
+            let uncachedCount = resolvedPairs.reduce(0) { $0 + ($1.cachedStyle == nil ? 1 : 0) }
 
-            for pair in resolvedPairs {
-                if let cached = pair.cachedStyle {
-                    computedStyles.append(("", cached))
-                } else {
-                    let computed = Self.computeRegionStyle(
-                        rectInWindow: pair.block.rectInWindow,
-                        snapshot: snapshot,
-                        windowBounds: windowBounds,
-                        options: currentOpts,
-                        settings: settings
-                    )
-                    computedStyles.append((pair.styleKey, computed))
+            if uncachedCount >= 2 {
+                DispatchQueue.concurrentPerform(iterations: resolvedPairs.count) { idx in
+                    let pair = resolvedPairs[idx]
+                    let entry: (sKey: String, style: CachedRegionStyle)
+                    if let cached = pair.cachedStyle {
+                        entry = ("", cached)
+                    } else {
+                        let computed = Self.computeRegionStyle(
+                            rectInWindow: pair.block.rectInWindow,
+                            snapshot: snapshot,
+                            windowBounds: windowBounds,
+                            options: currentOpts,
+                            settings: settings
+                        )
+                        entry = (pair.styleKey, computed)
+                    }
+                    writeLock.lock()
+                    computedStyles[idx] = entry
+                    writeLock.unlock()
+                }
+            } else {
+                for (idx, pair) in resolvedPairs.enumerated() {
+                    if let cached = pair.cachedStyle {
+                        computedStyles[idx] = ("", cached)
+                    } else {
+                        let computed = Self.computeRegionStyle(
+                            rectInWindow: pair.block.rectInWindow,
+                            snapshot: snapshot,
+                            windowBounds: windowBounds,
+                            options: currentOpts,
+                            settings: settings
+                        )
+                        computedStyles[idx] = (pair.styleKey, computed)
+                    }
                 }
             }
 
+            let finalized = computedStyles.compactMap { $0 }
             DispatchQueue.main.async {
                 if let self {
-                    for (sKey, st) in computedStyles where !sKey.isEmpty {
+                    for (sKey, st) in finalized where !sKey.isEmpty {
                         self.storeStyleCache(key: sKey, style: st)
                     }
                 }
-                let rawItems: [LiveTranslatedItem] = zip(resolvedPairs, computedStyles).map { pair, st in
+                let rawItems: [LiveTranslatedItem] = zip(resolvedPairs, finalized).map { pair, st in
                     Self.assembleLiveItem(
                         original: pair.block.text,
                         key: pair.key,
@@ -1917,10 +2001,14 @@ final class RealtimeScreenTranslator: NSObject {
 
     private func storeStyleCache(key: String, style: CachedRegionStyle) {
         if styleCache[key] != nil {
-            styleCacheOrder.removeAll { $0 == key }
+            if styleCacheOrder.last != key {
+                styleCacheOrder.removeAll { $0 == key }
+                styleCacheOrder.append(key)
+            }
+        } else {
+            styleCacheOrder.append(key)
         }
         styleCache[key] = style
-        styleCacheOrder.append(key)
         while styleCacheOrder.count > maxStyleCacheEntries {
             let old = styleCacheOrder.removeFirst()
             styleCache.removeValue(forKey: old)
@@ -2438,7 +2526,7 @@ final class RealtimeScreenTranslator: NSObject {
             cropCG = cgImage
         }
 
-        let grid = 32
+        let grid = 16
         var pixels = [UInt8](repeating: 0, count: grid * grid)
         guard let ctx = CGContext(
             data: &pixels,
@@ -2480,6 +2568,9 @@ private final class RealtimeGameOverlayWindow: UIWindow {
         if hit === self || hit === rootViewController?.view {
             return nil
         }
+        if hit.isHidden || hit.alpha < 0.02 {
+            return nil
+        }
         return hit
     }
 }
@@ -2515,6 +2606,7 @@ private final class RealtimeGameOverlayViewController: UIViewController {
     private let excludeGuideLayer = CAShapeLayer()
     private var pillViews: [LiveTranslatedPillView] = []
     private var lastRenderConfigSig: String = ""
+    private var lastSubtitleRenderSig: String = ""
 
     private let subtitleDock = UIView()
     private var subtitleBlurView: UIVisualEffectView?
@@ -2599,6 +2691,19 @@ private final class RealtimeGameOverlayViewController: UIViewController {
         excludeGuideLayer.frame = overlayLayerView.bounds
         updateRegionGuides()
         clampHUDInsideBounds()
+
+        if hudContainer.bounds.width > 0 {
+            hudContainer.layer.shadowPath = UIBezierPath(roundedRect: hudContainer.bounds, cornerRadius: hudContainer.layer.cornerRadius).cgPath
+        }
+        if subtitleDock.bounds.width > 0 {
+            subtitleDock.layer.shadowPath = UIBezierPath(roundedRect: subtitleDock.bounds, cornerRadius: subtitleDock.layer.cornerRadius).cgPath
+        }
+        if toastContainer.bounds.width > 0 {
+            toastContainer.layer.shadowPath = UIBezierPath(roundedRect: toastContainer.bounds, cornerRadius: toastContainer.layer.cornerRadius).cgPath
+        }
+        if miniBubbleBtn.bounds.width > 0 {
+            miniBubbleBtn.layer.shadowPath = UIBezierPath(roundedRect: miniBubbleBtn.bounds, cornerRadius: miniBubbleBtn.layer.cornerRadius).cgPath
+        }
     }
 
     func applyVisualConfig(_ settings: OmniTranslateSettings) {
@@ -2642,6 +2747,7 @@ private final class RealtimeGameOverlayViewController: UIViewController {
         subtitleDock.isHidden = true
         subtitleDock.backgroundColor = UIColor(red: 0.05, green: 0.07, blue: 0.12, alpha: 0.90)
         subtitleDock.layer.cornerRadius = 16
+        subtitleDock.layer.cornerCurve = .continuous
         subtitleDock.layer.borderWidth = 0.7
         subtitleDock.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
         subtitleDock.layer.shadowColor = UIColor.black.cgColor
@@ -2711,6 +2817,7 @@ private final class RealtimeGameOverlayViewController: UIViewController {
     private func setupHUD() {
         hudContainer.backgroundColor = UIColor(red: 0.06, green: 0.09, blue: 0.14, alpha: 0.92)
         hudContainer.layer.cornerRadius = 20
+        hudContainer.layer.cornerCurve = .continuous
         hudContainer.layer.borderWidth = 0.8
         hudContainer.layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.45).cgColor
         hudContainer.layer.shadowColor = UIColor.black.cgColor
@@ -2825,7 +2932,9 @@ private final class RealtimeGameOverlayViewController: UIViewController {
         hudContainer.addGestureRecognizer(pan)
 
         toastContainer.isHidden = true
+        toastContainer.isUserInteractionEnabled = false
         toastContainer.layer.cornerRadius = 12
+        toastContainer.layer.cornerCurve = .continuous
         toastContainer.layer.borderWidth = 0.6
         toastContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.20).cgColor
         toastContainer.layer.shadowColor = UIColor.black.cgColor
@@ -2843,7 +2952,7 @@ private final class RealtimeGameOverlayViewController: UIViewController {
         toastContainer.addSubview(errorToastLabel)
 
         NSLayoutConstraint.activate([
-            toastContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 54),
+            toastContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 58),
             toastContainer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             toastContainer.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.86),
 
@@ -2900,6 +3009,17 @@ private final class RealtimeGameOverlayViewController: UIViewController {
             self?.onTogglePassThrough?()
         }
 
+        let nextLayout: RealtimeLayoutMode = (options.layoutMode == .subtitleDock) ? .tightInPlace : .subtitleDock
+        let layoutAction = UIAction(
+            title: "Switch to \(nextLayout.displayTitle)",
+            image: UIImage(systemName: nextLayout == .subtitleDock ? "rectangle.bottomhalf.inset.filled" : "square.on.square")
+        ) { [weak self] _ in
+            guard let self else { return }
+            var updated = self.options
+            updated.layoutMode = nextLayout
+            self.onUpdateOptions?(updated, self.glossary)
+        }
+
         let clearCacheAction = UIAction(
             title: "Clear Cache & Rescan",
             image: UIImage(systemName: "arrow.clockwise"),
@@ -2908,7 +3028,7 @@ private final class RealtimeGameOverlayViewController: UIViewController {
             RealtimeScreenTranslator.shared.resetCacheAndRescan()
         }
 
-        return UIMenu(title: "Live Tools", children: [hideTempAction, inspectAction, regionAction, historyAction, passAction, clearCacheAction])
+        return UIMenu(title: "Live Tools", children: [layoutAction, hideTempAction, inspectAction, regionAction, historyAction, passAction, clearCacheAction])
     }
 
     private func buildLanguageMenu() -> UIMenu {
@@ -3070,28 +3190,36 @@ private final class RealtimeGameOverlayViewController: UIViewController {
         self.glossary = glossary
 
         overlayLayerView.isPassThrough = options.passThroughTouches
+        subtitleDock.isUserInteractionEnabled = !options.passThroughTouches
+        subtitleGrabber.backgroundColor = options.passThroughTouches
+            ? UIColor.white.withAlphaComponent(0.24)
+            : UIColor.systemCyan.withAlphaComponent(0.75)
         playPauseBtn.setImage(UIImage(systemName: isPaused ? "play.fill" : "pause.fill"), for: .normal)
         playPauseBtn.tintColor = isPaused ? .systemOrange : .systemGreen
         playPauseBtn.backgroundColor = (isPaused ? UIColor.systemOrange : UIColor.systemGreen).withAlphaComponent(0.16)
 
-        statusDot.layer.removeAnimation(forKey: "otHudPulse")
         if isComparingOriginal {
+            statusDot.layer.removeAnimation(forKey: "otHudPulse")
             statusDot.backgroundColor = .systemPurple
             hudContainer.layer.borderColor = UIColor.systemPurple.withAlphaComponent(0.65).cgColor
         } else if isPaused {
+            statusDot.layer.removeAnimation(forKey: "otHudPulse")
             statusDot.backgroundColor = .systemOrange
             hudContainer.layer.borderColor = UIColor.systemOrange.withAlphaComponent(0.55).cgColor
         } else if isTranslating {
             statusDot.backgroundColor = .systemYellow
             hudContainer.layer.borderColor = UIColor.systemYellow.withAlphaComponent(0.65).cgColor
-            let pulse = CABasicAnimation(keyPath: "opacity")
-            pulse.fromValue = 1.0
-            pulse.toValue = 0.35
-            pulse.duration = 0.45
-            pulse.autoreverses = true
-            pulse.repeatCount = .infinity
-            statusDot.layer.add(pulse, forKey: "otHudPulse")
+            if statusDot.layer.animation(forKey: "otHudPulse") == nil {
+                let pulse = CABasicAnimation(keyPath: "opacity")
+                pulse.fromValue = 1.0
+                pulse.toValue = 0.35
+                pulse.duration = 0.45
+                pulse.autoreverses = true
+                pulse.repeatCount = .infinity
+                statusDot.layer.add(pulse, forKey: "otHudPulse")
+            }
         } else {
+            statusDot.layer.removeAnimation(forKey: "otHudPulse")
             statusDot.backgroundColor = .systemGreen
             hudContainer.layer.borderColor = UIColor.systemCyan.withAlphaComponent(0.45).cgColor
         }
@@ -3118,7 +3246,7 @@ private final class RealtimeGameOverlayViewController: UIViewController {
         } else {
             toolsBtn.tintColor = .white
         }
-        let menuSig = "\(options.passThroughTouches)|\(options.watchRegions.filter(\.enabled).count)|\(options.excludeRegions.filter(\.enabled).count)"
+        let menuSig = "\(options.layoutModeRaw)|\(options.passThroughTouches)|\(options.watchRegions.filter(\.enabled).count)|\(options.excludeRegions.filter(\.enabled).count)"
         if menuSig != lastToolsMenuSig {
             lastToolsMenuSig = menuSig
             toolsBtn.menu = buildToolsMenu()
@@ -3130,16 +3258,24 @@ private final class RealtimeGameOverlayViewController: UIViewController {
     func render(items: [LiveTranslatedItem], options: RealtimeTranslateOptions, settings: OmniTranslateSettings) {
         self.options = options
         overlayLayerView.isPassThrough = options.passThroughTouches
+        subtitleDock.isUserInteractionEnabled = !options.passThroughTouches
 
         if options.layoutMode == .subtitleDock {
-            pillViews.forEach { $0.removeFromSuperview() }
-            pillViews.removeAll()
+            if !pillViews.isEmpty {
+                pillViews.forEach { $0.removeFromSuperview() }
+                pillViews.removeAll()
+            }
             lastRenderConfigSig = ""
 
             let combinedTrans = items.map(\.translatedText).joined(separator: "\n")
             let combinedOrig = items.map(\.originalText).joined(separator: " / ")
             lastSubtitleOriginal = combinedOrig
             lastSubtitleTranslated = combinedTrans
+            let subSig = "\(combinedTrans)|\(combinedOrig)|\(options.dualLanguageSubtitle)|\(Int(options.fontScale * 20))|\(Int(options.overlayAlpha * 20))|\(Int(options.textAlpha * 20))|\(settings.fontFamily.rawValue)|\(settings.customFontName)|\(settings.fontSizeMode.rawValue)|\(Int(settings.fixedFontSize))|\(isTemporarilyHidden)"
+            if subSig == lastSubtitleRenderSig {
+                return
+            }
+            lastSubtitleRenderSig = subSig
             if combinedTrans.isEmpty {
                 subtitleDock.isHidden = true
                 subtitleLabel.text = nil
@@ -3164,12 +3300,22 @@ private final class RealtimeGameOverlayViewController: UIViewController {
                     subtitleOrigLabel.isHidden = true
                     subtitleDivider.isHidden = true
                 }
-                subtitleDock.alpha = CGFloat(max(0.15, min(1.0, options.overlayAlpha)))
+                let wasHidden = subtitleDock.isHidden
                 subtitleDock.isHidden = isTemporarilyHidden
+                if wasHidden && !isTemporarilyHidden {
+                    let targetAlpha = CGFloat(max(0.15, min(1.0, options.overlayAlpha)))
+                    subtitleDock.alpha = 0
+                    UIView.animate(withDuration: 0.14, delay: 0, options: [.allowUserInteraction, .curveEaseOut]) {
+                        self.subtitleDock.alpha = targetAlpha
+                    }
+                } else {
+                    subtitleDock.alpha = CGFloat(max(0.15, min(1.0, options.overlayAlpha)))
+                }
             }
             return
         }
 
+        lastSubtitleRenderSig = ""
         subtitleDock.isHidden = true
 
         let corner = CGFloat(max(0, min(18, settings.overlayCornerRadius)))
@@ -3523,6 +3669,7 @@ private final class LiveTranslatedPillView: UIView {
 
         clipsToBounds = (bgStyle != .transparentOutline)
         layer.cornerRadius = bgStyle == .transparentOutline ? 2 : cornerRadius
+        layer.cornerCurve = .continuous
 
         switch bgStyle {
         case .seamlessInpaint:
@@ -3589,7 +3736,10 @@ private final class LiveTranslatedPillView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         gradientLayer.frame = bounds
+        CATransaction.commit()
     }
 
     @available(*, unavailable)
@@ -3968,6 +4118,7 @@ private final class RealtimeRegionManagerViewController: UIViewController {
         ownedWindow?.isHidden = true
         ownedWindow?.rootViewController = nil
         ownedWindow = nil
+        sourceWindow?.makeKey()
         onDone(w, e)
     }
 }
@@ -4450,6 +4601,7 @@ private final class RealtimeGameSettingsController: UIViewController {
     private var modelRowView: UIView?
     private var visionModelRowView: UIView?
     private var backupModelsRowView: UIView?
+    private weak var offlinePacksDetailLbl: UILabel?
 
     private let engineBtn = UIButton(type: .system)
     private let profileBtn = UIButton(type: .system)
@@ -4728,6 +4880,16 @@ private final class RealtimeGameSettingsController: UIViewController {
             action: #selector(didTapInspectOCR)
         )
 
+        let offlinePacksBtn = makeActionRow(
+            title: "Offline Language Packs",
+            icon: "arrow.down.circle.fill",
+            detail: "\(OfflineTranslationManager.shared.downloadedPacks.count) pack(s) ›",
+            tint: .systemMint,
+            target: self,
+            action: #selector(didTapOfflinePacks)
+        )
+        offlinePacksDetailLbl = offlinePacksBtn.viewWithTag(0x4F5444) as? UILabel
+
         let clearCacheBtn = UIButton(type: .system)
         clearCacheBtn.setTitle("Clear Translation Memory Cache", for: .normal)
         clearCacheBtn.tintColor = .systemOrange
@@ -4760,6 +4922,7 @@ private final class RealtimeGameSettingsController: UIViewController {
             engineRow,
             profRow,
             modRow,
+            offlinePacksBtn,
         ])
         let quickBehaviorCard = makeCard(title: "PIPELINE, LAYOUT & SPEED", icon: "bolt.fill", accent: .systemTeal, arranged: [
             subLabel("Recognition Pipeline"), recogControl,
@@ -4951,6 +5114,7 @@ private final class RealtimeGameSettingsController: UIViewController {
         leftLbl.isUserInteractionEnabled = false
 
         let rightLbl = UILabel()
+        rightLbl.tag = 0x4F5444
         rightLbl.text = detail
         rightLbl.font = .systemFont(ofSize: 12.5, weight: .semibold)
         rightLbl.textColor = tint
@@ -5046,6 +5210,22 @@ private final class RealtimeGameSettingsController: UIViewController {
         let fbLabel = selectedFallbackModels.isEmpty ? "None" : "\(selectedFallbackModels.count) backup"
         backupModelsBtn.setTitle("\(fbLabel) ▾", for: .normal)
         fallbackBtn.setTitle("\(selectedFallbackEngine.displayName) ▾", for: .normal)
+        if selectedEngine == .offlinePack {
+            testConnBtn.setTitle("Test Offline Language Pack", for: .normal)
+        } else if isAI {
+            testConnBtn.setTitle("Test Active AI Connection", for: .normal)
+        } else {
+            testConnBtn.setTitle("Test \(selectedEngine.shortName)", for: .normal)
+        }
+        let packCount = OfflineTranslationManager.shared.downloadedPacks.count
+        let memCount = OfflineTranslationManager.shared.cachedMemoryCount
+        if packCount == 0 && selectedEngine == .offlinePack {
+            offlinePacksDetailLbl?.text = "Tap to download ›"
+            offlinePacksDetailLbl?.textColor = .systemOrange
+        } else {
+            offlinePacksDetailLbl?.text = memCount > 0 ? "\(packCount) pack(s) · \(memCount) mem ›" : "\(packCount) pack(s) ›"
+            offlinePacksDetailLbl?.textColor = .systemMint
+        }
         langBtn.setTitle("\(selectedLanguage) ▾", for: .normal)
         ocrEngineBtn.setTitle("\(selectedOCREngine.shortName) ▾", for: .normal)
         fontFamilyBtn.setTitle("\(selectedFontFamily.displayName) ▾", for: .normal)
@@ -5637,6 +5817,21 @@ private final class RealtimeGameSettingsController: UIViewController {
         }
     }
 
+    @objc private func didTapOfflinePacks() {
+        let host = UIHostingController(rootView: OmniTranslateOfflinePacksView())
+        let nav = OfflinePacksNavController(rootViewController: host)
+        nav.onDismiss = { [weak self] in
+            self?.refreshEngineButtons()
+        }
+        host.navigationItem.rightBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .done,
+            target: nav,
+            action: #selector(OfflinePacksNavController.dismissSelf)
+        )
+        nav.modalPresentationStyle = .pageSheet
+        present(nav, animated: true)
+    }
+
     @objc private func didTapClearCacheBtn(_ sender: UIButton) {
         didTapClearCache = true
         sender.setTitle("Cache Will Clear on Apply ✓", for: .normal)
@@ -5802,6 +5997,26 @@ private final class RealtimeGameSettingsController: UIViewController {
             if shouldClear {
                 self.onClearCache?()
             }
+        }
+    }
+}
+
+private final class OfflinePacksNavController: UINavigationController {
+    var onDismiss: (() -> Void)?
+
+    @objc func dismissSelf() {
+        let cb = onDismiss
+        onDismiss = nil
+        dismiss(animated: true) {
+            cb?()
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed {
+            onDismiss?()
+            onDismiss = nil
         }
     }
 }

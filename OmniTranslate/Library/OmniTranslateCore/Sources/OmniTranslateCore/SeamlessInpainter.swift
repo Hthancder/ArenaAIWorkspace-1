@@ -123,13 +123,16 @@ enum SeamlessInpainter {
         let topDom = topRing.isEmpty ? domBg : dominantColor(in: topRing)
         let bottomDom = bottomRing.isEmpty ? domBg : dominantColor(in: bottomRing)
 
-        // Check how uniform the background ring is
+        // Check how uniform the background ring is (RMS avoids N per-pixel sqrt calls)
         let avgRingDeviation: Double = {
             guard !bgPool.isEmpty else { return 0 }
-            let sum = bgPool.reduce(0.0) { $0 + colorDistance($1, domBg) }
-            return sum / Double(bgPool.count)
+            var sumSq = 0
+            for px in bgPool {
+                sumSq += colorDistanceSq(px, domBg)
+            }
+            return sqrt(Double(sumSq) / Double(bgPool.count))
         }()
-        let isUniform = avgRingDeviation < 26.0
+        let isUniform = avgRingDeviation < 28.0
 
         let primaryBgColor = UIColor(
             red: CGFloat(domBg.r) / 255.0,
@@ -249,33 +252,35 @@ enum SeamlessInpainter {
             return (sr / 3.0, sg / 3.0, sb / 3.0)
         }
 
-        // Precompute top/bottom edge colors once per X column (avoids outH redundant lookups)
+        // Precompute top/bottom edge colors and horizontal weights once per X column
         var topEdgeColors = [(Double, Double, Double)]()
         var bottomEdgeColors = [(Double, Double, Double)]()
+        var horizWeights = [(wLeft: Double, wRight: Double)]()
         topEdgeColors.reserveCapacity(outW)
         bottomEdgeColors.reserveCapacity(outW)
+        horizWeights.reserveCapacity(outW)
+        let denomX = Double(outW + 1)
         for px in 0 ..< outW {
             let srcX = inLeft + px
             topEdgeColors.append(smoothedEdgePixel(srcX, topEdgeY, horizontal: true))
             bottomEdgeColors.append(smoothedEdgePixel(srcX, bottomEdgeY, horizontal: true))
+            let uNorm = Double(px + 1) / denomX
+            horizWeights.append((1.0 / (uNorm + 0.08), 1.0 / ((1.0 - uNorm) + 0.08)))
         }
 
+        let denomY = Double(outH + 1)
         for py in 0 ..< outH {
             let srcY = inTop + py
             let leftP = smoothedEdgePixel(leftEdgeX, srcY, horizontal: false)
             let rightP = smoothedEdgePixel(rightEdgeX, srcY, horizontal: false)
-            let vNorm = Double(py + 1) / Double(outH + 1)
+            let vNorm = Double(py + 1) / denomY
             let wTop = 1.0 / (vNorm + 0.08)
             let wBottom = 1.0 / ((1.0 - vNorm) + 0.08)
 
             for px in 0 ..< outW {
                 let topP = topEdgeColors[px]
                 let bottomP = bottomEdgeColors[px]
-                let uNorm = Double(px + 1) / Double(outW + 1)
-
-                // Inverse-distance weights to all 4 outer edges
-                let wLeft = 1.0 / (uNorm + 0.08)
-                let wRight = 1.0 / ((1.0 - uNorm) + 0.08)
+                let (wLeft, wRight) = horizWeights[px]
                 let wSum = wLeft + wRight + wTop + wBottom
 
                 var r = (leftP.0 * wLeft + rightP.0 * wRight + topP.0 * wTop + bottomP.0 * wBottom) / wSum

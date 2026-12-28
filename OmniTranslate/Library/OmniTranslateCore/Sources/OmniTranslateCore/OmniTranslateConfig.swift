@@ -21,10 +21,11 @@ public enum OmniTranslateEngineKind: String, Codable, CaseIterable {
     case yandex = "yandex"
     case youdao = "youdao"
     case tencent = "tencent"
+    case offlinePack = "offline_pack"
 
     public var displayName: String {
         switch self {
-        case .auto: return "Auto (Active AI -> OmniAI -> Free)"
+        case .auto: return "Auto (Active AI -> OmniAI -> Free / Offline)"
         case .customAIProfile: return "Custom AI Profile (OpenAI-Compat)"
         case .aigate: return "OmniAI Shared Daemon (:5540)"
         case .googleFree: return "Google Translate (Free GTX)"
@@ -34,6 +35,7 @@ public enum OmniTranslateEngineKind: String, Codable, CaseIterable {
         case .yandex: return "Yandex Translate (Web / API)"
         case .youdao: return "Youdao Translate (Web / OpenAPI)"
         case .tencent: return "Tencent Transmart (Free)"
+        case .offlinePack: return "Offline Language Pack (No Internet)"
         }
     }
 
@@ -49,6 +51,7 @@ public enum OmniTranslateEngineKind: String, Codable, CaseIterable {
         case .yandex: return "Yandex"
         case .youdao: return "Youdao"
         case .tencent: return "Tencent"
+        case .offlinePack: return "Offline"
         }
     }
 
@@ -65,6 +68,7 @@ public enum OmniTranslateFallbackEngine: String, Codable, CaseIterable {
     case yandex = "yandex"
     case youdao = "youdao"
     case tencent = "tencent"
+    case offlinePack = "offline_pack"
 
     public var displayName: String {
         switch self {
@@ -75,6 +79,7 @@ public enum OmniTranslateFallbackEngine: String, Codable, CaseIterable {
         case .yandex: return "Yandex Translate"
         case .youdao: return "Youdao Translate"
         case .tencent: return "Tencent Transmart"
+        case .offlinePack: return "Offline Language Pack (Local)"
         }
     }
 
@@ -87,6 +92,7 @@ public enum OmniTranslateFallbackEngine: String, Codable, CaseIterable {
         case .yandex: return .yandex
         case .youdao: return .youdao
         case .tencent: return .tencent
+        case .offlinePack: return .offlinePack
         }
     }
 }
@@ -1577,9 +1583,16 @@ public final class OmniTranslateConfig: ObservableObject {
     private static let settingsKey = "OmniTranslateSettingsV2"
     private static let legacySettingsKeyV1 = "OmniTranslateSettingsV1"
     private static let cacheEpochKey = "OmniTranslateCacheClearEpoch"
+    private static let globalMirrorSettingsKey = "wiki.qaq.omnitranslate.SettingsV2"
+    private static let globalMirrorEpochKey = "wiki.qaq.omnitranslate.CacheEpochV2"
     private static let localPendingKey = "OmniTranslateLocalPendingSettingsV2"
     private static let lastKnownGlobalUpdatedAtKey = "OmniTranslateLastGlobalUpdatedAtV2"
-    private static let sharedJSONPath = "/var/mobile/Library/Preferences/wiki.qaq.omnitranslate.json"
+    private static let defaultSharedJSONPaths: [String] = [
+        "/var/mobile/Library/Preferences/wiki.qaq.omnitranslate.json",
+        "/var/jb/var/mobile/Library/Preferences/wiki.qaq.omnitranslate.json",
+    ]
+    private static let extraJSONPathsLock = NSLock()
+    private static var extraSharedJSONPaths: [String] = []
     public static let darwinSettingsChangedName = "wiki.qaq.omnitranslate.settings.changed"
     public static let settingsDidUpdateNotification = Notification.Name("OmniTranslateSettingsDidUpdate")
 
@@ -1595,25 +1608,47 @@ public final class OmniTranslateConfig: ObservableObject {
         Bundle.main.bundleIdentifier == "com.apple.Preferences"
     }
 
+    public static func registerSharedJSONPath(_ path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        extraJSONPathsLock.lock()
+        if !defaultSharedJSONPaths.contains(trimmed) && !extraSharedJSONPaths.contains(trimmed) {
+            extraSharedJSONPaths.append(trimmed)
+        }
+        extraJSONPathsLock.unlock()
+        if Thread.isMainThread {
+            shared.reload()
+        } else {
+            DispatchQueue.main.async {
+                shared.reload()
+            }
+        }
+    }
+
+    private static func allSharedJSONPaths() -> [String] {
+        extraJSONPathsLock.lock()
+        let combined = defaultSharedJSONPaths + extraSharedJSONPaths
+        extraJSONPathsLock.unlock()
+        var seen = Set<String>()
+        return combined.filter { seen.insert($0).inserted }
+    }
+
+    public static func sharedPacksDirectories() -> [String] {
+        var dirs: [String] = []
+        for p in allSharedJSONPaths() {
+            let dir = URL(fileURLWithPath: p).deletingLastPathComponent().appendingPathComponent("OmniTranslatePacks").path
+            if !dirs.contains(dir) {
+                dirs.append(dir)
+            }
+        }
+        return dirs
+    }
+
     private init() {
-        Self.sanitizeSandboxedSuiteContainerIfNeeded()
         let initial = Self.loadFromStore()
         settings = initial
         cachedEpoch = max(Self.readGlobalCacheEpoch(), initial.cacheClearEpoch)
         registerDarwinObserver()
-    }
-
-    /// Prevent sandboxed app containers from shadowing global Preferences with a stale local plist copy.
-    private static func sanitizeSandboxedSuiteContainerIfNeeded() {
-        guard !isPreferencesProcess else { return }
-        if let suite = UserDefaults(suiteName: suiteName) {
-            if suite.data(forKey: settingsKey) != nil || suite.data(forKey: legacySettingsKeyV1) != nil {
-                suite.removeObject(forKey: settingsKey)
-                suite.removeObject(forKey: legacySettingsKeyV1)
-                suite.removeObject(forKey: cacheEpochKey)
-                suite.synchronize()
-            }
-        }
     }
 
     public var isEnabledForCurrentApp: Bool {
@@ -1837,27 +1872,41 @@ public final class OmniTranslateConfig: ObservableObject {
     private static func readGlobalStore() -> OmniTranslateSettings? {
         CFPreferencesSynchronize(suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
         CFPreferencesAppSynchronize(suiteName as CFString)
+        CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
 
         var candidates: [OmniTranslateSettings] = []
+        let decoder = JSONDecoder()
 
         if let data = CFPreferencesCopyValue(settingsKey as CFString, suiteName as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? Data,
-           let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: data)
+           let decoded = try? decoder.decode(OmniTranslateSettings.self, from: data)
         {
             candidates.append(decoded)
         }
         if let dataApp = CFPreferencesCopyAppValue(settingsKey as CFString, suiteName as CFString) as? Data,
-           let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: dataApp)
+           let decoded = try? decoder.decode(OmniTranslateSettings.self, from: dataApp)
         {
             candidates.append(decoded)
         }
-        if let jsonData = try? Data(contentsOf: URL(fileURLWithPath: sharedJSONPath)),
-           let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: jsonData)
+        if let mirrorData = CFPreferencesCopyValue(globalMirrorSettingsKey as CFString, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? Data,
+           let decoded = try? decoder.decode(OmniTranslateSettings.self, from: mirrorData)
         {
             candidates.append(decoded)
+        }
+        if let stdMirror = UserDefaults.standard.data(forKey: globalMirrorSettingsKey),
+           let decoded = try? decoder.decode(OmniTranslateSettings.self, from: stdMirror)
+        {
+            candidates.append(decoded)
+        }
+        for jsonPath in allSharedJSONPaths() {
+            if let jsonData = try? Data(contentsOf: URL(fileURLWithPath: jsonPath)),
+               let decoded = try? decoder.decode(OmniTranslateSettings.self, from: jsonData)
+            {
+                candidates.append(decoded)
+            }
         }
         if isPreferencesProcess, let suite = UserDefaults(suiteName: suiteName),
            let data = suite.data(forKey: settingsKey),
-           let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: data)
+           let decoded = try? decoder.decode(OmniTranslateSettings.self, from: data)
         {
             candidates.append(decoded)
         }
@@ -1867,7 +1916,7 @@ public final class OmniTranslateConfig: ObservableObject {
         }
 
         if let dataV1 = CFPreferencesCopyAppValue(legacySettingsKeyV1 as CFString, suiteName as CFString) as? Data,
-           let decoded = try? JSONDecoder().decode(OmniTranslateSettings.self, from: dataV1)
+           let decoded = try? decoder.decode(OmniTranslateSettings.self, from: dataV1)
         {
             return decoded
         }
@@ -1911,6 +1960,18 @@ public final class OmniTranslateConfig: ObservableObject {
         return .default
     }
 
+    public func flushGlobalSync() {
+        stateLock.lock()
+        let snapshot = settings
+        stateLock.unlock()
+        _ = saveToStore(snapshot)
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(Self.darwinSettingsChangedName as CFString),
+            nil, nil, true
+        )
+    }
+
     @discardableResult
     private func saveToStore(_ value: OmniTranslateSettings) -> Bool {
         guard let data = try? JSONEncoder().encode(value) else { return false }
@@ -1920,13 +1981,24 @@ public final class OmniTranslateConfig: ObservableObject {
         CFPreferencesAppSynchronize(Self.suiteName as CFString)
 
         var jsonWriteOK = false
-        let jsonURL = URL(fileURLWithPath: Self.sharedJSONPath)
-        if let _ = try? data.write(to: jsonURL, options: [.atomic]) {
-            let _ = try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: Self.sharedJSONPath)
-            jsonWriteOK = true
+        let fm = FileManager.default
+        for jsonPath in Self.allSharedJSONPaths() {
+            let jsonURL = URL(fileURLWithPath: jsonPath)
+            let parentDir = jsonURL.deletingLastPathComponent().path
+            if !fm.fileExists(atPath: parentDir) {
+                try? fm.createDirectory(atPath: parentDir, withIntermediateDirectories: true)
+            }
+            if (try? data.write(to: jsonURL, options: [.atomic])) != nil {
+                _ = try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: jsonPath)
+                jsonWriteOK = true
+            }
         }
 
         if Self.isPreferencesProcess {
+            // Mirror into kCFPreferencesAnyApplication so strict sandboxed apps (RootHide / App Store) can always read it
+            CFPreferencesSetValue(Self.globalMirrorSettingsKey as CFString, data as CFData, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+            CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+
             if let suite = UserDefaults(suiteName: Self.suiteName) {
                 suite.set(data, forKey: Self.settingsKey)
                 suite.synchronize()

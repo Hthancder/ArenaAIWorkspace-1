@@ -888,7 +888,7 @@ final class InPlaceTextReplacementManager: NSObject {
 private final class OmniTranslateInPlaceWindow: UIWindow {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard let hit = super.hitTest(point, with: event) else { return nil }
-        if hit === self || hit === rootViewController?.view {
+        if hit === self || hit === rootViewController?.view || hit.isHidden || hit.alpha < 0.02 {
             return nil
         }
         return hit

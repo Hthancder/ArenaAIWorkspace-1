@@ -17,6 +17,8 @@ final class OmniTranslateRootListController: PSListController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
+        OmniTranslateConfig.registerSharedJSONPath(Bundle.ot_jbrootSharedJSONPath())
+
         navigationItem.title = "OmniTranslate"
         navigationItem.largeTitleDisplayMode = .never
 

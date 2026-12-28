@@ -1,6 +1,7 @@
 %config(generator=internal);
 
 #import <HBLog.h>
+#import <libroot.h>
 
 @import UIKit;
 
@@ -9,6 +10,7 @@
 - (void)attachToWindow:(UIWindow *)window;
 - (void)attachToActiveWindows;
 - (void)handleShakeInWindow:(UIWindow *)window;
+- (void)registerSharedJSONPath:(NSString *)path;
 @end
 
 static id OT_Bridge(void) {
@@ -70,6 +72,11 @@ static BOOL OT_IsAttachableWindow(UIWindow *win) {
 %ctor {
     HBLogDebug(@"OmniTranslate loaded!");
     %init(OmniTranslateUniversal);
+
+    NSString *jbShared = JBROOT_PATH_NSSTRING(@"/var/mobile/Library/Preferences/wiki.qaq.omnitranslate.json");
+    if (jbShared.length > 0) {
+        [OT_Bridge() registerSharedJSONPath:jbShared];
+    }
 
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
                                                       object:nil

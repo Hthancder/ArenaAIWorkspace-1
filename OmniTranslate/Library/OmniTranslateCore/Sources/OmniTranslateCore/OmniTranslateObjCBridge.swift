@@ -28,4 +28,9 @@ public final class OmniTranslateBridge: NSObject {
     public func handleShake(in window: UIWindow) {
         OmniTranslateCoordinator.shared.handleShake(in: window)
     }
+
+    @objc(registerSharedJSONPath:)
+    public func registerSharedJSONPath(_ path: String) {
+        OmniTranslateConfig.registerSharedJSONPath(path)
+    }
 }

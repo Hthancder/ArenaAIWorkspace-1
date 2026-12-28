@@ -113,6 +113,17 @@ struct PrefsProvidersView: View {
                     }
                 }
 
+                if config.settings.engineKind == .offlinePack {
+                    NavigationLink(destination: PrefsOfflinePacksView()) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .foregroundColor(.mint)
+                            Text("Manage Offline Language Packs")
+                                .font(.subheadline.weight(.medium))
+                        }
+                    }
+                }
+
                 HStack {
                     Button(isTesting ? "Testing Active Engine..." : "Test Connection") {
                         runConnectionTest()
@@ -318,16 +329,16 @@ struct PrefsProvidersView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Yandex Cloud API Key (blank = Free Web)")
                             .font(.caption).foregroundColor(.secondary)
-                        SecureField("Api-Key ...", text: stringBinding(\.yandexAPIKey))
+                        SecureField("Yandex Cloud API Key (optional)", text: stringBinding(\.yandexAPIKey))
                             .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Youdao OpenAPI AppKey & Secret")
+                        Text("Youdao OpenAPI AppKey & Secret (blank = Free Web)")
                             .font(.caption).foregroundColor(.secondary)
-                        TextField("App Key", text: stringBinding(\.youdaoAppKey))
+                        TextField("Youdao App Key (optional)", text: stringBinding(\.youdaoAppKey))
                             .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
-                        SecureField("App Secret", text: stringBinding(\.youdaoAppSecret))
+                        SecureField("Youdao App Secret (optional)", text: stringBinding(\.youdaoAppSecret))
                             .autocapitalization(.none).disableAutocorrection(true).textFieldStyle(.roundedBorder)
                     }
                 } label: {
