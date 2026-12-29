@@ -229,6 +229,13 @@ public struct OmniTranslateOfflinePacksView: View {
         }
         .navigationTitle("Offline Language Packs")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: statusBanner) { newValue in
+            // Transient feedback: auto-clear after a few seconds unless a newer message replaced it.
+            guard let newValue else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                if statusBanner == newValue { statusBanner = nil }
+            }
+        }
         .onAppear {
             offline.reloadAll()
             offline.resumeWaitingDownloadsIfOnline()
@@ -316,6 +323,7 @@ public struct OmniTranslateOfflinePacksView: View {
                     .font(.system(size: 16, weight: .semibold))
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel("Download \(spec.displayTitle)")
 
         case .downloading:
             HStack(spacing: 12) {
@@ -327,6 +335,7 @@ public struct OmniTranslateOfflinePacksView: View {
                         .foregroundColor(.orange)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Pause download")
 
                 Button(role: .destructive) {
                     offline.cancelDownload(for: spec)
@@ -336,6 +345,7 @@ public struct OmniTranslateOfflinePacksView: View {
                         .foregroundColor(.red)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Cancel download")
             }
 
         case .paused, .waitingForNetwork, .failed:
@@ -348,6 +358,7 @@ public struct OmniTranslateOfflinePacksView: View {
                         .foregroundColor(.blue)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Resume download")
 
                 Button(role: .destructive) {
                     offline.cancelDownload(for: spec)
@@ -357,6 +368,7 @@ public struct OmniTranslateOfflinePacksView: View {
                         .foregroundColor(.red)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Discard partial download")
             }
 
         case .downloaded:
@@ -373,6 +385,7 @@ public struct OmniTranslateOfflinePacksView: View {
                         .foregroundColor(enabled ? .green : .secondary)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel(enabled ? "Disable \(spec.displayTitle)" : "Enable \(spec.displayTitle)")
 
                 Button {
                     offline.startOrResumeDownload(for: spec)
@@ -383,6 +396,7 @@ public struct OmniTranslateOfflinePacksView: View {
                         .foregroundColor(.blue)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Update \(spec.displayTitle)")
 
                 Button(role: .destructive) {
                     offline.deletePack(for: spec)
@@ -393,6 +407,7 @@ public struct OmniTranslateOfflinePacksView: View {
                         .foregroundColor(.red)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Delete \(spec.displayTitle)")
             }
         }
     }

@@ -127,6 +127,7 @@ public final class OfflineTranslationManager: ObservableObject {
     private var waitingResumeSpecs: [String: OfflineLanguagePackSpec] = [:]
     private var memoryCache = OfflineMemoryCacheRecord(order: [], map: [:], updatedAt: 0)
     private var pendingMemoryPersist: OfflineMemoryCacheRecord?
+    private var reversePackCache: [String: (stamp: Double, pack: OfflineLanguagePackPayload)] = [:]
     private var memoryPersistWork: DispatchWorkItem?
     private var lastCacheEpochSeen: Int = 0
 
@@ -288,6 +289,7 @@ public final class OfflineTranslationManager: ObservableObject {
         let currentEpoch = OmniTranslateConfig.shared.cacheClearEpoch
         var loadedPacks: [String: OfflineLanguagePackPayload] = [:]
         var loadedPartials: [String: OfflineLanguagePackPayload] = [:]
+        var loadedPackBytes: [String: Int] = [:]
         var diskBytes = 0
         let fm = FileManager.default
         let decoder = JSONDecoder()
@@ -299,6 +301,7 @@ public final class OfflineTranslationManager: ObservableObject {
                 return
             }
             loadedPacks[payload.id] = payload
+            loadedPackBytes[payload.id] = data.count
         }
 
         // 1. Read from shared/local directories (.otpack and Partial/*.part)
@@ -385,8 +388,9 @@ public final class OfflineTranslationManager: ObservableObject {
         let waitingIDs = Set(waitingResumeSpecs.keys)
         var builtStates: [String: OfflinePackStatus] = [:]
         for (pid, payload) in packsByID {
-            let encodedCount = (try? JSONEncoder().encode(payload))?.count ?? (payload.entries.count * 40)
-            builtStates[pid] = .downloaded(entryCount: payload.entries.count, byteSize: encodedCount, updatedAt: payload.updatedAt)
+            // Byte size comes from the compressed file already read above (no re-encode per load).
+            let fileBytes = loadedPackBytes[pid] ?? (payload.entries.count * 40)
+            builtStates[pid] = .downloaded(entryCount: payload.entries.count, byteSize: fileBytes, updatedAt: payload.updatedAt)
         }
         for (pid, partial) in partialPayloads where packsByID[pid] == nil && !activeIDs.contains(pid) {
             if waitingIDs.contains(pid) {
@@ -642,8 +646,10 @@ public final class OfflineTranslationManager: ObservableObject {
             let partPath = URL(fileURLWithPath: dir).appendingPathComponent("Partial").appendingPathComponent(partFilename).path
             try? FileManager.default.removeItem(atPath: partPath)
         }
-        DispatchQueue.main.async {
-            self.packStates[packID] = .notDownloaded
+        // Re-derive state from disk: cancelling an *update* must keep showing the still-installed pack
+        // (it remains active for translation), not "Not downloaded".
+        downloadQueue.async { [weak self] in
+            self?.loadAllFromDiskAndPrefs()
         }
     }
 
@@ -755,6 +761,8 @@ public final class OfflineTranslationManager: ObservableObject {
                         totalChunks: chunks.count,
                         entryCount: payload.entries.count
                     )
+                    // Connectivity may have returned between the check above and parking the spec.
+                    if self.isNetworkAvailable { self.resumeWaitingDownloads() }
                 }
                 return
             }
@@ -822,6 +830,14 @@ public final class OfflineTranslationManager: ObservableObject {
                             totalChunks: chunks.count,
                             entryCount: payload.entries.count
                         )
+                        if self.isNetworkAvailable {
+                            // Timeout/reset while the path is still "satisfied": no monitor edge will
+                            // fire, so retry the parked download after a short cool-down.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                                guard let self, self.isNetworkAvailable else { return }
+                                self.resumeWaitingDownloads()
+                            }
+                        }
                     } else {
                         self.packStates[packID] = .failed(
                             completedChunks: payload.completedChunks,
@@ -1243,15 +1259,37 @@ public final class OfflineTranslationManager: ObservableObject {
         )
     }
 
+    /// Reverse packs are derived dictionaries; rebuilding them on every translation call was O(entries)
+    /// per OCR batch. Cache by pack id and invalidate when the source pack's `updatedAt` changes.
+    private func cachedReversePack(for pack: OfflineLanguagePackPayload) -> OfflineLanguagePackPayload {
+        lock.lock()
+        if let hit = reversePackCache[pack.id], hit.stamp == pack.updatedAt {
+            let cached = hit.pack
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let built = buildReversePack(from: pack)  // built outside the lock
+
+        lock.lock()
+        reversePackCache[pack.id] = (stamp: pack.updatedAt, pack: built)
+        lock.unlock()
+        return built
+    }
+
     private func candidateTargetPacks(forTargetCode tc: String) -> (direct: [OfflineLanguagePackPayload], reverse: [OfflineLanguagePackPayload], allEnabled: [OfflineLanguagePackPayload]) {
         lock.lock()
         let enabled = packsByID.values.filter { $0.effectiveEnabled }
+        // Drop reverse caches for packs that are no longer enabled/installed.
+        let enabledIDs = Set(enabled.map { $0.id })
+        reversePackCache = reversePackCache.filter { enabledIDs.contains($0.key) }
         lock.unlock()
 
         let direct = enabled.filter { $0.targetCode == tc }
         let reverse = enabled
             .filter { pack in pack.sourceCode == tc && !direct.contains(where: { d in d.sourceCode == pack.targetCode }) }
-            .map { buildReversePack(from: $0) }
+            .map { cachedReversePack(for: $0) }
         return (direct, reverse, enabled)
     }
 
