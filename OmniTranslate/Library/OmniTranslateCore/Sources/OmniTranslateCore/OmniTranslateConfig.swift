@@ -619,7 +619,19 @@ public struct OmniTranslateGlossaryEntry: Codable, Equatable, Identifiable {
             guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { return nil }
             let parts = trimmed.split(separator: "=", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
             guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
-            return OmniTranslateGlossaryEntry(source: parts[0], target: parts[1])
+            // Round-trip the export format "Source = Target (note)": a trailing "(note)" is the context note,
+            // not part of the translation. A bare "(...)" with nothing before it stays part of the target.
+            var target = parts[1]
+            var note = ""
+            if target.hasSuffix(")"), let open = target.lastIndex(of: "("), open > target.startIndex {
+                let before = String(target[..<open]).trimmingCharacters(in: .whitespaces)
+                let inner = String(target[target.index(after: open) ..< target.index(before: target.endIndex)])
+                if !before.isEmpty {
+                    target = before
+                    note = inner.trimmingCharacters(in: .whitespaces)
+                }
+            }
+            return OmniTranslateGlossaryEntry(source: parts[0], target: target, note: note)
         }
     }
 }

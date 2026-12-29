@@ -322,7 +322,19 @@ struct GlossaryManagerView: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Replace List") {
-                            entries = OmniTranslateGlossaryEntry.parseLines(bulkText)
+                            // Keep identity and the enabled flag of terms whose source text is unchanged,
+                            // so bulk-editing doesn't silently re-enable disabled terms.
+                            let previous = Dictionary(
+                                entries.map { ($0.source.lowercased(), $0) },
+                                uniquingKeysWith: { first, _ in first }
+                            )
+                            entries = OmniTranslateGlossaryEntry.parseLines(bulkText).map { parsed in
+                                guard let old = previous[parsed.source.lowercased()] else { return parsed }
+                                var merged = parsed
+                                merged.id = old.id
+                                merged.enabled = old.enabled
+                                return merged
+                            }
                             showBulkImport = false
                         }
                     }

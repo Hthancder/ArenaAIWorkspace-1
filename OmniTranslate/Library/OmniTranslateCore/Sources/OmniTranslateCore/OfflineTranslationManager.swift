@@ -76,8 +76,18 @@ public struct OfflineLanguagePackPayload: Codable {
     public var updatedAt: TimeInterval
     public var version: Int
     public var isEnabled: Bool?
+    /// True only when the user explicitly paused a partial download. Interrupted (non-user) partials
+    /// are auto-resumed on relaunch/reconnect; explicitly paused ones are not.
+    public var userPaused: Bool?
 
     public var effectiveEnabled: Bool { isEnabled ?? true }
+}
+
+private func withoutPauseFlag(_ payload: OfflineLanguagePackPayload?) -> OfflineLanguagePackPayload? {
+    guard let existing = payload else { return nil }
+    var cleaned = existing
+    cleaned.userPaused = nil
+    return cleaned
 }
 
 private struct OfflineMemoryCacheRecord: Codable {
@@ -128,6 +138,7 @@ public final class OfflineTranslationManager: ObservableObject {
     private var memoryCache = OfflineMemoryCacheRecord(order: [], map: [:], updatedAt: 0)
     private var pendingMemoryPersist: OfflineMemoryCacheRecord?
     private var reversePackCache: [String: (stamp: Double, pack: OfflineLanguagePackPayload)] = [:]
+    private var didRunLaunchAutoResume = false
     private var memoryPersistWork: DispatchWorkItem?
     private var lastCacheEpochSeen: Int = 0
 
@@ -163,7 +174,10 @@ public final class OfflineTranslationManager: ObservableObject {
             DispatchQueue.main.async {
                 let becameOnline = !self.isNetworkAvailable && online
                 self.isNetworkAvailable = online
-                if becameOnline {
+                if online && !self.didRunLaunchAutoResume {
+                    self.didRunLaunchAutoResume = true
+                    self.autoResumeInterruptedDownloads()
+                } else if becameOnline {
                     self.resumeWaitingDownloads()
                 }
             }
@@ -393,7 +407,7 @@ public final class OfflineTranslationManager: ObservableObject {
             builtStates[pid] = .downloaded(entryCount: payload.entries.count, byteSize: fileBytes, updatedAt: payload.updatedAt)
         }
         for (pid, partial) in partialPayloads where packsByID[pid] == nil && !activeIDs.contains(pid) {
-            if waitingIDs.contains(pid) {
+            if waitingIDs.contains(pid) || partial.userPaused != true {
                 builtStates[pid] = .waitingForNetwork(
                     completedChunks: partial.completedChunks,
                     totalChunks: partial.totalChunks,
@@ -577,7 +591,7 @@ public final class OfflineTranslationManager: ObservableObject {
         let currentEntries = existingPartial?.entries ?? [:]
 
         if !isNetworkAvailable {
-            let partial = existingPartial ?? OfflineLanguagePackPayload(
+            let partial = withoutPauseFlag(existingPartial) ?? OfflineLanguagePackPayload(
                 id: packID,
                 sourceLanguage: spec.sourceLanguage,
                 targetLanguage: spec.targetLanguage,
@@ -622,8 +636,13 @@ public final class OfflineTranslationManager: ObservableObject {
         lock.lock()
         activeTaskTokens.removeValue(forKey: packID)
         waitingResumeSpecs.removeValue(forKey: packID)
-        let partial = partialPayloads[packID]
+        var partial = partialPayloads[packID]
+        if partial != nil {
+            partial?.userPaused = true
+            partialPayloads[packID] = partial
+        }
         lock.unlock()
+        if let partial { persistPartialPack(partial) }
 
         let done = partial?.completedChunks ?? 0
         let total = partial?.totalChunks ?? Self.corpusChunks.count
@@ -703,6 +722,22 @@ public final class OfflineTranslationManager: ObservableObject {
         persistCompletedPack(payload)
     }
 
+    /// Interrupted partials (app killed, network lost, timeout) resume without user action.
+    /// Explicitly paused partials stay paused. Only the tweak process auto-resumes, so the
+    /// Settings process does not download the same pack in parallel.
+    private func autoResumeInterruptedDownloads() {
+        guard !Self.isPreferencesProcess else { return }
+        lock.lock()
+        let candidates = partialPayloads.values.filter { $0.userPaused != true && activeTaskTokens[$0.id] == nil }
+        lock.unlock()
+        for partial in candidates {
+            startOrResumeDownload(for: OfflineLanguagePackSpec(
+                sourceLanguage: partial.sourceLanguage,
+                targetLanguage: partial.targetLanguage
+            ))
+        }
+    }
+
     public func resumeWaitingDownloadsIfOnline() {
         guard isNetworkAvailable else { return }
         resumeWaitingDownloads()
@@ -723,7 +758,7 @@ public final class OfflineTranslationManager: ObservableObject {
         let chunks = Self.corpusChunks
 
         lock.lock()
-        var payload = partialPayloads[packID] ?? OfflineLanguagePackPayload(
+        var payload = withoutPauseFlag(partialPayloads[packID]) ?? OfflineLanguagePackPayload(
             id: packID,
             sourceLanguage: spec.sourceLanguage,
             targetLanguage: spec.targetLanguage,
